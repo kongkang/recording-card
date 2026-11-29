@@ -380,10 +380,17 @@ final class PhoneMicBridge {
     running = false
     interrupted = false
     teardownEngine()
-    try? AVAudioSession.sharedInstance().setActive(
-      false,
-      options: [.notifyOthersOnDeactivation]
-    )
+    // 重建一个全新 AVAudioEngine，彻底释放旧 inputNode 对 AURemoteIO 硬件麦的持有
+    engine = AVAudioEngine()
+    installObserver()
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setActive(false, options: [.notifyOthersOnDeactivation])
+    } catch {
+      // 若 .playAndRecord 路由残留导致 isBusy，先降级到 .ambient 再 deactivate，保证系统橙色麦指示灯立即熄灭
+      try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+      try? session.setActive(false, options: [.notifyOthersOnDeactivation])
+    }
   }
 
   private func teardownEngine() {
@@ -392,6 +399,7 @@ final class PhoneMicBridge {
     if engine.isRunning {
       engine.stop()
     }
+    engine.reset()
     converter?.reset()
     converter = nil
     targetFormat = nil

@@ -31,15 +31,21 @@ class SceneDelegate: FlutterSceneDelegate {
     var remaining = Set<UIOpenURLContext>()
     for ctx in contexts {
       let url = ctx.url
-      if url.scheme?.lowercased() == "reai-mobile",
-         url.host?.lowercased() == "action" {
+      if url.scheme?.lowercased() == "reai-mobile" {
+        let host = url.host?.lowercased() ?? ""
         let action = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
-        if action == "agent" {
-          LiveActivityBridge.shared.triggerActionButtonAgent()
-          continue
+        if host == "action" {
+          if action == "agent" {
+            LiveActivityBridge.shared.triggerActionButtonAgent()
+            continue
+          }
+          if action == "toggle" {
+            LiveActivityBridge.shared.triggerActionButtonToggle()
+            continue
+          }
         }
-        if action == "toggle" {
-          LiveActivityBridge.shared.triggerActionButtonToggle()
+        if host == "keyboard" {
+          VoiceKeyboardIpcBridge.shared.triggerKeyboardDeepLink(action: action.isEmpty ? "arm" : action)
           continue
         }
       }

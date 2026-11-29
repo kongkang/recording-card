@@ -22,6 +22,7 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
     private var pendingSlices: [PendingWatchSlice] = []
     private var lastWatchContactAtMs: Int64 = 0
     private var currentUiStyleId: String = WatchUIStyle.warmPaper.rawValue
+    private var pendingDictationTransfers: [String: (Result<(Data, Int64), Error>) -> Void] = [:]
 
     private struct PendingWatchSlice: Codable, Equatable {
         let sliceId: String
@@ -191,6 +192,22 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
             applyAndBroadcastUiStyle(style.rawValue)
             result(true)
 
+        case "startWatchDictation":
+            let args = call.arguments as? [String: Any]
+            let requestId = (args?["requestId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedId = (requestId?.isEmpty == false) ? requestId! : UUID().uuidString
+            startWatchDictation(requestId: resolvedId, result: result)
+
+        case "stopWatchDictation":
+            let args = call.arguments as? [String: Any]
+            let requestId = (args?["requestId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            stopWatchDictation(requestId: requestId, result: result)
+
+        case "cancelWatchDictation":
+            let args = call.arguments as? [String: Any]
+            let requestId = args?["requestId"] as? String
+            cancelWatchDictation(requestId: requestId, result: result)
+
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -233,6 +250,267 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
         // 指令已通过 sendMessage / updateApplicationContext / transferUserInfo 可靠排队投递，
         // 严禁伪造 HKWorkoutConfiguration 调用 startWatchApp（违反 App Review 2.5.4 / 5.1.3）。
         result(currentStatusDictionary())
+    }
+
+    // MARK: - 键盘按需手表短句听写（不触碰手机麦克风）
+
+    private func startWatchDictation(requestId: String, result: @escaping FlutterResult) {
+        guard WCSession.isSupported() else {
+            result(["ok": false, "error": "当前设备不支持 Apple Watch 协同"])
+            return
+        }
+        let session = WCSession.default
+        guard session.activationState == .activated,
+              session.isPaired,
+              session.isWatchAppInstalled,
+              session.isReachable else {
+            result(["ok": false, "error": "手表未唤醒或暂不可达"])
+            return
+        }
+
+        let lock = NSLock()
+        var completed = false
+        let finishOnce: ([String: Any]) -> Void = { payload in
+            lock.lock()
+            let alreadyDone = completed
+            completed = true
+            lock.unlock()
+            guard !alreadyDone else { return }
+            DispatchQueue.main.async {
+                result(payload)
+            }
+        }
+
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 4.0) {
+            finishOnce(["ok": false, "error": "手表响应超时，请抬腕点亮手表再试"])
+        }
+
+        let payload = WatchControlCommand(action: .startDictation, sessionId: requestId).toDictionary()
+        session.sendMessage(
+            payload,
+            replyHandler: { [weak self] reply in
+                self?.noteWatchContact()
+                let ok = (reply["ok"] as? Bool) ?? false
+                let err = (reply["error"] as? String) ?? ""
+                finishOnce([
+                    "ok": ok,
+                    "dictationId": (reply["dictationId"] as? String) ?? requestId,
+                    "error": err,
+                ])
+            },
+            errorHandler: { error in
+                finishOnce([
+                    "ok": false,
+                    "error": "手表通信失败：\(error.localizedDescription)",
+                ])
+            }
+        )
+    }
+
+    private func stopWatchDictation(requestId: String, result: @escaping FlutterResult) {
+        guard WCSession.isSupported() else {
+            result(["ok": false, "error": "当前设备不支持 Apple Watch 协同"])
+            return
+        }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isReachable else {
+            result(["ok": false, "error": "手表连接已断开"])
+            return
+        }
+
+        let lock = NSLock()
+        var completed = false
+        let finishOnce: ([String: Any]) -> Void = { [weak self] payload in
+            lock.lock()
+            let alreadyDone = completed
+            completed = true
+            lock.unlock()
+            guard !alreadyDone else { return }
+            if let self, !requestId.isEmpty {
+                self.stateLock.lock()
+                self.pendingDictationTransfers.removeValue(forKey: requestId)
+                self.stateLock.unlock()
+            }
+            DispatchQueue.main.async {
+                result(payload)
+            }
+        }
+
+        let payload = WatchControlCommand(action: .stopDictation, sessionId: requestId).toDictionary()
+        session.sendMessage(
+            payload,
+            replyHandler: { [weak self] reply in
+                guard let self else {
+                    finishOnce(["ok": false, "error": "手表桥已释放"])
+                    return
+                }
+                self.noteWatchContact()
+                let ok = (reply["ok"] as? Bool) ?? false
+                guard ok else {
+                    let err = (reply["error"] as? String) ?? "手表未采集到有效语音"
+                    finishOnce(["ok": false, "error": err])
+                    return
+                }
+
+                if let b64 = reply["audioBase64"] as? String,
+                   !b64.isEmpty,
+                   let m4aData = Data(base64Encoded: b64) {
+                    self.fileQueue.async {
+                        do {
+                            let (pcmData, durationMs) = try Self.transcodeDictationM4aDataToPcm16(
+                                data: m4aData,
+                                requestId: requestId
+                            )
+                            finishOnce([
+                                "ok": true,
+                                "pcm": FlutterStandardTypedData(bytes: pcmData),
+                                "sampleRate": 16000,
+                                "durationMs": durationMs,
+                            ])
+                        } catch {
+                            finishOnce([
+                                "ok": false,
+                                "error": "手表音频解码失败：\(error.localizedDescription)",
+                            ])
+                        }
+                    }
+                    return
+                }
+
+                if (reply["pendingFileTransfer"] as? Bool) == true {
+                    self.stateLock.lock()
+                    self.pendingDictationTransfers[requestId] = { outcome in
+                        switch outcome {
+                        case .success(let (pcmData, durationMs)):
+                            finishOnce([
+                                "ok": true,
+                                "pcm": FlutterStandardTypedData(bytes: pcmData),
+                                "sampleRate": 16000,
+                                "durationMs": durationMs,
+                            ])
+                        case .failure(let error):
+                            finishOnce([
+                                "ok": false,
+                                "error": "手表长句回传失败：\(error.localizedDescription)",
+                            ])
+                        }
+                    }
+                    self.stateLock.unlock()
+
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 8.0) {
+                        finishOnce(["ok": false, "error": "手表长句回传超时，请重试"])
+                    }
+                    return
+                }
+
+                finishOnce([
+                    "ok": false,
+                    "error": (reply["error"] as? String) ?? "手表未返回语音数据",
+                ])
+            },
+            errorHandler: { error in
+                finishOnce([
+                    "ok": false,
+                    "error": "手表音频回传失败：\(error.localizedDescription)",
+                ])
+            }
+        )
+    }
+
+    private func cancelWatchDictation(requestId: String?, result: @escaping FlutterResult) {
+        if let requestId, !requestId.isEmpty {
+            stateLock.lock()
+            pendingDictationTransfers.removeValue(forKey: requestId)
+            stateLock.unlock()
+        }
+        if WCSession.isSupported() {
+            let session = WCSession.default
+            if session.activationState == .activated, session.isReachable {
+                let payload = WatchControlCommand(action: .cancelDictation, sessionId: requestId).toDictionary()
+                session.sendMessage(payload, replyHandler: nil, errorHandler: nil)
+            }
+        }
+        result(true)
+    }
+
+    private func handleReceivedDictationFile(_ file: WCSessionFile, meta: [String: Any]) {
+        let dictationId = (meta["dictationId"] as? String) ?? ""
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
+        let safeId = (dictationId.isEmpty ? UUID().uuidString : dictationId)
+            .replacingOccurrences(of: "/", with: "_")
+        let stagedM4a = tempDir.appendingPathComponent("watch_dictation_in_\(safeId).m4a", isDirectory: false)
+        do {
+            if fm.fileExists(atPath: stagedM4a.path) {
+                try fm.removeItem(at: stagedM4a)
+            }
+            try fm.copyItem(at: file.fileURL, to: stagedM4a)
+        } catch {
+            stateLock.lock()
+            let cb = pendingDictationTransfers.removeValue(forKey: dictationId)
+            stateLock.unlock()
+            cb?(.failure(error))
+            return
+        }
+
+        fileQueue.async { [weak self] in
+            defer { try? fm.removeItem(at: stagedM4a) }
+            do {
+                let outcome = try Self.transcodeDictationM4aFileToPcm16(
+                    sourceURL: stagedM4a,
+                    requestId: safeId
+                )
+                self?.stateLock.lock()
+                let cb = self?.pendingDictationTransfers.removeValue(forKey: dictationId)
+                self?.stateLock.unlock()
+                cb?(.success(outcome))
+            } catch {
+                self?.stateLock.lock()
+                let cb = self?.pendingDictationTransfers.removeValue(forKey: dictationId)
+                self?.stateLock.unlock()
+                cb?(.failure(error))
+            }
+        }
+    }
+
+    private static func transcodeDictationM4aDataToPcm16(
+        data: Data,
+        requestId: String
+    ) throws -> (Data, Int64) {
+        let fm = FileManager.default
+        let safeId = requestId.replacingOccurrences(of: "/", with: "_")
+        let m4aURL = fm.temporaryDirectory.appendingPathComponent("watch_dictation_\(safeId).m4a", isDirectory: false)
+        try? fm.removeItem(at: m4aURL)
+        try data.write(to: m4aURL, options: [.atomic])
+        defer { try? fm.removeItem(at: m4aURL) }
+        return try transcodeDictationM4aFileToPcm16(sourceURL: m4aURL, requestId: safeId)
+    }
+
+    private static func transcodeDictationM4aFileToPcm16(
+        sourceURL: URL,
+        requestId: String
+    ) throws -> (Data, Int64) {
+        let fm = FileManager.default
+        let safeId = requestId.replacingOccurrences(of: "/", with: "_")
+        let wavURL = fm.temporaryDirectory.appendingPathComponent("watch_dictation_\(safeId).wav", isDirectory: false)
+        try? fm.removeItem(at: wavURL)
+        defer { try? fm.removeItem(at: wavURL) }
+
+        let durationMs = try WatchAudioSliceTranscoder.transcodeTo16kMonoWav(
+            sourceURL: sourceURL,
+            destinationURL: wavURL
+        )
+        let wavData = try Data(contentsOf: wavURL)
+        let headerSize = WavFileCodec.headerByteCount
+        guard wavData.count > headerSize else {
+            throw NSError(
+                domain: "RCWatchDictation",
+                code: -2,
+                userInfo: [NSLocalizedDescriptionKey: "手表语音转码结果为空"]
+            )
+        }
+        let pcmData = wavData.subdata(in: headerSize..<wavData.count)
+        return (pcmData, max(1, durationMs))
     }
 
     private func sendCommandToWatch(_ command: WatchControlCommand, pushContext: Bool) {
@@ -546,6 +824,21 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
         noteWatchContact()
+        if (message["type"] as? String) == "dictationLevel" {
+            let level = (message["level"] as? NSNumber)?.intValue ?? 0
+            let dictationId = (message["dictationId"] as? String) ?? ""
+            DispatchQueue.main.async { [weak self] in
+                self?.channel?.invokeMethod(
+                    "onWatchDictationLevel",
+                    arguments: [
+                        "type": "dictationLevel",
+                        "dictationId": dictationId,
+                        "level": level,
+                    ]
+                )
+            }
+            return
+        }
         ingestStatusDictionary(message)
     }
 
@@ -555,6 +848,22 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
         noteWatchContact()
+        if (message["type"] as? String) == "dictationLevel" {
+            let level = (message["level"] as? NSNumber)?.intValue ?? 0
+            let dictationId = (message["dictationId"] as? String) ?? ""
+            DispatchQueue.main.async { [weak self] in
+                self?.channel?.invokeMethod(
+                    "onWatchDictationLevel",
+                    arguments: [
+                        "type": "dictationLevel",
+                        "dictationId": dictationId,
+                        "level": level,
+                    ]
+                )
+            }
+            replyHandler(["ok": true])
+            return
+        }
         ingestStatusDictionary(message)
         replyHandler(currentStatusDictionary())
     }
@@ -571,13 +880,17 @@ final class WatchHardwareBridge: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, didReceive file: WCSessionFile) {
         noteWatchContact()
+        let meta = file.metadata ?? [:]
+        if (meta["kind"] as? String) == "dictation" {
+            handleReceivedDictationFile(file, meta: meta)
+            return
+        }
         let fm = FileManager.default
         let rootDir = Self.slicesDirectoryURL()
         let stagingDir = rootDir.appendingPathComponent("staging", isDirectory: true)
         try? fm.createDirectory(at: rootDir, withIntermediateDirectories: true)
         try? fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
 
-        let meta = file.metadata ?? [:]
         let parsed = WatchSliceDescriptor.fromTransferMetadata(meta)
         let sliceId = parsed?.sliceId ?? UUID().uuidString
         let sessionId = parsed?.sessionId ?? "watch-unknown"

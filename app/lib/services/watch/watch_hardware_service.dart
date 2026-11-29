@@ -343,9 +343,17 @@ abstract class WatchBridgeBackend {
   Future<List<WatchPendingSlicePayload>> drainPendingSlices();
   Future<void> ackConsumedSlice(String sliceId);
   Future<void> setUiStyle(String styleId);
+  Future<({bool ok, String? error})> startDictation(String requestId) async =>
+      (ok: false, error: '当前环境不支持手表听写');
+  Future<({Uint8List? pcm, int sampleRate, String? error})> stopDictation(
+    String requestId,
+  ) async =>
+      (pcm: null, sampleRate: 16000, error: '当前环境不支持手表听写');
+  Future<void> cancelDictation(String requestId) async {}
 
   Stream<WatchBridgeStatus> get statusStream;
   Stream<WatchPendingSlicePayload> get sliceReadyStream;
+  Stream<int> get dictationLevels => const Stream<int>.empty();
   void dispose();
 }
 
@@ -362,6 +370,8 @@ class MethodChannelWatchBackend implements WatchBridgeBackend {
       StreamController<WatchBridgeStatus>.broadcast();
   final StreamController<WatchPendingSlicePayload> _sliceController =
       StreamController<WatchPendingSlicePayload>.broadcast();
+  final StreamController<int> _dictationLevelController =
+      StreamController<int>.broadcast();
   bool _disposed = false;
 
   Future<void> _handleCallback(MethodCall call) async {
@@ -375,6 +385,11 @@ class MethodChannelWatchBackend implements WatchBridgeBackend {
         final payload = WatchPendingSlicePayload.fromMap(args);
         if (payload.sliceId.isNotEmpty && payload.wavPath.isNotEmpty) {
           _sliceController.add(payload);
+        }
+      case 'onWatchDictationLevel':
+        final raw = args['level'];
+        if (raw is num) {
+          _dictationLevelController.add(raw.toInt().clamp(0, 255));
         }
     }
   }
@@ -493,6 +508,71 @@ class MethodChannelWatchBackend implements WatchBridgeBackend {
   }
 
   @override
+  Future<({bool ok, String? error})> startDictation(String requestId) async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'startWatchDictation',
+        <String, Object?>{'requestId': requestId},
+      );
+      if (raw == null) {
+        return (ok: false, error: '手表未返回响应');
+      }
+      final ok = raw['ok'] == true;
+      final err = (raw['error'] as String?)?.trim();
+      return (ok: ok, error: (err == null || err.isEmpty) ? null : err);
+    } on MissingPluginException {
+      return (ok: false, error: '当前环境不支持手表听写');
+    } on PlatformException catch (e) {
+      return (ok: false, error: e.message ?? '手表听写启动失败');
+    }
+  }
+
+  @override
+  Future<({Uint8List? pcm, int sampleRate, String? error})> stopDictation(
+    String requestId,
+  ) async {
+    try {
+      final raw = await _channel.invokeMapMethod<Object?, Object?>(
+        'stopWatchDictation',
+        <String, Object?>{'requestId': requestId},
+      );
+      if (raw == null) {
+        return (pcm: null, sampleRate: 16000, error: '手表未返回语音数据');
+      }
+      final ok = raw['ok'] == true;
+      final err = (raw['error'] as String?)?.trim();
+      final pcmRaw = raw['pcm'];
+      final sampleRate = (raw['sampleRate'] as num?)?.toInt() ?? 16000;
+      if (ok && pcmRaw is Uint8List && pcmRaw.isNotEmpty) {
+        return (pcm: pcmRaw, sampleRate: sampleRate, error: null);
+      }
+      return (
+        pcm: null,
+        sampleRate: sampleRate,
+        error: (err == null || err.isEmpty) ? '手表未采集到有效语音' : err,
+      );
+    } on MissingPluginException {
+      return (pcm: null, sampleRate: 16000, error: '当前环境不支持手表听写');
+    } on PlatformException catch (e) {
+      return (pcm: null, sampleRate: 16000, error: e.message ?? '手表语音回传失败');
+    }
+  }
+
+  @override
+  Future<void> cancelDictation(String requestId) async {
+    try {
+      await _channel.invokeMethod<void>(
+        'cancelWatchDictation',
+        <String, Object?>{'requestId': requestId},
+      );
+    } on MissingPluginException {
+      // 忽略
+    } on PlatformException {
+      // 忽略
+    }
+  }
+
+  @override
   Stream<WatchBridgeStatus> get statusStream => _statusController.stream;
 
   @override
@@ -500,11 +580,15 @@ class MethodChannelWatchBackend implements WatchBridgeBackend {
       _sliceController.stream;
 
   @override
+  Stream<int> get dictationLevels => _dictationLevelController.stream;
+
+  @override
   void dispose() {
     _disposed = true;
     _channel.setMethodCallHandler(null);
     unawaited(_statusController.close());
     unawaited(_sliceController.close());
+    unawaited(_dictationLevelController.close());
   }
 }
 
@@ -534,12 +618,29 @@ class FakeWatchBridgeBackend implements WatchBridgeBackend {
   int startCalls = 0;
   int stopCalls = 0;
   int flushCalls = 0;
+  int startDictationCalls = 0;
+  int stopDictationCalls = 0;
+  int cancelDictationCalls = 0;
+  ({bool ok, String? error}) nextDictationStartResult = (ok: true, error: null);
+  ({Uint8List? pcm, int sampleRate, String? error}) nextDictationStopResult = (
+    pcm: null,
+    sampleRate: 16000,
+    error: null,
+  );
 
   final StreamController<WatchBridgeStatus> _statusCtrl =
       StreamController<WatchBridgeStatus>.broadcast();
   final StreamController<WatchPendingSlicePayload> _sliceCtrl =
       StreamController<WatchPendingSlicePayload>.broadcast();
+  final StreamController<int> _dictationLevelCtrl =
+      StreamController<int>.broadcast();
   bool _disposed = false;
+
+  void emitDictationLevel(int byteLevel) {
+    if (!_disposed) {
+      _dictationLevelCtrl.add(byteLevel.clamp(0, 255));
+    }
+  }
 
   WatchBridgeStatus get currentStatus => _status;
 
@@ -646,16 +747,46 @@ class FakeWatchBridgeBackend implements WatchBridgeBackend {
   }
 
   @override
+  Future<({bool ok, String? error})> startDictation(String requestId) async {
+    startDictationCalls += 1;
+    if (!_status.supported ||
+        !_status.paired ||
+        !_status.watchAppInstalled ||
+        !_status.reachable ||
+        _status.linkLost) {
+      return (ok: false, error: '手表未唤醒或暂不可达');
+    }
+    return nextDictationStartResult;
+  }
+
+  @override
+  Future<({Uint8List? pcm, int sampleRate, String? error})> stopDictation(
+    String requestId,
+  ) async {
+    stopDictationCalls += 1;
+    return nextDictationStopResult;
+  }
+
+  @override
+  Future<void> cancelDictation(String requestId) async {
+    cancelDictationCalls += 1;
+  }
+
+  @override
   Stream<WatchBridgeStatus> get statusStream => _statusCtrl.stream;
 
   @override
   Stream<WatchPendingSlicePayload> get sliceReadyStream => _sliceCtrl.stream;
 
   @override
+  Stream<int> get dictationLevels => _dictationLevelCtrl.stream;
+
+  @override
   void dispose() {
     _disposed = true;
     unawaited(_statusCtrl.close());
     unawaited(_sliceCtrl.close());
+    unawaited(_dictationLevelCtrl.close());
   }
 }
 
@@ -700,9 +831,27 @@ class WatchHardwareService extends ChangeNotifier {
   bool get isConnectedAsHardware => _connectedAsHardware;
   bool get isOutOfRangeDisconnected => _outOfRangeDisconnected;
   WatchBridgeStatus get currentStatus => _status;
+  bool get isDictationReachable =>
+      _linkEnabled &&
+      _status.paired &&
+      _status.watchAppInstalled &&
+      _status.reachable &&
+      !_status.linkLost;
   Stream<LiveAudioSlice> get audioSlices => _audioSlicesCtrl.stream;
+  Stream<int> get dictationLevels => _backend.dictationLevels;
   List<WatchReceivedSliceRecord> get receivedSlices =>
       List.unmodifiable(_receivedSlices);
+
+  Future<({bool ok, String? error})> startDictation(String requestId) =>
+      _backend.startDictation(requestId);
+
+  Future<({Uint8List? pcm, int sampleRate, String? error})> stopDictation(
+    String requestId,
+  ) =>
+      _backend.stopDictation(requestId);
+
+  Future<void> cancelDictation(String requestId) =>
+      _backend.cancelDictation(requestId);
 
   /// 开启联动且系统已支持并配对 Apple Watch 时进入扫描列表与一键连接。
   bool get availableForScan =>

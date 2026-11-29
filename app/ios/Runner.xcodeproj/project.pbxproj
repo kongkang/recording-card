@@ -7,6 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0A66A62848D5C85AE38600E3 /* llama.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = B1CBA369C00A920EDD200801 /* llama.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		0BCB6C14F8C8886D8179649D /* VoiceKeyboardExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 7209F8641B7B427DEC49E52C /* VoiceKeyboardExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		136CAC05F21C3ADACEA207FC /* KeyboardViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FF7C80F58E4E41FC46C729C /* KeyboardViewController.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		1FA4DDD74F5618ED69F02529 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FE5C4E913EA6AC2821AD21A9 /* Foundation.framework */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -17,15 +20,18 @@
 		6A537810121167C9FBC77512 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 494790D83A10B6F7C8238162 /* StoreKit.framework */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		7ADA75D53A6545D02B22C24E /* llama.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = B1CBA369C00A920EDD200801 /* llama.xcframework */; };
 		8E18C72B88AAF14619CD8A6A /* BackgroundAssets.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D10D3EFC92FF071495784E60 /* BackgroundAssets.framework */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		A7E5E33CC78480AE5DDF2510 /* WaveformView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11AB16FED3FD15094584AA67 /* WaveformView.swift */; };
 		AA11BB22CC33DD44EE55FF77 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11BB22CC33DD44EE55FF66 /* SceneDelegate.swift */; };
 		AA2026112400000000000022 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2026112400000000000012 /* PrivacyInfo.xcprivacy */; };
 		AA2026112400000000000023 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2026112400000000000013 /* PrivacyInfo.xcprivacy */; };
 		AA2026112400000000000024 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2026112400000000000014 /* PrivacyInfo.xcprivacy */; };
 		AA2026112400000000000025 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA2026112400000000000015 /* PrivacyInfo.xcprivacy */; };
+		AD1122330003000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AD1122330001000000000001 /* PrivacyInfo.xcprivacy */; };
 		BC1122330003000000000001 /* RecordingCardActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000001 /* RecordingCardActivityAttributes.swift */; };
 		BC1122330003000000000002 /* PhoneMicBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000002 /* PhoneMicBridge.swift */; };
 		BC1122330003000000000003 /* LiveActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000003 /* LiveActivityBridge.swift */; };
@@ -42,13 +48,14 @@
 		CD9FCA54448E50F54EB23CF7 /* AppleAssetPackBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00DA80CA6233BE9B872D8BC /* AppleAssetPackBridge.swift */; };
 		EFF522EEECFBB043C44CF98C /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FA1C2EDD4B2BFC7263509CEF /* Pods_RunnerTests.framework */; };
 		F59F8B47EA35E277F8C46242 /* BackgroundAssets.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D10D3EFC92FF071495784E60 /* BackgroundAssets.framework */; settings = {ATTRIBUTES = (Weak, ); }; };
-		WC1122330003000000000001 /* WatchHardwareBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000001 /* WatchHardwareBridge.swift */; };
 		HS1122330003000000000001 /* HealthSignalBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = HS1122330001000000000001 /* HealthSignalBridge.swift */; };
-		IC1122330003000000000001 /* ICloudSyncBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = IC1122330001000000000001 /* ICloudSyncBridge.swift */; };
 		HS1122330003000000000002 /* RCObjCCatch.m in Sources */ = {isa = PBXBuildFile; fileRef = HS1122330001000000000002 /* RCObjCCatch.m */; };
+		IC1122330003000000000001 /* ICloudSyncBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = IC1122330001000000000001 /* ICloudSyncBridge.swift */; };
+		LM1122330003000000000001 /* LocalLlmBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = LM1122330001000000000001 /* LocalLlmBridge.swift */; };
 		SS1122330003000000000001 /* SystemSpeechBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = SS1122330001000000000001 /* SystemSpeechBridge.swift */; };
 		SS1122330003000000000002 /* Speech.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = SS1122330001000000000002 /* Speech.framework */; };
-		AD1122330003000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AD1122330001000000000001 /* PrivacyInfo.xcprivacy */; };
+		VK1122330003000000000001 /* VoiceKeyboardIpcBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = VK1122330001000000000001 /* VoiceKeyboardIpcBridge.swift */; };
+		WC1122330003000000000001 /* WatchHardwareBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000001 /* WatchHardwareBridge.swift */; };
 		WC1122330003000000000003 /* RecordingCardWatchMainApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000005 /* RecordingCardWatchMainApp.swift */; };
 		WC1122330003000000000004 /* WatchAudioCaptureEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000006 /* WatchAudioCaptureEngine.swift */; };
 		WC1122330003000000000005 /* WatchMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000007 /* WatchMainView.swift */; };
@@ -56,6 +63,8 @@
 		WC1122330003000000000007 /* WatchSessionSyncEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000009 /* WatchSessionSyncEngine.swift */; };
 		WC1122330003000000000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = WC112233000100000000000A /* Assets.xcassets */; };
 		WC112233000300000000000A /* RecordingCardComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC112233000100000000000B /* RecordingCardComplication.swift */; };
+		WC112233000300000000000C /* RecordingCardWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000011 /* RecordingCardWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		WC112233000300000000000D /* RecordingCardWatchApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000010 /* RecordingCardWatchApp.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		WC1122330003000000000021 /* ComplicationStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000021 /* ComplicationStateStore.swift */; };
 		WC1122330003000000000022 /* WatchAudioSliceTranscoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000022 /* WatchAudioSliceTranscoder.swift */; };
 		WC1122330003000000000023 /* WatchManifestStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000023 /* WatchManifestStore.swift */; };
@@ -69,8 +78,6 @@
 		WC1122330003000000000041 /* ComplicationStateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000021 /* ComplicationStateStore.swift */; };
 		WC1122330003000000000044 /* WatchProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000024 /* WatchProtocol.swift */; };
 		WC1122330003000000000045 /* WavFileCodec.swift in Sources */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000025 /* WavFileCodec.swift */; };
-		WC112233000300000000000C /* RecordingCardWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000011 /* RecordingCardWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		WC112233000300000000000D /* RecordingCardWatchApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = WC1122330001000000000010 /* RecordingCardWatchApp.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -80,6 +87,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
+		};
+		B7210E6432F4BCE7CF7CEB3F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 28F7F5018839D91B270B183C;
+			remoteInfo = VoiceKeyboardExtension;
 		};
 		BC1122330005000000000002 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -118,6 +132,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				0A66A62848D5C85AE38600E3 /* llama.xcframework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -129,6 +144,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				BC1122330003000000000009 /* RecordingCardLiveActivity.appex in Embed App Extensions */,
+				0BCB6C14F8C8886D8179649D /* VoiceKeyboardExtension.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -170,6 +186,7 @@
 
 /* Begin PBXFileReference section */
 		066D7C56DD620FC7697D6B40 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
+		11AB16FED3FD15094584AA67 /* WaveformView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaveformView.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		32DB74F2C9ECFC2E87CED9CC /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
@@ -177,12 +194,15 @@
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
 		494790D83A10B6F7C8238162 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
+		4FF7C80F58E4E41FC46C729C /* KeyboardViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardViewController.swift; sourceTree = "<group>"; };
 		567C35CCBD2FEF6FB70B3FAE /* BackgroundDownloadHandler.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = BackgroundDownloadHandler.entitlements; sourceTree = "<group>"; };
 		67525C360F1891128411E53E /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
+		7209F8641B7B427DEC49E52C /* VoiceKeyboardExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VoiceKeyboardExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
+		803DCF9D744C188E2BC05496 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		92EA2A455AFA115EF04C71ED /* Pods-RunnerTests.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.profile.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.profile.xcconfig"; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
@@ -197,8 +217,10 @@
 		AA2026112400000000000013 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA2026112400000000000014 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AA2026112400000000000015 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AD1122330001000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AE820503CF5E2035444BECC7 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		B00DA80CA6233BE9B872D8BC /* AppleAssetPackBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppleAssetPackBridge.swift; sourceTree = "<group>"; };
+		B1CBA369C00A920EDD200801 /* llama.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = llama.xcframework; path = Frameworks/llama.xcframework; sourceTree = "<group>"; };
 		BC1122330001000000000001 /* RecordingCardActivityAttributes.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RecordingCardActivityAttributes.swift; sourceTree = "<group>"; };
 		BC1122330001000000000002 /* PhoneMicBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PhoneMicBridge.swift; sourceTree = "<group>"; };
 		BC1122330001000000000003 /* LiveActivityBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LiveActivityBridge.swift; sourceTree = "<group>"; };
@@ -213,19 +235,22 @@
 		C8F37D93C7EA171FC36AAE5F /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		CC01EE02DD33FF44AA55BB66 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		D10D3EFC92FF071495784E60 /* BackgroundAssets.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = BackgroundAssets.framework; path = System/Library/Frameworks/BackgroundAssets.framework; sourceTree = SDKROOT; };
+		D60EEE52A7DD863577A2CECC /* VoiceKeyboardExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = VoiceKeyboardExtension.entitlements; sourceTree = "<group>"; };
 		E5FC05DDB7BBCD9935DC9E30 /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		E6A419A3554B9EC06007BCF0 /* BackgroundDownloadHandler.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.extensionkit-extension"; includeInIndex = 0; name = BackgroundDownloadHandler.appex; path = BackgroundDownloadHandler.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		EAE308D8D721271F357FF3B2 /* Pods-RunnerTests.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.release.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.release.xcconfig"; sourceTree = "<group>"; };
 		EF16A8F5E7BF8208BDB546E7 /* BackgroundDownloadHandler.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BackgroundDownloadHandler.swift; sourceTree = "<group>"; };
 		FA1C2EDD4B2BFC7263509CEF /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		FE5C4E913EA6AC2821AD21A9 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
-		WC1122330001000000000001 /* WatchHardwareBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WatchHardwareBridge.swift; sourceTree = "<group>"; };
 		HS1122330001000000000001 /* HealthSignalBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = HealthSignalBridge.swift; sourceTree = "<group>"; };
-		IC1122330001000000000001 /* ICloudSyncBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ICloudSyncBridge.swift; sourceTree = "<group>"; };
 		HS1122330001000000000002 /* RCObjCCatch.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = RCObjCCatch.m; sourceTree = "<group>"; };
 		HS1122330001000000000003 /* RCObjCCatch.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RCObjCCatch.h; sourceTree = "<group>"; };
+		IC1122330001000000000001 /* ICloudSyncBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ICloudSyncBridge.swift; sourceTree = "<group>"; };
+		LM1122330001000000000001 /* LocalLlmBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LocalLlmBridge.swift; sourceTree = "<group>"; };
 		SS1122330001000000000001 /* SystemSpeechBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = SystemSpeechBridge.swift; sourceTree = "<group>"; };
 		SS1122330001000000000002 /* Speech.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Speech.framework; path = System/Library/Frameworks/Speech.framework; sourceTree = SDKROOT; };
+		VK1122330001000000000001 /* VoiceKeyboardIpcBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = VoiceKeyboardIpcBridge.swift; sourceTree = "<group>"; };
+		WC1122330001000000000001 /* WatchHardwareBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WatchHardwareBridge.swift; sourceTree = "<group>"; };
 		WC1122330001000000000002 /* Shared.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Config/Shared.xcconfig; sourceTree = "<group>"; };
 		WC1122330001000000000003 /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		WC1122330001000000000004 /* WatchApp.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = WatchApp.entitlements; sourceTree = "<group>"; };
@@ -240,7 +265,6 @@
 		WC112233000100000000000D /* WatchWidgets.entitlements */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.entitlements; path = WatchWidgets.entitlements; sourceTree = "<group>"; };
 		WC1122330001000000000010 /* RecordingCardWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RecordingCardWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		WC1122330001000000000011 /* RecordingCardWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = RecordingCardWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
-		AD1122330001000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xcprivacy; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		WC1122330001000000000021 /* ComplicationStateStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ComplicationStateStore.swift; sourceTree = "<group>"; };
 		WC1122330001000000000022 /* WatchAudioSliceTranscoder.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WatchAudioSliceTranscoder.swift; sourceTree = "<group>"; };
 		WC1122330001000000000023 /* WatchManifestStore.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = WatchManifestStore.swift; sourceTree = "<group>"; };
@@ -257,6 +281,7 @@
 				50CF06829065DA7CCBA15C6D /* Pods_Runner.framework in Frameworks */,
 				F59F8B47EA35E277F8C46242 /* BackgroundAssets.framework in Frameworks */,
 				SS1122330003000000000002 /* Speech.framework in Frameworks */,
+				7ADA75D53A6545D02B22C24E /* llama.xcframework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -271,6 +296,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BC1122330004000000000003 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CC2E94EA37D85CA88CD8344D /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -302,6 +334,18 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0854D13EBCA26BC89EB075E9 /* VoiceKeyboardExtension */ = {
+			isa = PBXGroup;
+			children = (
+				4FF7C80F58E4E41FC46C729C /* KeyboardViewController.swift */,
+				11AB16FED3FD15094584AA67 /* WaveformView.swift */,
+				803DCF9D744C188E2BC05496 /* Info.plist */,
+				D60EEE52A7DD863577A2CECC /* VoiceKeyboardExtension.entitlements */,
+			);
+			name = VoiceKeyboardExtension;
+			path = VoiceKeyboardExtension;
+			sourceTree = "<group>";
+		};
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -350,6 +394,7 @@
 				6A832B86EC5A74542E8DB416 /* Pods */,
 				9CEE16A71CCCAF2748C1E6A7 /* Frameworks */,
 				EB893E88D82D14B262B25A53 /* BackgroundDownloadHandler */,
+				0854D13EBCA26BC89EB075E9 /* VoiceKeyboardExtension */,
 			);
 			sourceTree = "<group>";
 		};
@@ -362,6 +407,7 @@
 				E6A419A3554B9EC06007BCF0 /* BackgroundDownloadHandler.appex */,
 				WC1122330001000000000010 /* RecordingCardWatchApp.app */,
 				WC1122330001000000000011 /* RecordingCardWatchWidgets.appex */,
+				7209F8641B7B427DEC49E52C /* VoiceKeyboardExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -386,6 +432,8 @@
 				WC1122330001000000000001 /* WatchHardwareBridge.swift */,
 				HS1122330001000000000001 /* HealthSignalBridge.swift */,
 				IC1122330001000000000001 /* ICloudSyncBridge.swift */,
+				LM1122330001000000000001 /* LocalLlmBridge.swift */,
+				VK1122330001000000000001 /* VoiceKeyboardIpcBridge.swift */,
 				HS1122330001000000000002 /* RCObjCCatch.m */,
 				HS1122330001000000000003 /* RCObjCCatch.h */,
 				SS1122330001000000000001 /* SystemSpeechBridge.swift */,
@@ -403,6 +451,7 @@
 				SS1122330001000000000002 /* Speech.framework */,
 				CC4ABAE1A20937793768FE74 /* iOS */,
 				494790D83A10B6F7C8238162 /* StoreKit.framework */,
+				B1CBA369C00A920EDD200801 /* llama.xcframework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -461,19 +510,6 @@
 			path = ../../watch;
 			sourceTree = "<group>";
 		};
-		WC1122330002000000000004 /* WatchRecorderCore */ = {
-			isa = PBXGroup;
-			children = (
-				WC1122330001000000000021 /* ComplicationStateStore.swift */,
-				WC1122330001000000000022 /* WatchAudioSliceTranscoder.swift */,
-				WC1122330001000000000023 /* WatchManifestStore.swift */,
-				WC1122330001000000000024 /* WatchProtocol.swift */,
-				WC1122330001000000000025 /* WavFileCodec.swift */,
-			);
-			name = WatchRecorderCore;
-			path = Packages/WatchRecorderCore/Sources/WatchRecorderCore;
-			sourceTree = "<group>";
-		};
 		WC1122330002000000000002 /* WatchApp */ = {
 			isa = PBXGroup;
 			children = (
@@ -501,9 +537,39 @@
 			path = WatchWidgets;
 			sourceTree = "<group>";
 		};
+		WC1122330002000000000004 /* WatchRecorderCore */ = {
+			isa = PBXGroup;
+			children = (
+				WC1122330001000000000021 /* ComplicationStateStore.swift */,
+				WC1122330001000000000022 /* WatchAudioSliceTranscoder.swift */,
+				WC1122330001000000000023 /* WatchManifestStore.swift */,
+				WC1122330001000000000024 /* WatchProtocol.swift */,
+				WC1122330001000000000025 /* WavFileCodec.swift */,
+			);
+			name = WatchRecorderCore;
+			path = Packages/WatchRecorderCore/Sources/WatchRecorderCore;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		28F7F5018839D91B270B183C /* VoiceKeyboardExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5580309A4F37D4FC24AD1716 /* Build configuration list for PBXNativeTarget "VoiceKeyboardExtension" */;
+			buildPhases = (
+				AAFAF2DEC99AF96F1D03DA0F /* Sources */,
+				CC2E94EA37D85CA88CD8344D /* Frameworks */,
+				DE7FC1F114A5251444A206EB /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoiceKeyboardExtension;
+			productName = VoiceKeyboardExtension;
+			productReference = 7209F8641B7B427DEC49E52C /* VoiceKeyboardExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		331C8080294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerTests" */;
@@ -546,6 +612,7 @@
 				BC1122330005000000000003 /* PBXTargetDependency */,
 				EA0A7AADB24D1D99F1708F8F /* PBXTargetDependency */,
 				WC1122330005000000000022 /* PBXTargetDependency */,
+				8FB9E93D9F11F414F7FECFE0 /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -676,6 +743,7 @@
 				A4C3442F63A0D680AD8E129B /* BackgroundDownloadHandler */,
 				WC1122330005000000000001 /* RecordingCardWatchApp */,
 				WC1122330005000000000002 /* RecordingCardWatchWidgets */,
+				28F7F5018839D91B270B183C /* VoiceKeyboardExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -718,6 +786,13 @@
 				BC112233000300000000000B /* RCLcdDigital-Regular.ttf in Resources */,
 				BC112233000300000000000D /* RCLcdBlink-Regular.ttf in Resources */,
 				AA2026112400000000000022 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DE7FC1F114A5251444A206EB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -878,6 +953,8 @@
 				WC1122330003000000000001 /* WatchHardwareBridge.swift in Sources */,
 				HS1122330003000000000001 /* HealthSignalBridge.swift in Sources */,
 				IC1122330003000000000001 /* ICloudSyncBridge.swift in Sources */,
+				LM1122330003000000000001 /* LocalLlmBridge.swift in Sources */,
+				VK1122330003000000000001 /* VoiceKeyboardIpcBridge.swift in Sources */,
 				HS1122330003000000000002 /* RCObjCCatch.m in Sources */,
 				SS1122330003000000000001 /* SystemSpeechBridge.swift in Sources */,
 				WC1122330003000000000021 /* ComplicationStateStore.swift in Sources */,
@@ -885,6 +962,15 @@
 				WC1122330003000000000023 /* WatchManifestStore.swift in Sources */,
 				WC1122330003000000000024 /* WatchProtocol.swift in Sources */,
 				WC1122330003000000000025 /* WavFileCodec.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AAFAF2DEC99AF96F1D03DA0F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				136CAC05F21C3ADACEA207FC /* KeyboardViewController.swift in Sources */,
+				A7E5E33CC78480AE5DDF2510 /* WaveformView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -941,6 +1027,12 @@
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
+		};
+		8FB9E93D9F11F414F7FECFE0 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = VoiceKeyboardExtension;
+			target = 28F7F5018839D91B270B183C /* VoiceKeyboardExtension */;
+			targetProxy = B7210E6432F4BCE7CF7CEB3F /* PBXContainerItemProxy */;
 		};
 		BC1122330005000000000003 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -1077,8 +1169,6 @@
 				DEVELOPMENT_TEAM = 35N5SGDE59;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				STRIP_INSTALLED_PRODUCT = NO;
-				STRIP_STYLE = "non-global";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1108,6 +1198,8 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRIP_INSTALLED_PRODUCT = NO;
+				STRIP_STYLE = "non-global";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -1163,6 +1255,35 @@
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Runner.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Runner";
 			};
 			name = Profile;
+		};
+		3E3E31A5C30D5FCA21969F8A /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA2026112400000000000001 /* ExtensionVersion.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = VoiceKeyboardExtension/VoiceKeyboardExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = 35N5SGDE59;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoiceKeyboardExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard.voicekeyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 		93AD6C35A973783C2031C904 /* Profile */ = {
 			isa = XCBuildConfiguration;
@@ -1315,8 +1436,6 @@
 				DEVELOPMENT_TEAM = 35N5SGDE59;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				STRIP_INSTALLED_PRODUCT = NO;
-				STRIP_STYLE = "non-global";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1346,6 +1465,8 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRIP_INSTALLED_PRODUCT = NO;
+				STRIP_STYLE = "non-global";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -1365,8 +1486,6 @@
 				DEVELOPMENT_TEAM = 35N5SGDE59;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
-				STRIP_INSTALLED_PRODUCT = NO;
-				STRIP_STYLE = "non-global";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -1396,6 +1515,8 @@
 				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = "$(inherited)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRIP_INSTALLED_PRODUCT = NO;
+				STRIP_STYLE = "non-global";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
@@ -1428,6 +1549,35 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		B82DDBDD0FA9A370C2B3F921 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA2026112400000000000001 /* ExtensionVersion.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = VoiceKeyboardExtension/VoiceKeyboardExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = 35N5SGDE59;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoiceKeyboardExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard.voicekeyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Profile;
 		};
 		BC1122330006000000000002 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1510,6 +1660,35 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Profile;
+		};
+		FD5634361EDCD0A88E03CF12 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = AA2026112400000000000001 /* ExtensionVersion.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = VoiceKeyboardExtension/VoiceKeyboardExtension.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
+				DEVELOPMENT_TEAM = 35N5SGDE59;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = VoiceKeyboardExtension/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = com.reai.recordingcard.voicekeyboard;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		WC1122330006000000000011 /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -1694,6 +1873,16 @@
 				331C8088294A63A400263BE5 /* Debug */,
 				331C8089294A63A400263BE5 /* Release */,
 				331C808A294A63A400263BE5 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		5580309A4F37D4FC24AD1716 /* Build configuration list for PBXNativeTarget "VoiceKeyboardExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3E3E31A5C30D5FCA21969F8A /* Release */,
+				FD5634361EDCD0A88E03CF12 /* Debug */,
+				B82DDBDD0FA9A370C2B3F921 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
