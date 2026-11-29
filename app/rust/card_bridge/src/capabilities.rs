@@ -2,10 +2,13 @@
 
 use std::collections::HashMap;
 
+use reai_ae20_sdk::Ae20SdkDriver;
 use reai_ext_sdk::{RecorderSdkDriver, SdkCapabilities};
 use reai_feishu_sdk::FeishuSdkDriver;
 use reai_iflytek_sdk::IflytekSdkDriver;
+use reai_limitless_sdk::LimitlessSdkDriver;
 use reai_omi_sdk::OmiSdkDriver;
+use reai_pocket_sdk::PocketSdkDriver;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -25,6 +28,12 @@ pub enum DeviceKind {
     FeishuD3200,
     /// 讯飞智能录音笔 A1（`reai-iflytek-sdk`）
     IflytekA1,
+    /// 公模开放协议 0xAE20 录音卡（声云 / CB08 / QS668，`reai-ae20-sdk`）
+    Ae20Card,
+    /// Hey Pocket AI 录音卡（`PKT01`，`reai-pocket-sdk`）
+    PocketPkt01,
+    /// Limitless Pendant（`LSPT01`，`reai-limitless-sdk`）
+    LimitlessPendant,
 }
 
 impl DeviceKind {
@@ -36,6 +45,9 @@ impl DeviceKind {
             Self::OmiCv1 => "omi_cv1",
             Self::FeishuD3200 => "feishu_d3200",
             Self::IflytekA1 => "iflytek_a1",
+            Self::Ae20Card => "ae20_card",
+            Self::PocketPkt01 => "pocket_pkt01",
+            Self::LimitlessPendant => "limitless_pendant",
         }
     }
 
@@ -47,6 +59,9 @@ impl DeviceKind {
             Self::OmiCv1 => "Omi 录音器",
             Self::FeishuD3200 => "飞书录音豆",
             Self::IflytekA1 => "讯飞智能录音笔 A1",
+            Self::Ae20Card => "公模录音卡",
+            Self::PocketPkt01 => "Pocket AI 录音卡",
+            Self::LimitlessPendant => "Limitless Pendant",
         }
     }
 
@@ -58,6 +73,9 @@ impl DeviceKind {
             Some("omi_cv1") => return Some(Self::OmiCv1),
             Some("feishu_d3200") => return Some(Self::FeishuD3200),
             Some("iflytek_a1") => return Some(Self::IflytekA1),
+            Some("ae20_card") => return Some(Self::Ae20Card),
+            Some("pocket_pkt01") => return Some(Self::PocketPkt01),
+            Some("limitless_pendant") => return Some(Self::LimitlessPendant),
             _ => {}
         }
         name_hint.and_then(|n| classify_ble_name(n).map(|(k, _)| k))
@@ -125,6 +143,13 @@ impl DeviceKind {
             }
             Self::IflytekA1 => {
                 HardwareCapabilities::from_sdk(IflytekSdkDriver.default_capabilities())
+            }
+            Self::Ae20Card => HardwareCapabilities::from_sdk(Ae20SdkDriver.default_capabilities()),
+            Self::PocketPkt01 => {
+                HardwareCapabilities::from_sdk(PocketSdkDriver.default_capabilities())
+            }
+            Self::LimitlessPendant => {
+                HardwareCapabilities::from_sdk(LimitlessSdkDriver.default_capabilities())
             }
         }
     }
@@ -244,8 +269,16 @@ fn classify_proprietary_name(trimmed: &str) -> Option<(DeviceKind, HardwareCapab
     }
 }
 
-fn external_drivers() -> [&'static dyn RecorderSdkDriver; 3] {
-    [&OmiSdkDriver, &FeishuSdkDriver, &IflytekSdkDriver]
+fn external_drivers() -> [&'static dyn RecorderSdkDriver; 6] {
+    // PocketSdkDriver 必须排在 IflytekSdkDriver 之前，避免共享 001120a0 服务 UUID 时误判。
+    [
+        &OmiSdkDriver,
+        &FeishuSdkDriver,
+        &Ae20SdkDriver,
+        &PocketSdkDriver,
+        &IflytekSdkDriver,
+        &LimitlessSdkDriver,
+    ]
 }
 
 /// 根据 BLE 广播名称识别支持的录音硬件。
@@ -471,5 +504,71 @@ mod tests {
         let caps_unknown = dyj_v1_capabilities_for_firmware(0, None);
         assert!(caps_unknown.has_camera_media);
         assert!(caps_unknown.has_speaker);
+    }
+
+    #[test]
+    fn classifies_ae20_pocket_and_limitless_without_iflytek_uuid_collision() {
+        let empty = HashMap::new();
+
+        // 1. AE20 open-protocol card (CB08 / QS668 / Sonicloud)
+        let (ae_name, ae_kind, ae_caps) =
+            classify_ble_advertisement("ae20-1", Some("CB08-8821"), &[], &empty)
+                .expect("ae20 by name");
+        assert_eq!(ae_name, "CB08-8821");
+        assert_eq!(ae_kind, DeviceKind::Ae20Card);
+        assert!(ae_caps.realtime_audio && ae_caps.has_file_sync && ae_caps.has_remote_record_control);
+        assert_eq!(ae_caps.ota_mode, "none");
+
+        let (ae_uuid_name, ae_uuid_kind, _) = classify_ble_advertisement(
+            "ae20-uuid",
+            None,
+            &[reai_ae20_sdk::SERVICE_UUID],
+            &empty,
+        )
+        .expect("ae20 by uuid");
+        assert_eq!(ae_uuid_kind, DeviceKind::Ae20Card);
+        assert!(ae_uuid_name.starts_with("CB08-"));
+
+        // 2. Pocket AI (PKT01) sharing 001120a0 with iFlytek A1 must NOT misclassify
+        let (pkt_name, pkt_kind, pkt_caps) = classify_ble_advertisement(
+            "pkt-1",
+            Some("PKT01_GREY_4F9A"),
+            &[
+                reai_pocket_sdk::AUDIO_SERVICE_UUID,
+                reai_pocket_sdk::ADVERTISED_SERVICE_5536,
+                reai_pocket_sdk::ADVERTISED_SERVICE_2222,
+            ],
+            &empty,
+        )
+        .expect("pocket by name+services");
+        assert_eq!(pkt_name, "PKT01_GREY_4F9A");
+        assert_eq!(pkt_kind, DeviceKind::PocketPkt01);
+        assert!(pkt_caps.realtime_audio && pkt_caps.has_file_sync && !pkt_caps.has_remote_record_control);
+
+        // Shared 001120a0 with 5536+2222 and no iFlytek MFD -> Pocket AI
+        let (_, pkt_svc_kind, _) = classify_ble_advertisement(
+            "pkt-2",
+            None,
+            &[
+                reai_pocket_sdk::AUDIO_SERVICE_UUID,
+                reai_pocket_sdk::ADVERTISED_SERVICE_5536,
+                reai_pocket_sdk::ADVERTISED_SERVICE_2222,
+            ],
+            &empty,
+        )
+        .expect("pocket by 5536+2222");
+        assert_eq!(pkt_svc_kind, DeviceKind::PocketPkt01);
+
+        // 3. Limitless Pendant (LSPT01)
+        let (lim_name, lim_kind, lim_caps) = classify_ble_advertisement(
+            "lim-1",
+            None,
+            &[reai_limitless_sdk::SERVICE_UUID],
+            &empty,
+        )
+        .expect("limitless by uuid");
+        assert_eq!(lim_kind, DeviceKind::LimitlessPendant);
+        assert!(lim_name.starts_with("Pendant-"));
+        assert!(!lim_caps.realtime_audio && lim_caps.has_file_sync && lim_caps.has_mark_button);
     }
 }

@@ -4810,6 +4810,33 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
     });
   }
 
+  Future<void> _toggleAe20(bool next) async {
+    await widget.config.setAe20LinkEnabled(next);
+    await widget.device?.setExtHardwareEnabled(ae20: next);
+    if (!mounted) return;
+    setState(() {
+      _hint = next ? '已开启公模开放协议录音卡（CB08/QS668）扫描联动' : '已关闭公模开放协议录音卡联动';
+    });
+  }
+
+  Future<void> _togglePocket(bool next) async {
+    await widget.config.setPocketLinkEnabled(next);
+    await widget.device?.setExtHardwareEnabled(pocket: next);
+    if (!mounted) return;
+    setState(() {
+      _hint = next ? '已开启 Pocket AI 录音卡（PKT01）扫描联动' : '已关闭 Pocket AI 录音卡联动';
+    });
+  }
+
+  Future<void> _toggleLimitless(bool next) async {
+    await widget.config.setLimitlessLinkEnabled(next);
+    await widget.device?.setExtHardwareEnabled(limitless: next);
+    if (!mounted) return;
+    setState(() {
+      _hint = next ? '已开启 Limitless Pendant 扫描联动' : '已关闭 Limitless Pendant 联动';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
@@ -4823,6 +4850,9 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
         final omiOn = widget.config.omiLinkEnabled;
         final feishuOn = widget.config.feishuLinkEnabled;
         final iflytekOn = widget.config.iflytekA1LinkEnabled;
+        final ae20On = widget.config.ae20LinkEnabled;
+        final pocketOn = widget.config.pocketLinkEnabled;
+        final limitlessOn = widget.config.limitlessLinkEnabled;
         final omiConn =
             dev?.isConnected == true && dev?.activeKind == DeviceKind.omiCv1;
         final feishuConn =
@@ -4831,6 +4861,14 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
         final iflytekConn =
             dev?.isConnected == true &&
             dev?.activeKind == DeviceKind.iflytekA1;
+        final ae20Conn =
+            dev?.isConnected == true && dev?.activeKind == DeviceKind.ae20Card;
+        final pocketConn =
+            dev?.isConnected == true &&
+            dev?.activeKind == DeviceKind.pocketPkt01;
+        final limitlessConn =
+            dev?.isConnected == true &&
+            dev?.activeKind == DeviceKind.limitlessPendant;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -4890,8 +4928,66 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
                     subtitle: '蓝牙实时拾音、远程启停与板载录音同步（本机 SBC 解码），固件走官方 App',
                     enabled: iflytekOn,
                     connected: iflytekConn,
-                    bottomRadius: 12,
                     onChanged: () => unawaited(_toggleIflytekA1(!iflytekOn)),
+                  ),
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: c.sep,
+                  ),
+                  _extHardwareRow(
+                    context,
+                    cardKey: const Key('ext-ae20-card'),
+                    switchKey: const Key('ext-ae20-switch'),
+                    title: '公模开放协议录音卡',
+                    modelTag: 'CB08/QS668',
+                    subtitle: '支持声云 Pnote / CB08 / QS668 等 0xAE20 开放协议卡片，免密钥直连、实时 Opus 流与断点续传',
+                    enabled: ae20On,
+                    connected: ae20Conn,
+                    onChanged: () => unawaited(_toggleAe20(!ae20On)),
+                  ),
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: c.sep,
+                  ),
+                  _extHardwareRow(
+                    context,
+                    cardKey: const Key('ext-pocket-card'),
+                    switchKey: const Key('ext-pocket-switch'),
+                    title: 'Pocket AI 录音卡',
+                    modelTag: 'PKT01',
+                    statusTag: 'Beta',
+                    statusKey: const Key('ext-pocket-beta'),
+                    subtitle: '硬件重置后一键接管，机身侧键控录，支持 BLE 拉取 16kHz MP3 与实时流监听',
+                    enabled: pocketOn,
+                    connected: pocketConn,
+                    onChanged: () => unawaited(_togglePocket(!pocketOn)),
+                  ),
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: c.sep,
+                  ),
+                  _extHardwareRow(
+                    context,
+                    cardKey: const Key('ext-limitless-card'),
+                    switchKey: const Key('ext-limitless-switch'),
+                    title: 'Limitless Pendant',
+                    modelTag: 'LSPT01',
+                    statusTag: 'Beta',
+                    statusKey: const Key('ext-limitless-beta'),
+                    subtitle: '重置后经系统蓝牙配对同步板载 Opus 录音，支持远程启停与按键打点',
+                    enabled: limitlessOn,
+                    connected: limitlessConn,
+                    bottomRadius: 12,
+                    onChanged: () => unawaited(_toggleLimitless(!limitlessOn)),
                   ),
                 ],
               ),

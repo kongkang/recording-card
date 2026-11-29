@@ -662,6 +662,9 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
       omi: _agentConfig.omiLinkEnabled,
       feishu: _agentConfig.feishuLinkEnabled,
       iflytekA1: _agentConfig.iflytekA1LinkEnabled,
+      ae20: _agentConfig.ae20LinkEnabled,
+      pocket: _agentConfig.pocketLinkEnabled,
+      limitless: _agentConfig.limitlessLinkEnabled,
     );
     if (!mounted) return;
     await _device.restoreLink();

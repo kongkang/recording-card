@@ -204,7 +204,15 @@ void main() {
     expect(find.byKey(const Key('ext-feishu-beta')), findsOneWidget);
     expect(find.byKey(const Key('ext-iflytek-card')), findsOneWidget);
     expect(find.byKey(const Key('ext-iflytek-switch')), findsOneWidget);
-    expect(find.text('Beta'), findsOneWidget);
+    expect(find.byKey(const Key('ext-ae20-card')), findsOneWidget);
+    expect(find.byKey(const Key('ext-ae20-switch')), findsOneWidget);
+    expect(find.byKey(const Key('ext-pocket-card')), findsOneWidget);
+    expect(find.byKey(const Key('ext-pocket-beta')), findsOneWidget);
+    expect(find.byKey(const Key('ext-pocket-switch')), findsOneWidget);
+    expect(find.byKey(const Key('ext-limitless-card')), findsOneWidget);
+    expect(find.byKey(const Key('ext-limitless-beta')), findsOneWidget);
+    expect(find.byKey(const Key('ext-limitless-switch')), findsOneWidget);
+    expect(find.text('Beta'), findsNWidgets(3));
 
     await tester.tap(find.byKey(const Key('ext-omi-switch')));
     await tester.pump();
@@ -492,5 +500,187 @@ void main() {
     await tester.pump();
     expect(env.agentConfig.iflytekA1LinkEnabled, isFalse);
     expect(env.device.isConnected, isFalse);
+  });
+
+  testWidgets('开启公模 0xAE20 / Pocket AI / Limitless Pendant 联动：过滤、短名与能力裁剪', (
+    tester,
+  ) async {
+    final env = await _pumpExtShell(tester);
+    env.gateway.devices = [
+      ...env.gateway.devices,
+      const CardDevice(
+        id: 'ae20-1',
+        name: 'CB08-8821',
+        rssi: -46,
+        kind: DeviceKind.ae20Card,
+      ),
+      const CardDevice(
+        id: 'pocket-1',
+        name: 'PKT01_GREY_4F9A',
+        rssi: -49,
+        kind: DeviceKind.pocketPkt01,
+      ),
+      const CardDevice(
+        id: 'limitless-1',
+        name: 'Pendant-9C02',
+        rssi: -53,
+        kind: DeviceKind.limitlessPendant,
+      ),
+    ];
+
+    // 默认未开启时全部严格隐藏，保留 3 款原生硬件基线
+    await tester.tap(find.byKey(const Key('hw-capsule')));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('dev-item-ae20-1')), findsNothing);
+    expect(find.byKey(const Key('dev-item-pocket-1')), findsNothing);
+    expect(find.byKey(const Key('dev-item-limitless-1')), findsNothing);
+    await tester.tap(find.byKey(const Key('sheet-close')));
+    await tester.pump();
+
+    // 进入 Setting → 第三方硬件联动，依次开启 3 款新硬件
+    await tester.tap(find.byKey(const Key('nav-setting')));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('set-ext-hw')),
+      220,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('setting-list')),
+        matching: find.byType(Scrollable),
+      ).first,
+    );
+    await tester.tap(find.byKey(const Key('set-ext-hw')));
+    await tester.pumpAndSettle();
+
+    final listScroll = find.byType(Scrollable).last;
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('ext-ae20-switch')),
+      180,
+      scrollable: listScroll,
+    );
+    await tester.ensureVisible(find.byKey(const Key('ext-ae20-switch')));
+    await tester.tap(find.byKey(const Key('ext-ae20-switch')));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('ext-pocket-switch')),
+      180,
+      scrollable: listScroll,
+    );
+    await tester.ensureVisible(find.byKey(const Key('ext-pocket-switch')));
+    await tester.tap(find.byKey(const Key('ext-pocket-switch')));
+    await tester.pump();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('ext-limitless-switch')),
+      180,
+      scrollable: listScroll,
+    );
+    await tester.ensureVisible(find.byKey(const Key('ext-limitless-switch')));
+    await tester.tap(find.byKey(const Key('ext-limitless-switch')));
+    await tester.pump();
+
+    expect(env.agentConfig.ae20LinkEnabled, isTrue);
+    expect(env.agentConfig.pocketLinkEnabled, isTrue);
+    expect(env.agentConfig.limitlessLinkEnabled, isTrue);
+    expect(env.device.ae20LinkEnabled, isTrue);
+    expect(env.device.pocketLinkEnabled, isTrue);
+    expect(env.device.limitlessLinkEnabled, isTrue);
+
+    await tester.tap(find.byKey(const Key('crumb-back')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Text>(find.byKey(const Key('sv-exthw'))).data,
+      '已开启 3 款',
+    );
+
+    // 1) 验证公模 0xAE20 录音卡（短名 8821 + 远程开关 + 同步）
+    env.gateway.connectResult = const CardSnapshot(
+      batteryLevel: 90,
+      isCharging: false,
+      wifiOpen: false,
+      recording: false,
+      fwVersion: '1.2.23',
+      fwVersionCode: 1223,
+      wifiVersion: '',
+      wifiVersionCode: 0,
+      deviceName: 'CB08-8821',
+      deviceId: 'ae20-1',
+      deviceKind: DeviceKind.ae20Card,
+      displayModel: '公模录音卡',
+      capabilities: HardwareCapabilities.ae20Card,
+    );
+    await tester.tap(find.byKey(const Key('hw-capsule')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('8821'), findsOneWidget);
+    expect(find.text('4F9A'), findsOneWidget);
+    expect(find.text('9C02'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('dev-item-ae20-1')));
+    await tester.pump();
+    await tester.pump();
+    expect(env.device.activeKind, DeviceKind.ae20Card);
+    expect(find.byKey(const Key('rec-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('sync-now')), findsOneWidget);
+    expect(find.byKey(const Key('wifi-row')), findsNothing);
+    expect(find.byKey(const Key('fw-update')), findsNothing);
+
+    await env.device.disconnectSafely();
+    await tester.pump();
+
+    // 2) 验证 Pocket AI 录音卡（机身侧键控录：隐藏 rec-toggle、展示 rec-physical-only）
+    env.gateway.connectResult = const CardSnapshot(
+      batteryLevel: 76,
+      isCharging: false,
+      wifiOpen: false,
+      recording: false,
+      fwVersion: '1.8',
+      fwVersionCode: 18,
+      wifiVersion: '',
+      wifiVersionCode: 0,
+      deviceName: 'PKT01_GREY_4F9A',
+      deviceId: 'pocket-1',
+      deviceKind: DeviceKind.pocketPkt01,
+      displayModel: 'Pocket AI 录音卡',
+      capabilities: HardwareCapabilities.pocketPkt01,
+    );
+    await tester.tap(find.byKey(const Key('dev-item-pocket-1')));
+    await tester.pump();
+    await tester.pump();
+    expect(env.device.activeKind, DeviceKind.pocketPkt01);
+    expect(find.byKey(const Key('rec-toggle')), findsNothing);
+    expect(find.byKey(const Key('rec-physical-only')), findsOneWidget);
+    expect(find.byKey(const Key('sync-now')), findsOneWidget);
+    expect(find.byKey(const Key('wifi-row')), findsNothing);
+    expect(find.byKey(const Key('fw-update')), findsNothing);
+
+    await env.device.disconnectSafely();
+    await tester.pump();
+
+    // 3) 验证 Limitless Pendant（远程开关 + 同步 + 隐藏 Wi-Fi / OTA）
+    env.gateway.connectResult = const CardSnapshot(
+      batteryLevel: 68,
+      isCharging: false,
+      wifiOpen: false,
+      recording: false,
+      fwVersion: '1.1.20',
+      fwVersionCode: 1120,
+      wifiVersion: '',
+      wifiVersionCode: 0,
+      deviceName: 'Pendant-9C02',
+      deviceId: 'limitless-1',
+      deviceKind: DeviceKind.limitlessPendant,
+      displayModel: 'Limitless Pendant',
+      capabilities: HardwareCapabilities.limitlessPendant,
+    );
+    await tester.tap(find.byKey(const Key('dev-item-limitless-1')));
+    await tester.pump();
+    await tester.pump();
+    expect(env.device.activeKind, DeviceKind.limitlessPendant);
+    expect(find.byKey(const Key('rec-toggle')), findsOneWidget);
+    expect(find.byKey(const Key('rec-physical-only')), findsNothing);
+    expect(find.byKey(const Key('sync-now')), findsOneWidget);
+    expect(find.byKey(const Key('wifi-row')), findsNothing);
+    expect(find.byKey(const Key('fw-update')), findsNothing);
   });
 }
