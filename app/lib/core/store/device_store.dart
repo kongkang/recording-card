@@ -91,6 +91,9 @@ class DeviceStore extends ChangeNotifier {
     bool initialOmiLinkEnabled = false,
     bool initialFeishuLinkEnabled = false,
     bool initialIflytekA1LinkEnabled = false,
+    bool initialAe20LinkEnabled = false,
+    bool initialPocketLinkEnabled = false,
+    bool initialLimitlessLinkEnabled = false,
     bool deferInitialRestore = false,
     this.onAutoSyncMissedData,
     AgentConfigStore? agentConfig,
@@ -142,6 +145,9 @@ class DeviceStore extends ChangeNotifier {
     _omiLinkEnabled = initialOmiLinkEnabled;
     _feishuLinkEnabled = initialFeishuLinkEnabled;
     _iflytekA1LinkEnabled = initialIflytekA1LinkEnabled;
+    _ae20LinkEnabled = initialAe20LinkEnabled;
+    _pocketLinkEnabled = initialPocketLinkEnabled;
+    _limitlessLinkEnabled = initialLimitlessLinkEnabled;
     _lastSyncedLocalOnly = _agentConfig?.localOnlyMode;
     _agentConfig?.addListener(_onAgentConfigUpdated);
     _bindDownloadProgressActivity(_bleGateway);
@@ -624,6 +630,9 @@ class DeviceStore extends ChangeNotifier {
     DeviceKind.omiCv1 => _omiLinkEnabled,
     DeviceKind.feishuD3200 => _feishuLinkEnabled,
     DeviceKind.iflytekA1 => _iflytekA1LinkEnabled,
+    DeviceKind.ae20Card => _ae20LinkEnabled,
+    DeviceKind.pocketPkt01 => _pocketLinkEnabled,
+    DeviceKind.limitlessPendant => _limitlessLinkEnabled,
     DeviceKind.cardV2 || DeviceKind.dyjV1 || DeviceKind.boardV21 => true,
   };
 
@@ -923,10 +932,16 @@ class DeviceStore extends ChangeNotifier {
   bool _omiLinkEnabled = false;
   bool _feishuLinkEnabled = false;
   bool _iflytekA1LinkEnabled = false;
+  bool _ae20LinkEnabled = false;
+  bool _pocketLinkEnabled = false;
+  bool _limitlessLinkEnabled = false;
 
   bool get omiLinkEnabled => _omiLinkEnabled;
   bool get feishuLinkEnabled => _feishuLinkEnabled;
   bool get iflytekA1LinkEnabled => _iflytekA1LinkEnabled;
+  bool get ae20LinkEnabled => _ae20LinkEnabled;
+  bool get pocketLinkEnabled => _pocketLinkEnabled;
+  bool get limitlessLinkEnabled => _limitlessLinkEnabled;
 
   /// 只展示我们自己的录音卡/点一机/键盘（按需含已开启的 Apple Watch 与第三方硬件）。
   ///
@@ -938,6 +953,9 @@ class DeviceStore extends ChangeNotifier {
     bool allowOmi = false,
     bool allowFeishu = false,
     bool allowIflytekA1 = false,
+    bool allowAe20 = false,
+    bool allowPocket = false,
+    bool allowLimitless = false,
     bool listAll = false,
   }) {
     if (listAll) return true;
@@ -949,6 +967,9 @@ class DeviceStore extends ChangeNotifier {
       DeviceKind.omiCv1 => allowOmi,
       DeviceKind.feishuD3200 => allowFeishu,
       DeviceKind.iflytekA1 => allowIflytekA1,
+      DeviceKind.ae20Card => allowAe20,
+      DeviceKind.pocketPkt01 => allowPocket,
+      DeviceKind.limitlessPendant => allowLimitless,
     };
   }
 
@@ -956,21 +977,38 @@ class DeviceStore extends ChangeNotifier {
     bool? omi,
     bool? feishu,
     bool? iflytekA1,
+    bool? ae20,
+    bool? pocket,
+    bool? limitless,
   }) async {
     final nextOmi = omi ?? _omiLinkEnabled;
     final nextFeishu = feishu ?? _feishuLinkEnabled;
     final nextIflytekA1 = iflytekA1 ?? _iflytekA1LinkEnabled;
+    final nextAe20 = ae20 ?? _ae20LinkEnabled;
+    final nextPocket = pocket ?? _pocketLinkEnabled;
+    final nextLimitless = limitless ?? _limitlessLinkEnabled;
     if (nextOmi == _omiLinkEnabled &&
         nextFeishu == _feishuLinkEnabled &&
-        nextIflytekA1 == _iflytekA1LinkEnabled) {
+        nextIflytekA1 == _iflytekA1LinkEnabled &&
+        nextAe20 == _ae20LinkEnabled &&
+        nextPocket == _pocketLinkEnabled &&
+        nextLimitless == _limitlessLinkEnabled) {
       return;
     }
     _omiLinkEnabled = nextOmi;
     _feishuLinkEnabled = nextFeishu;
     _iflytekA1LinkEnabled = nextIflytekA1;
+    _ae20LinkEnabled = nextAe20;
+    _pocketLinkEnabled = nextPocket;
+    _limitlessLinkEnabled = nextLimitless;
     if ((!nextOmi && isConnected && activeKind == DeviceKind.omiCv1) ||
         (!nextFeishu && isConnected && activeKind == DeviceKind.feishuD3200) ||
-        (!nextIflytekA1 && isConnected && activeKind == DeviceKind.iflytekA1)) {
+        (!nextIflytekA1 && isConnected && activeKind == DeviceKind.iflytekA1) ||
+        (!nextAe20 && isConnected && activeKind == DeviceKind.ae20Card) ||
+        (!nextPocket && isConnected && activeKind == DeviceKind.pocketPkt01) ||
+        (!nextLimitless &&
+            isConnected &&
+            activeKind == DeviceKind.limitlessPendant)) {
       await disconnectSafely();
     }
     if (!nextOmi) {
@@ -982,6 +1020,15 @@ class DeviceStore extends ChangeNotifier {
     if (!nextIflytekA1) {
       await _clearPersistedIfMatching(DeviceKind.iflytekA1);
     }
+    if (!nextAe20) {
+      await _clearPersistedIfMatching(DeviceKind.ae20Card);
+    }
+    if (!nextPocket) {
+      await _clearPersistedIfMatching(DeviceKind.pocketPkt01);
+    }
+    if (!nextLimitless) {
+      await _clearPersistedIfMatching(DeviceKind.limitlessPendant);
+    }
     if (discovered.isNotEmpty) {
       discovered = discovered
           .where(
@@ -991,6 +1038,9 @@ class DeviceStore extends ChangeNotifier {
               allowOmi: _omiLinkEnabled,
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
+              allowAe20: _ae20LinkEnabled,
+              allowPocket: _pocketLinkEnabled,
+              allowLimitless: _limitlessLinkEnabled,
             ),
           )
           .toList(growable: false);
@@ -1189,6 +1239,9 @@ class DeviceStore extends ChangeNotifier {
               allowOmi: _omiLinkEnabled,
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
+              allowAe20: _ae20LinkEnabled,
+              allowPocket: _pocketLinkEnabled,
+              allowLimitless: _limitlessLinkEnabled,
             ))
               device,
         ]..sort((a, b) => (b.rssi ?? -100).compareTo(a.rssi ?? -100));

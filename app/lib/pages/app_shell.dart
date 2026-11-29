@@ -474,12 +474,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     if (_agentConfig.omiLinkEnabled != _device.omiLinkEnabled ||
         _agentConfig.feishuLinkEnabled != _device.feishuLinkEnabled ||
-        _agentConfig.iflytekA1LinkEnabled != _device.iflytekA1LinkEnabled) {
+        _agentConfig.iflytekA1LinkEnabled != _device.iflytekA1LinkEnabled ||
+        _agentConfig.ae20LinkEnabled != _device.ae20LinkEnabled ||
+        _agentConfig.pocketLinkEnabled != _device.pocketLinkEnabled ||
+        _agentConfig.limitlessLinkEnabled != _device.limitlessLinkEnabled) {
       unawaited(
         _device.setExtHardwareEnabled(
           omi: _agentConfig.omiLinkEnabled,
           feishu: _agentConfig.feishuLinkEnabled,
           iflytekA1: _agentConfig.iflytekA1LinkEnabled,
+          ae20: _agentConfig.ae20LinkEnabled,
+          pocket: _agentConfig.pocketLinkEnabled,
+          limitless: _agentConfig.limitlessLinkEnabled,
         ),
       );
     }

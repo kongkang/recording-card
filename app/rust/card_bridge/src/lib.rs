@@ -26,10 +26,13 @@ use btleplug::api::{
 use futures::StreamExt;
 use capabilities::{classify_ble_advertisement, DeviceKind};
 use dyj_v1_session::{parse_dyj_audio_filename, version_code_from_semver, DyjV1Session};
+use reai_ae20_sdk::Ae20SdkDriver;
 use reai_ext_sdk::{RecorderDevice, RecorderSdkDriver, SdkDeviceEvent};
 use reai_feishu_sdk::FeishuSdkDriver;
 use reai_iflytek_sdk::IflytekSdkDriver;
+use reai_limitless_sdk::LimitlessSdkDriver;
 use reai_omi_sdk::OmiSdkDriver;
+use reai_pocket_sdk::PocketSdkDriver;
 use reai_board_sdk::kernel::audio::{
     AudioFrame, AudioStreamAction, AudioStreamScope, AudioTransport,
 };
@@ -318,7 +321,7 @@ static STATE: OnceLock<BridgeState> = OnceLock::new();
 static VERSION: &str = concat!(
     "card_bridge/",
     env!("CARGO_PKG_VERSION"),
-    " card-v2/0.0.8 dyj-v1/0.1 board-v21/0.3 omi/0.1 feishu/0.1 iflytek/0.1"
+    " card-v2/0.0.8 dyj-v1/0.1 board-v21/0.3 omi/0.1 feishu/0.1 iflytek/0.1 ae20/0.1 pocket/0.1 limitless/0.1"
 );
 
 /// Android 直连 logcat 的零依赖检查点输出（不经 log crate，绕开 logger 初始化问题）。
@@ -1001,6 +1004,9 @@ pub(crate) fn known_hardware_service_uuids() -> Vec<uuid::Uuid> {
         reai_omi_sdk::protocol::SVC_FRIEND_PENDANT_UUID,
         reai_feishu_sdk::SERVICE_UUID,
         reai_iflytek_sdk::SERVICE_UUID,
+        reai_ae20_sdk::SERVICE_UUID,
+        reai_pocket_sdk::ADVERTISED_SERVICE_5536,
+        reai_limitless_sdk::SERVICE_UUID,
         reai_board_sdk::kernel::protocol_gatt::SERVICE_UUID,
         uuid::Uuid::from_u128(0x0000fe60_0000_1000_8000_00805f9b34fb),
         uuid::Uuid::from_u128(0x0000ff10_0000_1000_8000_00805f9b34fb),
@@ -1355,7 +1361,19 @@ async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
             })?;
             connect_board_v21(&id, &name).await?
         }
-        DeviceKind::OmiCv1 | DeviceKind::FeishuD3200 | DeviceKind::IflytekA1 => {
+        DeviceKind::OmiCv1
+        | DeviceKind::FeishuD3200
+        | DeviceKind::IflytekA1
+        | DeviceKind::Ae20Card
+        | DeviceKind::PocketPkt01
+        | DeviceKind::LimitlessPendant => {
+            if target_kind == DeviceKind::PocketPkt01 {
+                let sk = payload
+                    .get("pocketSessionKey")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                reai_pocket_sdk::set_session_key_override(&id, sk);
+            }
             connect_external_sdk(&id, target_name.as_deref(), target_kind).await?
         }
     };
@@ -1982,6 +2000,9 @@ async fn connect_external_sdk(
         DeviceKind::OmiCv1 => &OmiSdkDriver,
         DeviceKind::FeishuD3200 => &FeishuSdkDriver,
         DeviceKind::IflytekA1 => &IflytekSdkDriver,
+        DeviceKind::Ae20Card => &Ae20SdkDriver,
+        DeviceKind::PocketPkt01 => &PocketSdkDriver,
+        DeviceKind::LimitlessPendant => &LimitlessSdkDriver,
         _ => {
             return Err(BridgeError::from(format!(
                 "非第三方 SDK 设备类型: {}",
@@ -8648,6 +8669,9 @@ mod tests {
         assert!(services.contains(&reai_omi_sdk::protocol::SVC_FRIEND_PENDANT_UUID));
         assert!(services.contains(&reai_feishu_sdk::SERVICE_UUID));
         assert!(services.contains(&reai_iflytek_sdk::SERVICE_UUID));
+        assert!(services.contains(&reai_ae20_sdk::SERVICE_UUID));
+        assert!(services.contains(&reai_pocket_sdk::ADVERTISED_SERVICE_5536));
+        assert!(services.contains(&reai_limitless_sdk::SERVICE_UUID));
         assert!(services.contains(&reai_board_sdk::kernel::protocol_gatt::SERVICE_UUID));
         assert!(services.contains(&uuid::Uuid::parse_str("0000fe60-0000-1000-8000-00805f9b34fb").unwrap()));
         assert!(services.contains(&uuid::Uuid::parse_str(NUS_SERVICE_UUID).unwrap()));

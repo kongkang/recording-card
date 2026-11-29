@@ -33,6 +33,9 @@ enum DeviceKind {
   omiCv1('omi_cv1', 'Omi 录音器'),
   feishuD3200('feishu_d3200', '飞书录音豆'),
   iflytekA1('iflytek_a1', '讯飞智能录音笔 A1'),
+  ae20Card('ae20_card', '公模录音卡'),
+  pocketPkt01('pocket_pkt01', 'Pocket AI 录音卡'),
+  limitlessPendant('limitless_pendant', 'Limitless Pendant'),
   appleWatch('apple_watch', 'Apple Watch');
 
   const DeviceKind(this.code, this.displayModel);
@@ -80,6 +83,29 @@ enum DeviceKind {
         trimmed.startsWith('訊飛錄音筆A1')) {
       return DeviceKind.iflytekA1;
     }
+    if (trimmed == 'CB08' ||
+        trimmed.startsWith('CB08-') ||
+        trimmed.startsWith('CB08_') ||
+        trimmed.startsWith('CB08 ') ||
+        trimmed == 'QS668' ||
+        trimmed.startsWith('QS668-') ||
+        trimmed.startsWith('QS668_') ||
+        trimmed.startsWith('QS668 ') ||
+        trimmed.startsWith('PNOTE') ||
+        trimmed.startsWith('SONICLOUD') ||
+        trimmed.startsWith('WB-RC100')) {
+      return DeviceKind.ae20Card;
+    }
+    if (trimmed.startsWith('PKT01')) {
+      return DeviceKind.pocketPkt01;
+    }
+    if (trimmed == 'PENDANT' ||
+        trimmed.startsWith('PENDANT-') ||
+        trimmed.startsWith('PENDANT_') ||
+        trimmed.startsWith('PENDANT ') ||
+        trimmed.startsWith('LIMITLESS')) {
+      return DeviceKind.limitlessPendant;
+    }
     return null;
   }
 
@@ -111,6 +137,22 @@ enum DeviceKind {
       'IFLYTEK_A1-',
       'IFLYTEK A1 ',
       'IFLYREC_A1_',
+      'CB08-',
+      'CB08_',
+      'CB08 ',
+      'QS668-',
+      'QS668_',
+      'QS668 ',
+      'PNOTE-',
+      'PNOTE_',
+      'PKT01_GREY_',
+      'PKT01_',
+      'PKT01-',
+      'PENDANT-',
+      'PENDANT_',
+      'PENDANT ',
+      'LIMITLESS-',
+      'LIMITLESS_',
     ]) {
       if (upper.startsWith(prefix)) {
         final suffix = trimmed.substring(prefix.length).trim();
@@ -134,6 +176,12 @@ enum DeviceKind {
         return DeviceKind.feishuD3200;
       case 'iflytek_a1':
         return DeviceKind.iflytekA1;
+      case 'ae20_card':
+        return DeviceKind.ae20Card;
+      case 'pocket_pkt01':
+        return DeviceKind.pocketPkt01;
+      case 'limitless_pendant':
+        return DeviceKind.limitlessPendant;
       case 'apple_watch':
         return DeviceKind.appleWatch;
       default:
@@ -278,6 +326,47 @@ class HardwareCapabilities {
     otaMode: 'none',
   );
 
+  /// 公模开放协议 0xAE20 录音卡（声云 Pnote / CB08 / QS668：免密钥直连、Opus 实时流与断点续传）。
+  static const ae20Card = HardwareCapabilities(
+    realtimeAudio: true,
+    hasOnboardStorage: true,
+    hasFileSync: true,
+    hasWifiConfig: false,
+    hasCameraMedia: false,
+    hasPhysicalRecordToggle: true,
+    hasRemoteRecordControl: true,
+    hasMarkButton: false,
+    hasStandaloneRealtimeStream: true,
+    otaMode: 'none',
+  );
+
+  /// Hey Pocket AI 录音卡（PKT01：重置后一键接管，机身侧键控录，明文 16kHz MP3 拉取与实时流）。
+  static const pocketPkt01 = HardwareCapabilities(
+    realtimeAudio: true,
+    hasOnboardStorage: true,
+    hasFileSync: true,
+    hasWifiConfig: false,
+    hasCameraMedia: false,
+    hasPhysicalRecordToggle: true,
+    hasRemoteRecordControl: false,
+    hasMarkButton: false,
+    hasStandaloneRealtimeStream: true,
+    otaMode: 'none',
+  );
+
+  /// Limitless Pendant（LSPT01：系统蓝牙配对同步板载 Opus 录音 + 按键打点）。
+  static const limitlessPendant = HardwareCapabilities(
+    realtimeAudio: false,
+    hasOnboardStorage: true,
+    hasFileSync: true,
+    hasWifiConfig: false,
+    hasCameraMedia: false,
+    hasPhysicalRecordToggle: true,
+    hasRemoteRecordControl: true,
+    hasMarkButton: true,
+    otaMode: 'none',
+  );
+
   /// Apple Watch 独立采集硬件（WCSession 本地传片 + 表端离线缓存，无蓝牙实时 PCM 流 / Wi-Fi / 固件 OTA）。
   static const appleWatch = HardwareCapabilities(
     realtimeAudio: false,
@@ -298,6 +387,9 @@ class HardwareCapabilities {
     DeviceKind.omiCv1 => omiCv1,
     DeviceKind.feishuD3200 => feishuD3200,
     DeviceKind.iflytekA1 => iflytekA1,
+    DeviceKind.ae20Card => ae20Card,
+    DeviceKind.pocketPkt01 => pocketPkt01,
+    DeviceKind.limitlessPendant => limitlessPendant,
     DeviceKind.appleWatch => appleWatch,
   };
 

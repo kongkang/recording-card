@@ -1,11 +1,18 @@
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Cursor, Write};
 use std::path::Path;
 
 use lc3_codec::common::complex::{Complex, Scaler};
 use lc3_codec::common::config::{FrameDuration, SamplingFrequency};
 use lc3_codec::decoder::lc3_decoder::Lc3Decoder;
 use opus_pure::{OggOpusReader, OpusDecoder, Trim, MAX_PACKET_SAMPLES};
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::DecoderOptions;
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
 
 use crate::types::SdkError;
 
@@ -299,6 +306,130 @@ pub fn decode_lc3_16k_10ms_frame(
     Ok(out)
 }
 
+/// 纯 Rust 将裸 Opus 帧序列解码并写为 16kHz / 16-bit / 单声道 WAV。
+pub fn raw_opus_packets_to_wav_16k_mono(
+    packets: &[&[u8]],
+    output: &Path,
+) -> Result<AudioTranscodeReport, SdkError> {
+    let mut decoder = OpusLiveDecoder::new_16k_mono()?;
+    let mut mono = Vec::with_capacity(packets.len() * 320);
+    for pkt in packets {
+        if pkt.is_empty() {
+            continue;
+        }
+        let samples = decoder.decode_packet(pkt)?;
+        mono.extend_from_slice(&samples);
+    }
+    if mono.is_empty() {
+        return Err(SdkError::Protocol("未解码出有效 Opus 音频帧".into()));
+    }
+    write_wav_16k_mono(output, &mono)
+}
+
+/// 纯 Rust 解码 MP3 字节流（MPEG-1/2 Layer 3）并重采样为 16kHz 单声道 i16 PCM。
+/// 容忍尾部残缺帧或少量损坏帧。
+pub fn mp3_bytes_to_pcm_16k_mono(bytes: &[u8]) -> Result<Vec<i16>, SdkError> {
+    if bytes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let owned = bytes.to_vec();
+    let mss = MediaSourceStream::new(Box::new(Cursor::new(owned)), Default::default());
+    let mut hint = Hint::new();
+    hint.with_extension("mp3");
+
+    let probed = symphonia::default::get_probe()
+        .format(
+            &hint,
+            mss,
+            &FormatOptions::default(),
+            &MetadataOptions::default(),
+        )
+        .map_err(|e| SdkError::Protocol(format!("识别 MP3 容器失败: {e}")))?;
+
+    let mut format = probed.format;
+    let (track_id, codec_params, default_rate) = {
+        let track = format
+            .default_track()
+            .ok_or_else(|| SdkError::Protocol("MP3 缺少有效音轨".into()))?;
+        (
+            track.id,
+            track.codec_params.clone(),
+            track.codec_params.sample_rate.unwrap_or(16_000),
+        )
+    };
+
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&codec_params, &DecoderOptions::default())
+        .map_err(|e| SdkError::Protocol(format!("初始化 MP3 解码器失败: {e}")))?;
+
+    let mut mono_raw = Vec::new();
+    let mut detected_rate = default_rate;
+    let mut sample_buf: Option<SampleBuffer<i16>> = None;
+
+    loop {
+        let packet = match format.next_packet() {
+            Ok(pkt) => pkt,
+            Err(SymphoniaError::IoError(err))
+                if err.kind() == std::io::ErrorKind::UnexpectedEof =>
+            {
+                break;
+            }
+            Err(SymphoniaError::ResetRequired) => {
+                decoder.reset();
+                continue;
+            }
+            Err(_) => break,
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        match decoder.decode(&packet) {
+            Ok(decoded) => {
+                let spec = *decoded.spec();
+                detected_rate = spec.rate.max(8_000);
+                let ch = spec.channels.count().max(1);
+                let capacity = decoded.capacity() as u64;
+                let needs_new = sample_buf
+                    .as_ref()
+                    .is_none_or(|b| b.capacity() < decoded.frames() * ch);
+                if needs_new {
+                    sample_buf = Some(SampleBuffer::<i16>::new(capacity, spec));
+                }
+                if let Some(buf) = sample_buf.as_mut() {
+                    buf.copy_interleaved_ref(decoded);
+                    let samples = buf.samples();
+                    if ch == 1 {
+                        mono_raw.extend_from_slice(samples);
+                    } else {
+                        for frame in samples.chunks_exact(ch) {
+                            let sum: i32 = frame.iter().map(|&s| i32::from(s)).sum();
+                            mono_raw.push((sum / ch as i32) as i16);
+                        }
+                    }
+                }
+            }
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(SymphoniaError::IoError(_)) => break,
+            Err(_) => break,
+        }
+    }
+
+    Ok(resample_mono_to_16k(&mono_raw, detected_rate))
+}
+
+/// 纯 Rust 将 `.mp3` 文件转码为 16kHz / 16-bit / 单声道 WAV。
+pub fn mp3_file_to_wav_16k_mono(
+    input: &Path,
+    output: &Path,
+) -> Result<AudioTranscodeReport, SdkError> {
+    let bytes = std::fs::read(input)?;
+    let pcm = mp3_bytes_to_pcm_16k_mono(&bytes)?;
+    if pcm.is_empty() {
+        return Err(SdkError::Protocol("未解码出有效 MP3 音频帧".into()));
+    }
+    write_wav_16k_mono(output, &pcm)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,6 +527,52 @@ mod tests {
 
         let report = wav_to_16k_mono(&raw_path, &fixed_path).unwrap();
         assert_eq!(report.samples, 320);
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn raw_opus_packets_and_mp3_helpers_handle_valid_and_empty_inputs() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("reai_ext_mp3_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp_dir);
+        std::fs::create_dir_all(&temp_dir).unwrap();
+
+        // 1. Raw Opus packets -> 16k WAV
+        let mut enc = OpusEncoder::new(16_000, 1, Application::Voip).unwrap();
+        let pcm = vec![500i16; 320];
+        let mut pkt1 = vec![0u8; MAX_PACKET_BYTES];
+        let n1 = enc.encode_s16(&pcm, 320, &mut pkt1).unwrap();
+        let mut pkt2 = vec![0u8; MAX_PACKET_BYTES];
+        let n2 = enc.encode_s16(&pcm, 320, &mut pkt2).unwrap();
+        let opus_wav = temp_dir.join("raw_opus.wav");
+        let report = raw_opus_packets_to_wav_16k_mono(&[&pkt1[..n1], &pkt2[..n2]], &opus_wav)
+            .expect("raw opus packets");
+        assert_eq!(report.samples, 640);
+        assert_eq!(report.sample_rate, 16_000);
+
+        // 2. Empty MP3 returns empty PCM; invalid MP3 fails gracefully
+        assert!(mp3_bytes_to_pcm_16k_mono(&[]).unwrap().is_empty());
+        assert!(mp3_bytes_to_pcm_16k_mono(b"not-an-mp3-at-all").is_err());
+
+        // 3. Valid silent MPEG-2 Layer 3 16kHz mono 32kbps 144-byte frame (FF F3 48 C4 ...)
+        let mut silent_mp3 = vec![0u8; 144];
+        silent_mp3[0..4].copy_from_slice(&[0xFF, 0xF3, 0x48, 0xC4]);
+        let decoded = mp3_bytes_to_pcm_16k_mono(&[silent_mp3.clone(), silent_mp3].concat())
+            .expect("valid mpeg2 layer3 frames");
+        assert!(!decoded.is_empty(), "expected decoded MP3 PCM samples");
+
+        let mp3_in = temp_dir.join("sample.mp3");
+        let mp3_wav = temp_dir.join("sample_mp3.wav");
+        let mut double_mp3 = Vec::with_capacity(288);
+        let mut frame = vec![0u8; 144];
+        frame[0..4].copy_from_slice(&[0xFF, 0xF3, 0x48, 0xC4]);
+        double_mp3.extend_from_slice(&frame);
+        double_mp3.extend_from_slice(&frame);
+        std::fs::write(&mp3_in, &double_mp3).unwrap();
+        let mp3_report = mp3_file_to_wav_16k_mono(&mp3_in, &mp3_wav).expect("mp3 to wav");
+        assert_eq!(mp3_report.sample_rate, 16_000);
+        assert!(mp3_report.samples > 0);
+
         let _ = std::fs::remove_dir_all(&temp_dir);
     }
 }
