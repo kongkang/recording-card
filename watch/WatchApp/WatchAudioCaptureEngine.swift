@@ -20,6 +20,13 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
     var onSliceSealed: ((WatchSliceDescriptor) -> Void)?
     var onRecordingStateChanged: (() -> Void)?
     var isPhoneReachableProvider: (() -> Bool)?
+    var onDictationLevel: ((String, UInt8) -> Void)?
+
+    private(set) var activeDictationId: String?
+    private var dictationWasContinuous = false
+    private var dictationRecorder: AVAudioRecorder?
+    private var dictationURL: URL?
+    private var dictationMeterTimer: Timer?
 
     private let manifestStore: WatchManifestStore
     private var currentRecorder: AVAudioRecorder?
@@ -48,6 +55,7 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
 
     deinit {
         tickTimer?.invalidate()
+        dictationMeterTimer?.invalidate()
         if let interruptionObserver {
             NotificationCenter.default.removeObserver(interruptionObserver)
         }
@@ -158,6 +166,151 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         return offsetMs
     }
 
+    // MARK: - 键盘按需短句听写采集（不打断连续录音，不占用手机麦）
+
+    func beginDictationCapture(requestId: String) async -> (ok: Bool, error: String?) {
+        if activeDictationId != nil {
+            cancelDictationCapture(requestId: activeDictationId)
+        }
+
+        if isRecording {
+            rotateToNextSlice()
+            guard isRecording else {
+                return (false, lastError ?? "手表连续录音切换切片失败")
+            }
+            activeDictationId = requestId
+            dictationWasContinuous = true
+            startDictationMeterTimer(requestId: requestId)
+            return (true, nil)
+        }
+
+        let granted = await requestMicPermission()
+        guard granted else {
+            return (false, "请在手表「设置 → 隐私与安全性 → 麦克风」中允许录音权限")
+        }
+
+        do {
+            let audioSession = AVAudioSession.sharedInstance()
+            try audioSession.setCategory(.record, mode: .default, options: [])
+            try audioSession.setActive(true)
+        } catch {
+            return (false, "无法激活手表麦克风：\(error.localizedDescription)")
+        }
+
+        let safeId = requestId.replacingOccurrences(of: "/", with: "_")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dictation_\(safeId).m4a", isDirectory: false)
+        try? FileManager.default.removeItem(at: url)
+
+        do {
+            let recorder = try AVAudioRecorder(url: url, settings: Self.aacSettings())
+            recorder.isMeteringEnabled = true
+            guard recorder.prepareToRecord(), recorder.record() else {
+                try? FileManager.default.removeItem(at: url)
+                try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+                return (false, "手表麦克风启动失败")
+            }
+            dictationRecorder = recorder
+            dictationURL = url
+            activeDictationId = requestId
+            dictationWasContinuous = false
+            startDictationMeterTimer(requestId: requestId)
+            return (true, nil)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            return (false, "手表麦克风启动失败：\(error.localizedDescription)")
+        }
+    }
+
+    func finishDictationCapture(requestId: String) -> (data: Data?, fileURL: URL?, error: String?) {
+        dictationMeterTimer?.invalidate()
+        dictationMeterTimer = nil
+
+        guard let currentId = activeDictationId,
+              currentId == requestId || requestId.isEmpty else {
+            return (nil, nil, "手表未处于听写采集状态")
+        }
+        activeDictationId = nil
+
+        if dictationWasContinuous {
+            dictationWasContinuous = false
+            guard isRecording, let sealedURL = rotateToNextSliceReturningSealedURL() else {
+                return (nil, nil, "手表听写切片封口失败")
+            }
+            let data = try? Data(contentsOf: sealedURL)
+            guard let data, !data.isEmpty else {
+                return (nil, nil, "读取手表听写音频失败")
+            }
+            return (data, nil, nil)
+        }
+
+        let recorder = dictationRecorder
+        let url = dictationURL
+        dictationRecorder = nil
+        dictationURL = nil
+
+        recorder?.stop()
+        if !isRecording {
+            try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        }
+
+        guard let url, let data = try? Data(contentsOf: url), !data.isEmpty else {
+            if let url {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return (nil, nil, "未采集到手表语音")
+        }
+
+        if data.count <= 55_000 {
+            try? FileManager.default.removeItem(at: url)
+            return (data, nil, nil)
+        }
+        return (data, url, nil)
+    }
+
+    func cancelDictationCapture(requestId: String?) {
+        dictationMeterTimer?.invalidate()
+        dictationMeterTimer = nil
+
+        if let requestId, let currentId = activeDictationId, requestId != currentId {
+            return
+        }
+        let wasContinuous = dictationWasContinuous
+        activeDictationId = nil
+        dictationWasContinuous = false
+
+        if !wasContinuous {
+            dictationRecorder?.stop()
+            dictationRecorder = nil
+            if let url = dictationURL {
+                try? FileManager.default.removeItem(at: url)
+                dictationURL = nil
+            }
+            if !isRecording {
+                try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            }
+        }
+    }
+
+    private func startDictationMeterTimer(requestId: String) {
+        dictationMeterTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.activeDictationId == requestId else { return }
+                let recorder = self.dictationWasContinuous ? self.currentRecorder : self.dictationRecorder
+                guard let recorder else { return }
+                recorder.updateMeters()
+                let db = recorder.averagePower(forChannel: 0)
+                let clamped = max(-60.0, min(0.0, db))
+                let normalized = (clamped + 60.0) / 60.0
+                let byteLevel = UInt8(max(0, min(255, Int((normalized * 255.0).rounded()))))
+                self.onDictationLevel?(requestId, byteLevel)
+            }
+        }
+        dictationMeterTimer = timer
+    }
+
     private func startTickTimer() {
         tickTimer?.invalidate()
         sliceElapsedSec = 0
@@ -202,11 +355,16 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
     }
 
     private func rotateToNextSlice() {
-        guard isRecording else { return }
+        _ = rotateToNextSliceReturningSealedURL()
+    }
+
+    @discardableResult
+    private func rotateToNextSliceReturningSealedURL() -> URL? {
+        guard isRecording else { return nil }
         let nextIndex = currentSliceIndex + 1
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
 
-        sealCurrentRecorder(durationOverrideMs: nil, isFinal: false)
+        let sealedURL = sealCurrentRecorder(durationOverrideMs: nil, isFinal: false)
         sliceElapsedSec = 0
         currentSliceIndex = nextIndex
         currentSliceMarksOffsetMs = []
@@ -218,9 +376,10 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         } catch {
             lastError = "切片轮转失败：\(error.localizedDescription)"
             stopRecording()
-            return
+            return sealedURL
         }
         onRecordingStateChanged?()
+        return sealedURL
     }
 
     private func prepareNextSliceRecorder(nextIndex: Int) {
@@ -230,6 +389,7 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         guard let recorder = try? AVAudioRecorder(url: url, settings: Self.aacSettings()) else {
             return
         }
+        recorder.isMeteringEnabled = true
         if recorder.prepareToRecord() {
             prewarmedRecorder = recorder
             prewarmedSliceIndex = nextIndex
@@ -263,9 +423,11 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
             fileName = Self.sliceFileName(sessionId: sessionId, index: index)
             url = manifestStore.recordingsDirectory.appendingPathComponent(fileName, isDirectory: false)
             recorder = try AVAudioRecorder(url: url, settings: Self.aacSettings())
+            recorder.isMeteringEnabled = true
             recorder.prepareToRecord()
         }
 
+        recorder.isMeteringEnabled = true
         guard recorder.record() else {
             throw NSError(
                 domain: "RCWatchAudio",
@@ -280,15 +442,16 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         currentSliceStartAtMs = startAtMs
     }
 
-    private func sealCurrentRecorder(durationOverrideMs: Int64?, isFinal: Bool) {
-        guard let recorder = currentRecorder else { return }
+    @discardableResult
+    private func sealCurrentRecorder(durationOverrideMs: Int64?, isFinal: Bool) -> URL? {
+        guard let recorder = currentRecorder else { return nil }
         recorder.stop()
         currentRecorder = nil
 
         guard let sessionId = currentSessionId,
               let fileName = currentSliceFileName,
               let url = currentSliceURL else {
-            return
+            return nil
         }
 
         currentSliceFileName = nil
@@ -298,7 +461,7 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         let byteSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         guard byteSize > 0 else {
             try? FileManager.default.removeItem(at: url)
-            return
+            return nil
         }
 
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -327,6 +490,7 @@ final class WatchAudioCaptureEngine: NSObject, ObservableObject {
         } catch {
             lastError = "本地账本落盘失败：\(error.localizedDescription)"
         }
+        return url
     }
 
     private func cleanupPrewarmed() {

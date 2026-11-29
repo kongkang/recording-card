@@ -99,6 +99,7 @@ class DeviceStore extends ChangeNotifier {
     Duration? oledHardwareEventDelay,
     Duration? restartReconnectDelay,
     @visibleForTesting Duration? wifiIdleCloseTimeout,
+    this.keyboardStandbyIdleTimeout = const Duration(seconds: 20),
     DateTime Function()? now,
     @visibleForTesting List<Duration>? backgroundReconnectDelays,
     @visibleForTesting Future<CardGateway?> Function()? nativeBridgeRecovery,
@@ -159,6 +160,7 @@ class DeviceStore extends ChangeNotifier {
       backend.onAppBecameActive = handleAppResumed;
       backend.onAudioInterruptionEnded = _retryPendingFailoverOnAudioReady;
     }
+    _phoneMicRecorder.onPcmSamples = (pcm) => onPhonePcmSamples?.call(pcm);
     _watchHardware.addListener(_onWatchHardwareChanged);
     if (initialWatchLinkEnabled && !deferInitialRestore) {
       unawaited(_watchHardware.setLinkEnabled(true));
@@ -1106,6 +1108,7 @@ class DeviceStore extends ChangeNotifier {
         unawaited(connectTo(_lastDevice!));
       }
     }
+    releaseKeyboardStandbyMicIfHardwareReady();
     notifyListeners();
   }
 
@@ -1871,6 +1874,9 @@ class DeviceStore extends ChangeNotifier {
       return;
     }
     _liveRecording = recording;
+    if (recording) {
+      releaseKeyboardStandbyMicIfHardwareReady();
+    }
     final carrySec = _clockTicks;
     _clockTicks = 0;
     final reason = status['reason']?.toString().trim().toLowerCase() ?? '';
@@ -2751,6 +2757,7 @@ class DeviceStore extends ChangeNotifier {
       }
       _checkLowBatterySafeStop();
     }
+    releaseKeyboardStandbyMicIfHardwareReady();
   }
 
   /// 单次设备快照的超时上限。
@@ -2775,6 +2782,7 @@ class DeviceStore extends ChangeNotifier {
       if (linkState != LinkState.connected) {
         linkState = LinkState.connected;
       }
+      releaseKeyboardStandbyMicIfHardwareReady();
       linkError = null;
       _syncCardV2WifiAutoClose();
     } on CardException catch (e) {
@@ -2859,6 +2867,8 @@ class DeviceStore extends ChangeNotifier {
 
   /// 录音命令进行中：UI 用它禁用开关，避免连点造成 start/stop 竞态。
   bool recordingBusy = false;
+  bool? _pendingRecordingTarget;
+  bool? get pendingRecordingTarget => _pendingRecordingTarget;
 
   /// 最近一次录音操作的失败原因。
   ///
@@ -2887,6 +2897,7 @@ class DeviceStore extends ChangeNotifier {
       return null;
     }
     recordingBusy = true;
+    _pendingRecordingTarget = wantStart;
     recordingError = null;
     _powerStatusText = '';
     if (!wantStart) {
@@ -2972,6 +2983,7 @@ class DeviceStore extends ChangeNotifier {
       return e.message;
     } finally {
       recordingBusy = false;
+      _pendingRecordingTarget = null;
       notifyListeners();
     }
   }
@@ -3331,6 +3343,14 @@ class DeviceStore extends ChangeNotifier {
   bool _failoverPhoneRecording = false;
   bool _phoneRecording = false;
   bool _phoneRecordingBusy = false;
+  bool? _pendingPhoneRecordingTarget;
+  bool _tempKeyboardPhoneMicActive = false;
+  bool _keyboardStandbyMic = false;
+  bool _phoneMicHardwareActive = false;
+  int _lastPhoneMicPcmAtMs = 0;
+  Duration keyboardStandbyIdleTimeout;
+  Timer? _keyboardStandbyIdleTimer;
+  final PcmRingBuffer _keyboardStandbyRing = PcmRingBuffer();
   int _phoneRecSec = 0;
   Timer? _phoneClockTimer;
   String? _phoneRecordingError;
@@ -3338,6 +3358,7 @@ class DeviceStore extends ChangeNotifier {
   bool _otaHandoverPhoneRecording = false;
 
   bool _watchFailoverRecording = false;
+  bool _watchFailoverBusy = false;
   DateTime? _watchFailoverStartedAt;
   int _watchFailoverRecSec = 0;
   Timer? _watchFailoverClockTimer;
@@ -3345,11 +3366,22 @@ class DeviceStore extends ChangeNotifier {
   bool _pendingPhoneFailover = false;
   int _pendingFailoverCarrySec = 0;
 
+  void Function(Uint8List pcm16le)? onPhonePcmSamples;
+
   bool get islandEnabled => _islandEnabled;
   bool get isPhoneStandbyArmed => _phoneStandbyArmed;
   bool get isFailoverPhoneRecording => _failoverPhoneRecording;
   bool get isPhoneRecording => _phoneRecording;
+  bool get isKeyboardStandbyMicActive => _keyboardStandbyMic;
+  PcmRingBuffer get keyboardStandbyRingBuffer => _keyboardStandbyRing;
+  bool get isWatchDictationReady =>
+      isConnected &&
+      activeKind == DeviceKind.appleWatch &&
+      _watchHardware.isDictationReachable;
+  int get lastPhoneMicPcmAtMs => _lastPhoneMicPcmAtMs;
   bool get phoneRecordingBusy => _phoneRecordingBusy;
+  bool? get pendingPhoneRecordingTarget => _pendingPhoneRecordingTarget;
+  bool get watchFailoverBusy => _watchFailoverBusy;
   int get phoneRecSeconds => _phoneRecSec;
   String? get phoneRecordingError => _phoneRecordingError;
   DateTime? get phoneRecordingStartedAt => _phoneRecordingStartedAt;
@@ -3555,20 +3587,26 @@ class DeviceStore extends ChangeNotifier {
       if (!keepStandbyArmed) _phoneStandbyArmed = false;
       return;
     }
-    // 先清本地接力标志再向表端发 stop，避免 status 推送重入 _onWatchHardwareChanged 误清 _phoneStandbyArmed
-    _stopWatchFailoverStateOnly();
-    if (!keepStandbyArmed) {
-      _phoneStandbyArmed = false;
-    }
-    try {
-      await _watchHardware.stopRecording().timeout(const Duration(seconds: 6));
-    } on Object catch (e) {
-      debugPrint('[device] stopWatchFailoverRecording failed: $e');
-    }
-    if (stopLiveActivity && !hasActiveRecording) {
-      _stopLiveActivity(force: true);
-    }
+    _watchFailoverBusy = true;
     notifyListeners();
+    try {
+      // 先清本地接力标志再向表端发 stop，避免 status 推送重入 _onWatchHardwareChanged 误清 _phoneStandbyArmed
+      _stopWatchFailoverStateOnly();
+      if (!keepStandbyArmed) {
+        _phoneStandbyArmed = false;
+      }
+      try {
+        await _watchHardware.stopRecording().timeout(const Duration(seconds: 6));
+      } on Object catch (e) {
+        debugPrint('[device] stopWatchFailoverRecording failed: $e');
+      }
+      if (stopLiveActivity && !hasActiveRecording) {
+        _stopLiveActivity(force: true);
+      }
+    } finally {
+      _watchFailoverBusy = false;
+      notifyListeners();
+    }
   }
 
   /// 蓝牙硬件意外断连或异常停录时的级联兜底：
@@ -3778,9 +3816,13 @@ class DeviceStore extends ChangeNotifier {
     if (_phoneRecording) return true;
     if (_phoneRecordingBusy) return false;
     _phoneRecordingBusy = true;
+    _pendingPhoneRecordingTarget = true;
     _phoneRecordingError = null;
     notifyListeners();
     try {
+      if (_tempKeyboardPhoneMicActive) {
+        await stopTempKeyboardPhoneMic();
+      }
       if (_watchFailoverRecording) {
         await stopWatchFailoverRecording(
           keepStandbyArmed: forFailover,
@@ -3826,13 +3868,16 @@ class DeviceStore extends ChangeNotifier {
       }
       final startedAt = _now();
       await _phoneMicRecorder.start(startedAt: startedAt);
-      await _phoneMicBackend.startCapture(
-        _phoneMicRecorder.ingestPcm,
-        onError: (err) {
-          _phoneRecordingError = err;
-          unawaited(stopPhoneRecording());
-        },
-      );
+      if (!_phoneMicHardwareActive) {
+        await _phoneMicBackend.startCapture(
+          _onPhoneMicHardwarePcm,
+          onError: (err) {
+            _phoneRecordingError = err;
+            unawaited(stopPhoneRecording());
+          },
+        );
+        _phoneMicHardwareActive = true;
+      }
       final safeElapsed = initialElapsedSec < 0 ? 0 : initialElapsedSec;
       _phoneRecording = true;
       _pendingPhoneFailover = false;
@@ -3869,6 +3914,7 @@ class DeviceStore extends ChangeNotifier {
       await _phoneMicRecorder.stop();
       _phoneRecording = false;
       _failoverPhoneRecording = false;
+      await _stopPhoneMicHardwareIfUnused();
       final parsed = PhoneMicStartException.tryParse(e);
       if (parsed != null &&
           (parsed.kind == PhoneMicErrorKind.backgroundRestricted ||
@@ -3913,6 +3959,7 @@ class DeviceStore extends ChangeNotifier {
       return false;
     } finally {
       _phoneRecordingBusy = false;
+      _pendingPhoneRecordingTarget = null;
       notifyListeners();
     }
   }
@@ -3933,9 +3980,10 @@ class DeviceStore extends ChangeNotifier {
       return;
     }
     _phoneRecordingBusy = true;
+    _pendingPhoneRecordingTarget = false;
     notifyListeners();
     try {
-      await _phoneMicBackend.stopCapture();
+      await _stopPhoneMicHardwareIfUnused(ignorePhoneRecording: true);
       await _phoneMicRecorder.stop();
     } finally {
       _phoneClockTimer?.cancel();
@@ -3950,11 +3998,171 @@ class DeviceStore extends ChangeNotifier {
       }
       _phoneRecordingStartedAt = null;
       _phoneRecordingBusy = false;
+      _pendingPhoneRecordingTarget = null;
       if (stopLiveActivity && !hasActiveRecording) {
         _stopLiveActivity(force: true);
       }
       notifyListeners();
     }
+  }
+
+  void _onPhoneMicHardwarePcm(Uint8List pcm) {
+    if (_disposed || pcm.length < 2) return;
+    final evenLen = pcm.length & ~1;
+    final aligned = evenLen == pcm.length
+        ? pcm
+        : Uint8List.sublistView(pcm, 0, evenLen);
+    final nowMs = _now().millisecondsSinceEpoch;
+    _lastPhoneMicPcmAtMs = nowMs;
+    if (_keyboardStandbyMic || _phoneRecording || _tempKeyboardPhoneMicActive) {
+      _keyboardStandbyRing.append(aligned, endTimestampMs: nowMs);
+      onPhonePcmSamples?.call(aligned);
+    }
+    if (_phoneRecording) {
+      _phoneMicRecorder.ingestPcm(aligned);
+    }
+  }
+
+  Future<void> _stopPhoneMicHardwareIfUnused({
+    bool force = false,
+    bool ignorePhoneRecording = false,
+  }) async {
+    final phoneBusyOrActive = !ignorePhoneRecording && _phoneRecording;
+    if (!force &&
+        (phoneBusyOrActive ||
+            _keyboardStandbyMic ||
+            _tempKeyboardPhoneMicActive)) {
+      return;
+    }
+    if (!_phoneMicHardwareActive && !force) return;
+    _phoneMicHardwareActive = false;
+    try {
+      await _phoneMicBackend.stopCapture();
+    } on Object catch (_) {}
+  }
+
+  /// 独立于 Timeline 本机录音与 Watch 状态机的「语音输入法热麦待命」：
+  /// 即使 Apple Watch 已连接或正在切片录音，也不受互斥逻辑关闭，且不向 Timeline 写文件。
+  Future<bool> startKeyboardStandbyMic() async {
+    if (_disposed) return false;
+    if (_keyboardStandbyMic && _phoneMicHardwareActive) return true;
+    var perm = await _phoneMicBackend.checkPermission();
+    if (perm == PhoneMicPermission.notDetermined) {
+      perm = await _phoneMicBackend.requestPermission();
+    }
+    if (perm != PhoneMicPermission.granted) {
+      _phoneRecordingError = '需要开启麦克风权限才能使用手机语音输入';
+      notifyListeners();
+      throw const PhoneMicStartException(
+        kind: PhoneMicErrorKind.permissionDenied,
+        userMessage: '需要开启麦克风权限才能使用手机语音输入',
+      );
+    }
+    if (!_phoneMicHardwareActive) {
+      await _phoneMicBackend.startCapture(
+        _onPhoneMicHardwarePcm,
+        onError: (err) {
+          _phoneRecordingError = err;
+          _phoneMicHardwareActive = false;
+          _keyboardStandbyMic = false;
+          notifyListeners();
+        },
+      );
+      _phoneMicHardwareActive = true;
+    }
+    _keyboardStandbyMic = true;
+    _lastPhoneMicPcmAtMs = _now().millisecondsSinceEpoch;
+    touchKeyboardStandbyMic();
+    notifyListeners();
+    return true;
+  }
+
+  /// 刷新语音输入法手机临时热麦的空闲自动释放计时器（默认 45 秒无交互自动关闭，灭掉系统橙色麦克风指示灯）。
+  void touchKeyboardStandbyMic() {
+    if (_disposed || !_keyboardStandbyMic || _phoneRecording) {
+      _keyboardStandbyIdleTimer?.cancel();
+      _keyboardStandbyIdleTimer = null;
+      return;
+    }
+    _keyboardStandbyIdleTimer?.cancel();
+    if (keyboardStandbyIdleTimeout <= Duration.zero) {
+      unawaited(stopKeyboardStandbyMic());
+      return;
+    }
+    _keyboardStandbyIdleTimer = Timer(keyboardStandbyIdleTimeout, () {
+      if (_disposed) return;
+      if (_keyboardStandbyMic && !_phoneRecording) {
+        unawaited(stopKeyboardStandbyMic());
+      }
+    });
+  }
+
+  /// 一旦任一零占用手机麦的硬件就绪（BLE 实时流、录音中的蓝牙硬件、或可达的 Apple Watch），
+  /// 立即释放输入法临时手机热麦；用户手动开启的「本机录音」不受影响。
+  void releaseKeyboardStandbyMicIfHardwareReady() {
+    if (_disposed || !_keyboardStandbyMic || _phoneRecording) return;
+    final bleReady =
+        isConnected &&
+        (activeCapabilities.hasStandaloneRealtimeStream ||
+            (activeCapabilities.realtimeAudio && isRecording));
+    final watchReady = isWatchDictationReady;
+    if (bleReady || watchReady) {
+      unawaited(stopKeyboardStandbyMic());
+    }
+  }
+
+  Future<void> stopKeyboardStandbyMic() async {
+    _keyboardStandbyIdleTimer?.cancel();
+    _keyboardStandbyIdleTimer = null;
+    if (!_keyboardStandbyMic) {
+      await _stopPhoneMicHardwareIfUnused();
+      return;
+    }
+    _keyboardStandbyMic = false;
+    if (!_phoneRecording) {
+      _keyboardStandbyRing.clear();
+    }
+    await _stopPhoneMicHardwareIfUnused();
+    notifyListeners();
+  }
+
+  /// 供语音输入法按需借用手机麦克风进行临时实时听写，不启动正式本机录音也不产生 Timeline 切片。
+  Future<bool> startTempKeyboardPhoneMic(
+    void Function(Uint8List pcm16Mono16k) onPcm, {
+    void Function(String error)? onError,
+  }) async {
+    if (_phoneRecording || _phoneRecordingBusy || _keyboardStandbyMic) {
+      return true;
+    }
+    var perm = await _phoneMicBackend.checkPermission();
+    if (perm == PhoneMicPermission.notDetermined) {
+      perm = await _phoneMicBackend.requestPermission();
+    }
+    if (perm != PhoneMicPermission.granted) {
+      throw const PhoneMicStartException(
+        kind: PhoneMicErrorKind.permissionDenied,
+        userMessage: '需要开启麦克风权限才能使用手机语音输入',
+      );
+    }
+    if (_tempKeyboardPhoneMicActive) {
+      await stopTempKeyboardPhoneMic();
+    }
+    await _phoneMicBackend.startCapture(
+      (pcm) {
+        _lastPhoneMicPcmAtMs = _now().millisecondsSinceEpoch;
+        onPcm(pcm);
+      },
+      onError: onError,
+    );
+    _phoneMicHardwareActive = true;
+    _tempKeyboardPhoneMicActive = true;
+    return true;
+  }
+
+  Future<void> stopTempKeyboardPhoneMic() async {
+    if (!_tempKeyboardPhoneMicActive) return;
+    _tempKeyboardPhoneMicActive = false;
+    await _stopPhoneMicHardwareIfUnused();
   }
 
   Future<bool> togglePhoneRecording({bool islandEnabled = true}) async {
@@ -3985,6 +4193,7 @@ class DeviceStore extends ChangeNotifier {
     if (!isConnected || !isRecording) return;
     if (recordingBusy) return;
     recordingBusy = true;
+    _pendingRecordingTarget = false;
     recordingError = null;
     _powerStatusText = '';
     notifyListeners();
@@ -4002,6 +4211,7 @@ class DeviceStore extends ChangeNotifier {
       debugPrint('[device] signOut stopRecording failed: $e');
     } finally {
       recordingBusy = false;
+      _pendingRecordingTarget = null;
       notifyListeners();
     }
   }
@@ -4022,8 +4232,13 @@ class DeviceStore extends ChangeNotifier {
     if (_watchFailoverRecording) {
       await stopWatchFailoverRecording();
     }
+    _keyboardStandbyMic = false;
+    _tempKeyboardPhoneMicActive = false;
     if (_phoneRecording || _phoneRecordingBusy) {
       await stopPhoneRecording();
+    }
+    if (_phoneMicHardwareActive) {
+      await _stopPhoneMicHardwareIfUnused(force: true);
     }
     if (isConnected && isRecording) {
       await stopHardwareRecordingIfActive();
@@ -5599,6 +5814,8 @@ class DeviceStore extends ChangeNotifier {
     _stopSheetWatch();
     _stopScanExpiryTimer();
     _cancelWifiIdleCloseTimer();
+    _keyboardStandbyIdleTimer?.cancel();
+    _keyboardStandbyIdleTimer = null;
     if (_ownsPhoneMicRecorder) {
       _phoneMicRecorder.dispose();
     }

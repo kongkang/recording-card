@@ -11,6 +11,7 @@ import '../core/store/agent_config_store.dart';
 import '../core/store/device_store.dart';
 import '../core/theme/rc_icons.dart';
 import '../core/theme/tokens.dart';
+import '../core/utils/rc_haptics.dart';
 import '../services/audio/phone_mic_service.dart';
 import '../widgets/rc_switch.dart';
 
@@ -299,7 +300,10 @@ class _HwCapsuleState extends State<HwCapsule>
         button: true,
         child: InkWell(
           key: const Key('hw-capsule'),
-          onTap: widget.onTap,
+          onTap: () {
+            RCHaptics.light();
+            widget.onTap();
+          },
           borderRadius: BorderRadius.circular(999),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
@@ -469,33 +473,102 @@ class _StatusSheetOverlayState extends State<StatusSheetOverlay>
                   ),
                   child: SingleChildScrollView(
                     primary: false,
-                    child: switch (store.view) {
-                      DeviceView.main => _MainView(
-                        store: store,
-                        agentConfig: widget.agentConfig,
-                        islandEnabled: widget.islandEnabled,
-                      ),
-                      DeviceView.upg => _FirmwareView(
-                        store: store,
-                        islandEnabled: widget.islandEnabled,
-                      ),
-                      DeviceView.wifi => _WifiView(store: store),
-                      DeviceView.btn => _ButtonConfigView(
-                        store: store,
-                        agentConfig: widget.agentConfig,
-                      ),
-                      DeviceView.v2cfg => _V2RecConfigView(
-                        store: store,
-                        agentConfig: widget.agentConfig,
-                      ),
-                      DeviceView.more =>
-                        store.isConnected
-                            ? _MoreView(store: store)
-                            : _ConnectView(
-                                store: store,
-                                islandEnabled: widget.islandEnabled,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (store.isKeyboardStandbyMicActive &&
+                            !store.isPhoneRecording) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.rc.warn.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: context.rc.warn.withValues(alpha: 0.35),
                               ),
-                    },
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.mic_none_rounded,
+                                  size: 16,
+                                  color: context.rc.warn,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '输入法临时手机麦已开启',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: context.rc.label,
+                                    ),
+                                  ),
+                                ),
+                                GestureDetector(
+                                  key: const Key('keyboard-standby-mic-close'),
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () {
+                                    RCHaptics.medium();
+                                    unawaited(store.stopKeyboardStandbyMic());
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: context.rc.warn,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      '关闭',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        switch (store.view) {
+                          DeviceView.main => _MainView(
+                            store: store,
+                            agentConfig: widget.agentConfig,
+                            islandEnabled: widget.islandEnabled,
+                          ),
+                          DeviceView.upg => _FirmwareView(
+                            store: store,
+                            islandEnabled: widget.islandEnabled,
+                          ),
+                          DeviceView.wifi => _WifiView(store: store),
+                          DeviceView.btn => _ButtonConfigView(
+                            store: store,
+                            agentConfig: widget.agentConfig,
+                          ),
+                          DeviceView.v2cfg => _V2RecConfigView(
+                            store: store,
+                            agentConfig: widget.agentConfig,
+                          ),
+                          DeviceView.more =>
+                            store.isConnected
+                                ? _MoreView(store: store)
+                                : _ConnectView(
+                                    store: store,
+                                    islandEnabled: widget.islandEnabled,
+                                  ),
+                        },
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -549,7 +622,10 @@ class _Row extends StatelessWidget {
               : row)
         : InkWell(
             key: keyName != null ? Key(keyName!) : null,
-            onTap: onTap,
+            onTap: () {
+              RCHaptics.light();
+              onTap!();
+            },
             child: row,
           );
   }
@@ -604,6 +680,10 @@ class _PhoneRecRow extends StatelessWidget {
     final c = context.rc;
     final on = store.isPhoneRecording;
     final busy = store.phoneRecordingBusy;
+    final switchOn = store.pendingPhoneRecordingTarget ?? on;
+    final busyText = store.pendingPhoneRecordingTarget == true
+        ? '正在开启中…'
+        : (store.pendingPhoneRecordingTarget == false ? '正在停止中…' : '处理中…');
     return Column(
       key: const Key('phone-rec-row'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -615,9 +695,27 @@ class _PhoneRecRow extends StatelessWidget {
             children: [
               Flexible(
                 child: busy
-                    ? Text(
-                        '处理中…',
-                        style: TextStyle(fontSize: 13, color: c.sec),
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: c.sec,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              busyText,
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              style: TextStyle(fontSize: 13, color: c.sec),
+                            ),
+                          ),
+                        ],
                       )
                     : on
                     ? Row(
@@ -664,20 +762,28 @@ class _PhoneRecRow extends StatelessWidget {
               const SizedBox(width: 10),
               Semantics(
                 label: '本机录音开关',
-                toggled: on,
+                toggled: switchOn,
                 button: true,
                 enabled: !busy,
                 child: GestureDetector(
                   key: const Key('phone-rec-toggle'),
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => unawaited(
-                    _togglePhoneRecordingWithPermission(
-                      context,
-                      store,
-                      islandEnabled: islandEnabled,
-                    ),
-                  ),
-                  child: RCSwitch(on: on, busy: busy),
+                  onTap: () {
+                    RCHaptics.medium();
+                    unawaited(() async {
+                      await _togglePhoneRecordingWithPermission(
+                        context,
+                        store,
+                        islandEnabled: islandEnabled,
+                      );
+                      if (store.phoneRecordingError != null) {
+                        RCHaptics.error();
+                      } else {
+                        RCHaptics.success();
+                      }
+                    }());
+                  },
+                  child: RCSwitch(on: switchOn, busy: busy),
                 ),
               ),
             ],
@@ -826,12 +932,33 @@ class _MainView extends StatelessWidget {
                   ),
                 ),
                 child: store.recordingBusy
-                    // 命令在跑：这里必须给出可见反馈。蓝牙被占时这一等可能十几秒，
-                    // 只在开关上做 50% 半透明肉眼看不出，用户会以为点坏了。
-                    ? Text(
-                        '处理中…',
+                    // 命令在跑：立刻切换开关位置并展示明确过渡态（正在开启中/正在停止中），消除无感等待。
+                    ? Row(
                         key: const ValueKey('rec-busy'),
-                        style: TextStyle(fontSize: 14, color: c.sec),
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: c.sec,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              store.pendingRecordingTarget == true
+                                  ? '正在开启中…'
+                                  : (store.pendingRecordingTarget == false
+                                        ? '正在停止中…'
+                                        : '处理中…'),
+                              overflow: TextOverflow.ellipsis,
+                              maxLines: 1,
+                              style: TextStyle(fontSize: 14, color: c.sec),
+                            ),
+                          ),
+                        ],
                       )
                     : store.isRecording
                     ? Row(
@@ -881,7 +1008,7 @@ class _MainView extends StatelessWidget {
               if (store.activeCapabilities.hasRemoteRecordControl)
                 Semantics(
                   label: '录音开关',
-                  toggled: store.isRecording,
+                  toggled: store.pendingRecordingTarget ?? store.isRecording,
                   button: true,
                   // 自绘开关必须自己声明启用状态：不声明的话系统（读屏/自动化）
                   // 会把它当成"不可用"，与它实际可点的事实矛盾。
@@ -891,9 +1018,19 @@ class _MainView extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     // 忙时也保留手势：点击由 store 给出「请稍候」的可见反馈，
                     // 而不是把点击静默吞掉。
-                    onTap: store.toggleRecording,
+                    onTap: () {
+                      RCHaptics.medium();
+                      unawaited(() async {
+                        final err = await store.toggleRecording();
+                        if (err != null && err.isNotEmpty) {
+                          RCHaptics.error();
+                        } else {
+                          RCHaptics.success();
+                        }
+                      }());
+                    },
                     child: RCSwitch(
-                      on: store.isRecording,
+                      on: store.pendingRecordingTarget ?? store.isRecording,
                       busy: store.recordingBusy,
                     ),
                   ),
@@ -950,7 +1087,10 @@ class _MainView extends StatelessWidget {
           _Row(
             keyName: 'sync-now',
             label: '同步',
-            onTap: store.syncNow,
+            onTap: () {
+              RCHaptics.light();
+              store.syncNow();
+            },
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1226,7 +1366,10 @@ class _MainView extends StatelessWidget {
           width: double.infinity,
           child: FilledButton(
             key: const Key('sheet-close'),
-            onPressed: store.closeSheet,
+            onPressed: () {
+              RCHaptics.light();
+              store.closeSheet();
+            },
             style: FilledButton.styleFrom(
               backgroundColor: c.label,
               foregroundColor: c.onLabel,
@@ -1259,7 +1402,10 @@ Future<void> _confirmDisconnect(BuildContext context, DeviceStore store) async {
         ),
         FilledButton(
           key: const Key('disconnect-confirm'),
-          onPressed: () => Navigator.of(ctx).pop(true),
+          onPressed: () {
+            RCHaptics.medium();
+            Navigator.of(ctx).pop(true);
+          },
           style: FilledButton.styleFrom(
             backgroundColor: ctx.rc.danger,
             foregroundColor: Colors.white,
@@ -1419,46 +1565,73 @@ class _ConnectView extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Flexible(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: c.danger,
-                          shape: BoxShape.circle,
+                  child: store.watchFailoverBusy
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: c.sec,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '正在停止中…',
+                              style: TextStyle(fontSize: 13, color: c.sec),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: BoxDecoration(
+                                color: c.danger,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                'Apple Watch 接力录音中',
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                                style: TextStyle(fontSize: 13, color: c.label),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              store.watchFailoverClockText,
+                              softWrap: false,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: c.label,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          'Apple Watch 接力录音中',
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: TextStyle(fontSize: 13, color: c.label),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        store.watchFailoverClockText,
-                        softWrap: false,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: c.label,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
                 ),
                 const SizedBox(width: 10),
                 GestureDetector(
                   key: const Key('watch-failover-toggle'),
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => unawaited(store.stopWatchFailoverRecording()),
-                  child: const RCSwitch(on: true, busy: false),
+                  onTap: () {
+                    RCHaptics.medium();
+                    unawaited(store.stopWatchFailoverRecording());
+                  },
+                  child: RCSwitch(
+                    on: !store.watchFailoverBusy,
+                    busy: store.watchFailoverBusy,
+                  ),
                 ),
               ],
             ),
@@ -1632,7 +1805,10 @@ class _ConnectView extends StatelessWidget {
                       device: device,
                       expired: store.isDeviceScanExpired(device),
                       busy: busy,
-                      onTap: () => store.connectTo(device),
+                      onTap: () {
+                        RCHaptics.medium();
+                        store.connectTo(device);
+                      },
                     ),
                   ],
                   if (!busy && !bleExpired) ...[
@@ -1653,7 +1829,10 @@ class _ConnectView extends StatelessWidget {
             key: const Key('dev-rescan'),
             onPressed: scanOrConnectBusy
                 ? null
-                : () => store.startScan(userInitiated: true),
+                : () {
+                    RCHaptics.light();
+                    store.startScan(userInitiated: true);
+                  },
             style: FilledButton.styleFrom(
               backgroundColor: c.label,
               foregroundColor: c.onLabel,
@@ -1665,7 +1844,10 @@ class _ConnectView extends StatelessWidget {
           const SizedBox(height: 8),
           OutlinedButton(
             key: const Key('sheet-close'),
-            onPressed: store.closeSheet,
+            onPressed: () {
+              RCHaptics.light();
+              store.closeSheet();
+            },
             style: OutlinedButton.styleFrom(
               foregroundColor: c.label,
               side: BorderSide(color: c.ax),
@@ -1679,7 +1861,10 @@ class _ConnectView extends StatelessWidget {
             key: const Key('dev-rescan'),
             onPressed: scanOrConnectBusy
                 ? null
-                : () => store.startScan(userInitiated: true),
+                : () {
+                    RCHaptics.light();
+                    store.startScan(userInitiated: true);
+                  },
             style: OutlinedButton.styleFrom(
               foregroundColor: c.label,
               side: BorderSide(color: c.ax),
@@ -1691,7 +1876,10 @@ class _ConnectView extends StatelessWidget {
           const SizedBox(height: 8),
           FilledButton(
             key: const Key('sheet-close'),
-            onPressed: store.closeSheet,
+            onPressed: () {
+              RCHaptics.light();
+              store.closeSheet();
+            },
             style: FilledButton.styleFrom(
               backgroundColor: c.label,
               foregroundColor: c.onLabel,
@@ -2328,7 +2516,10 @@ class _FirmwareView extends StatelessWidget {
                     store.fwStage == FwStage.checking ||
                     !store.fwAvailable)
                 ? null
-                : () => unawaited(_onStartPressed(context)),
+                : () {
+                    RCHaptics.medium();
+                    unawaited(_onStartPressed(context));
+                  },
             style: FilledButton.styleFrom(
               backgroundColor: c.label,
               disabledBackgroundColor: c.ax,
@@ -3208,7 +3399,12 @@ class _MoreView extends StatelessWidget {
             description: '重新启动硬件以恢复异常录音状态，重启后将自动尝试重新连接。',
             buttonKey: const Key('more-restart-btn'),
             buttonLabel: busy ? '正在执行…' : '重启设备',
-            onPressed: busy ? null : () => _confirmRestart(context, store),
+            onPressed: busy
+                ? null
+                : () {
+                    RCHaptics.medium();
+                    _confirmRestart(context, store);
+                  },
           ),
         ],
         if (caps.hasDeviceShutdown) ...[
@@ -3220,7 +3416,12 @@ class _MoreView extends StatelessWidget {
             buttonKey: const Key('more-shutdown-btn'),
             buttonLabel: busy ? '正在执行…' : '关机',
             danger: true,
-            onPressed: busy ? null : () => _confirmShutdown(context, store),
+            onPressed: busy
+                ? null
+                : () {
+                    RCHaptics.medium();
+                    _confirmShutdown(context, store);
+                  },
           ),
         ],
       ],

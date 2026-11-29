@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../core/store/app_store.dart';
 import '../../core/store/device_store.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/utils/rc_haptics.dart';
 import '../../widgets/store_scope.dart';
 
 /// Whether [styleId] uses a floating bottom dock that overlays scrolling content.
@@ -525,6 +526,7 @@ class StyledBottomNav extends StatelessWidget {
     final bool onSetting = store.rootTab == RootTab.setting;
 
     void goHome() {
+      RCHaptics.selection();
       store.go(RootTab.timeline);
       if (store.filter == FeedFilter.summary) {
         store.setFilter(FeedFilter.all);
@@ -532,11 +534,13 @@ class StyledBottomNav extends StatelessWidget {
     }
 
     void goSummary() {
+      RCHaptics.selection();
       store.go(RootTab.timeline);
       store.setFilter(FeedFilter.summary);
     }
 
     void goSetting() {
+      RCHaptics.selection();
       store.go(RootTab.setting);
     }
 

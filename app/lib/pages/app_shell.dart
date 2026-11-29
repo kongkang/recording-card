@@ -19,11 +19,13 @@ import '../core/store/membership_store.dart';
 import '../core/store/settings_store.dart';
 import '../core/store/ui_style_store.dart';
 import '../core/theme/tokens.dart';
+import '../core/utils/rc_haptics.dart';
 import '../services/agent/agent_chat_controller.dart';
 import '../services/agent/hardware_agent_task_coordinator.dart';
 import '../services/ai/local_llm_service.dart';
 import '../services/ai/local_model_memory_guard.dart';
 import '../services/audio/live_audio_recorder.dart';
+import '../services/audio/pcm_ring_buffer.dart';
 import '../services/audio/recording_status.dart';
 import '../services/auth_service.dart';
 import '../services/external_data/external_data_hub_store.dart';
@@ -35,7 +37,6 @@ import '../services/media/media_backup_service.dart';
 import '../services/memory/memory_search_scope.dart';
 import '../services/memory/memory_search_service.dart';
 import '../services/net/model_gateway.dart';
-import '../services/net/model_provider_store.dart';
 import '../services/photos/photo_library_service.dart';
 import '../services/transcribe/asr_models.dart';
 import '../services/transcribe/local_asr_service.dart';
@@ -272,6 +273,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   VoiceKeyboardPipelineService? _voiceKeyboard;
   MethodChannelVoiceKeyboardIpc? _ownedVoiceKeyboardIpc;
   LocalLlmService? _ownedLocalLlm;
+  bool _isAppInForeground = true;
+  StreamSubscription<RealtimeAudioEvent>? _kbdBleSub;
+  StreamController<Uint8List>? _kbdBleCtrl;
   StreamSubscription<LiveAudioSlice>? _liveSliceSub;
   StreamSubscription<LiveAudioSlice>? _phoneSliceSub;
   StreamSubscription<LiveAudioSlice>? _watchSliceSub;
@@ -341,6 +345,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _device.onRealtimePcmSamplesForSilenceCheck(pcm);
       _voiceKeyboard?.ingestLivePcmFrame(pcm);
     };
+    _device.onPhonePcmSamples = (pcm) {
+      _voiceKeyboard?.ingestLivePcmFrame(pcm);
+    };
+    _device.addListener(_onDeviceChangedForKeyboard);
     if (widget.voiceKeyboardPipeline != null) {
       _voiceKeyboard = widget.voiceKeyboardPipeline;
     } else if (!Platform.environment.containsKey('FLUTTER_TEST') &&
@@ -351,28 +359,27 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final llm =
           widget.localLlm ?? (_ownedLocalLlm = LocalLlmService(memoryGuard: guard));
       _voiceKeyboard = VoiceKeyboardPipelineService(
-        ringBuffer: _liveAudio.ringBuffer,
-        isRecordingActive: () =>
-            _device.isRecording || _device.isPhoneRecording,
+        resolveCapability: _resolveKeyboardCapability,
+        resolveActiveRingBuffer: _resolveKeyboardRingBuffer,
+        lastPcmAtMsResolver: () => _device.lastPhoneMicPcmAtMs,
+        startTempBleRealtimeStream: _startKeyboardTempBleStream,
+        stopTempBleRealtimeStream: _stopKeyboardTempBleStream,
+        startTempPhoneMicCapture: _device.startTempKeyboardPhoneMic,
+        stopTempPhoneMicCapture: _device.stopTempKeyboardPhoneMic,
+        armFromDeepLink: _armKeyboardFromDeepLink,
+        isInForeground: () => _isAppInForeground,
+        startWatchDictation: _device.watchHardware.startDictation,
+        stopWatchDictation: _device.watchHardware.stopDictation,
+        cancelWatchDictation: _device.watchHardware.cancelDictation,
+        watchDictationLevels: _device.watchHardware.dictationLevels,
+        onKeyboardActivity: _device.touchKeyboardStandbyMic,
+        onReleaseKeyboardStandbyMic: _device.stopKeyboardStandbyMic,
+        enablePolish: false,
         memoryGuard: guard,
-        transcribeSamples: _defaultTranscribeSamples,
+        transcribeSamples: _transcribeKeyboardSamples,
         localLlm: llm,
-        cloudPolishFallback: (raw) async {
-          final gw = widget.modelGateway;
-          if (gw == null || !gw.ready) return raw;
-          return gw.chat(
-            [
-              ChatMessage.system(
-                '你是极速语音输入润色助手，仅删除口水词、补全标点与修正明显同音错字，不要扩写或解释。',
-              ),
-              ChatMessage.user(raw),
-            ],
-            scene: ModelScene.polish,
-            temperature: 0.1,
-            maxTokens: (raw.length * 2).clamp(128, 512),
-          );
-        },
-        cloudReady: () => widget.modelGateway?.ready == true,
+        cloudPolishFallback: (raw) async => raw,
+        cloudReady: () => false,
         hotwordsResolver: () => _agentConfig.hotwords,
         ipc: ipc,
       );
@@ -666,8 +673,231 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<String> _transcribeKeyboardSamples(
+    Float32List samples, {
+    int sampleRate = 16000,
+  }) async {
+    if (samples.isEmpty) return '';
+    final sys = widget.systemSpeech ?? SystemSpeechClient();
+    final preferSv = _agentConfig.preferredAsrEngine == 'sensevoice';
+
+    // 后台禁止挂起等待语音识别授权弹窗；未授权则先试 SenseVoice，不行再明确报错
+    if (!preferSv) {
+      try {
+        final caps = await sys.capabilities();
+        var authGranted = caps.authStatus == 'granted';
+        if (!authGranted && _isAppInForeground && caps.authStatus == 'notDetermined') {
+          authGranted = (await sys.requestAuthorization()) == 'granted';
+        }
+        if (authGranted) {
+          final res = await sys
+              .transcribeSamples(samples, sampleRate: sampleRate, language: 'auto')
+              .timeout(const Duration(seconds: 9));
+          if (res.text.trim().isNotEmpty) return res.text.trim();
+        }
+      } on Object catch (e) {
+        debugPrint('[voice-kbd] 系统识别回退本地模型：$e');
+      }
+    }
+
+    return _defaultTranscribeSamples(samples, sampleRate: sampleRate);
+  }
+
+  void _onDeviceChangedForKeyboard() {
+    _device.releaseKeyboardStandbyMicIfHardwareReady();
+    unawaited(_voiceKeyboard?.publishHostState());
+  }
+
+  KeyboardSourceCapability _resolveKeyboardCapability() {
+    final name = _device.connectedDisplayName.trim().isNotEmpty
+        ? _device.connectedDisplayName.trim()
+        : _device.activeModelLabel;
+    if (_device.isConnected &&
+        _device.activeCapabilities.realtimeAudio &&
+        _device.isRecording &&
+        _liveAudio.isRunning) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.bleLive,
+        sourceLabel: '$name 实时麦',
+        deviceName: name,
+        supportsBleRealtime: true,
+        canStartDirectly: true,
+      );
+    }
+    if (_device.isConnected &&
+        _device.activeCapabilities.hasStandaloneRealtimeStream) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.bleOnDemand,
+        sourceLabel: '$name 实时麦',
+        deviceName: name,
+        supportsBleRealtime: true,
+        canStartDirectly: true,
+      );
+    }
+    if (_device.isWatchDictationReady) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.watchOnDemand,
+        sourceLabel: '$name 实时麦',
+        deviceName: name,
+        supportsBleRealtime: true,
+        canStartDirectly: true,
+      );
+    }
+    if (_device.isPhoneRecording || _device.isKeyboardStandbyMicActive) {
+      return const KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.phoneMicLive,
+        sourceLabel: '手机实时麦',
+        supportsBleRealtime: false,
+        canStartDirectly: true,
+      );
+    }
+    if (_device.isConnected && _device.activeKind == DeviceKind.appleWatch) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.sliceOnlyFallback,
+        sourceLabel: '抬腕唤醒手表或用手机麦',
+        deviceName: name,
+        supportsBleRealtime: false,
+        canStartDirectly: false,
+      );
+    }
+    if (_device.isConnected &&
+        _device.activeKind == DeviceKind.cardV2 &&
+        !_device.isRecording) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.sliceOnlyFallback,
+        sourceLabel: '开启录音卡或用手机麦',
+        deviceName: name,
+        supportsBleRealtime: false,
+        canStartDirectly: false,
+      );
+    }
+    if (_device.isConnected && !_device.activeCapabilities.realtimeAudio) {
+      return KeyboardSourceCapability(
+        kind: KeyboardAudioSourceKind.sliceOnlyFallback,
+        sourceLabel: '点击开启手机麦',
+        deviceName: name,
+        supportsBleRealtime: false,
+        canStartDirectly: false,
+      );
+    }
+    return KeyboardSourceCapability(
+      kind: KeyboardAudioSourceKind.phoneMicOnDemand,
+      sourceLabel: _isAppInForeground ? '手机实时麦' : '点击开启手机麦',
+      supportsBleRealtime: false,
+      canStartDirectly: _isAppInForeground,
+    );
+  }
+
+  PcmRingBuffer? _resolveKeyboardRingBuffer() {
+    if (_device.isConnected &&
+        _device.activeCapabilities.realtimeAudio &&
+        _device.isRecording &&
+        _liveAudio.isRunning) {
+      return _liveAudio.ringBuffer;
+    }
+    if (_device.isPhoneRecording || _device.isKeyboardStandbyMicActive) {
+      return _device.keyboardStandbyRingBuffer;
+    }
+    return null;
+  }
+
+  Future<Stream<Uint8List>?> _startKeyboardTempBleStream() async {
+    await _stopKeyboardTempBleStream();
+    final ctrl = StreamController<Uint8List>();
+    _kbdBleCtrl = ctrl;
+    var receivedAudio = false;
+    try {
+      _kbdBleSub = _device.gateway.realtimeAudio().listen(
+        (ev) {
+          if (ctrl.isClosed) return;
+          if (ev.kind == RealtimeAudioKind.audio &&
+              ev.pcm != null &&
+              ev.pcm!.isNotEmpty) {
+            receivedAudio = true;
+            ctrl.add(ev.pcm!);
+          } else if (ev.kind == RealtimeAudioKind.closed && !receivedAudio) {
+            ctrl.addError(StateError('蓝牙实时推流未输出音频即关闭'));
+          }
+        },
+        onError: (Object err) {
+          if (!ctrl.isClosed) ctrl.addError(err);
+        },
+      );
+      await Future<void>.delayed(Duration.zero);
+      return ctrl.stream;
+    } on Object {
+      await _stopKeyboardTempBleStream();
+      return null;
+    }
+  }
+
+  Future<void> _stopKeyboardTempBleStream() async {
+    final sub = _kbdBleSub;
+    _kbdBleSub = null;
+    if (sub != null) {
+      try {
+        await sub.cancel();
+      } on Object catch (_) {}
+    }
+    final ctrl = _kbdBleCtrl;
+    _kbdBleCtrl = null;
+    if (ctrl != null && !ctrl.isClosed) {
+      try {
+        await ctrl.close();
+      } on Object catch (_) {}
+    }
+  }
+
+  Future<bool> _armKeyboardFromDeepLink() async {
+    // 顺带在前台预先申请系统语音识别权限，避免退回后台听写时卡在权限弹窗
+    unawaited(
+      (widget.systemSpeech ?? SystemSpeechClient())
+          .requestAuthorization()
+          .timeout(const Duration(seconds: 4), onTimeout: () => 'timeout'),
+    );
+    if ((_device.isConnected &&
+            (_device.activeCapabilities.hasStandaloneRealtimeStream ||
+                (_device.activeCapabilities.realtimeAudio &&
+                    _device.isRecording))) ||
+        _device.isWatchDictationReady) {
+      unawaited(_device.stopKeyboardStandbyMic());
+      _showKeyboardArmNotice(
+        '${_device.connectedDisplayName} 实时语音输入已就绪，请点左上角返回原应用继续说话',
+      );
+      return true;
+    }
+    try {
+      final ok = await _device.startKeyboardStandbyMic();
+      if (!ok) {
+        _showKeyboardArmNotice(
+          _device.phoneRecordingError ?? '请允许麦克风权限后返回输入框',
+        );
+        return false;
+      }
+    } on Object catch (e) {
+      _showKeyboardArmNotice('$e');
+      return false;
+    }
+    _showKeyboardArmNotice('手机临时麦已开启（说完立即自动关闭），请点左上角返回输入框');
+    return true;
+  }
+
+  void _showKeyboardArmNotice(String message) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(message),
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _isAppInForeground = state == AppLifecycleState.resumed;
+    unawaited(_voiceKeyboard?.publishHostState());
     if (state == AppLifecycleState.resumed) {
       widget.store.setAppBackgrounded(false);
       _device.handleAppResumed();
@@ -695,8 +925,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (!_liveAudio.isRunning) {
         _liveAudio.ringBuffer.clear();
       }
-      if (!_device.isPhoneRecording) {
+      if (!_device.isPhoneRecording && !_device.isKeyboardStandbyMicActive) {
         _device.phoneRingBuffer.clear();
+        _device.keyboardStandbyRingBuffer.clear();
       }
       final fallbackAsr = _ownedFallbackAsr;
       if (fallbackAsr != null) {
@@ -733,6 +964,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_ownsBleReconnectSyncCb) {
       _device.onBleReconnectedNeedSync = null;
     }
+    _device.removeListener(_onDeviceChangedForKeyboard);
+    _device.onPhonePcmSamples = null;
+    unawaited(_stopKeyboardTempBleStream());
     if (_ownsHwAgent) _hwAgent.dispose();
     if (widget.voiceKeyboardPipeline == null) {
       _voiceKeyboard?.dispose();
@@ -1181,7 +1415,10 @@ class _Header extends StatelessWidget {
           if (!wide && sub) ...[
             TextButton(
               key: const Key('crumb-back'),
-              onPressed: store.goBack,
+              onPressed: () {
+                RCHaptics.light();
+                store.goBack();
+              },
               style: TextButton.styleFrom(
                 foregroundColor: c.label,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
@@ -1284,7 +1521,10 @@ class _BottomNav extends StatelessWidget {
       return Expanded(
         child: InkWell(
           key: Key(keyName),
-          onTap: () => store.go(tab),
+          onTap: () {
+            RCHaptics.selection();
+            store.go(tab);
+          },
           child: SizedBox(
             height: double.infinity,
             child: Padding(
@@ -1319,7 +1559,10 @@ class _BottomNav extends StatelessWidget {
         child: GestureDetector(
           key: const Key('nav-ai-sunrise'),
           behavior: HitTestBehavior.opaque,
-          onTap: onOpenOs1,
+          onTap: () {
+            RCHaptics.medium();
+            onOpenOs1();
+          },
           child: SizedBox(
             height: double.infinity,
             child: Stack(

@@ -1,10 +1,10 @@
 import Flutter
 import Foundation
 
-/// 录音卡语音输入法主应用侧 IPC 桥（App Group `group.com.reai.recordingcard` + Darwin 通知）：
+/// 录音卡语音输入法主应用侧 IPC 桥（App Group `group.com.reai.recordingcard` + Darwin 通知 + 150ms 轮询兜底）：
 /// - 接收键盘扩展写下的时间戳命令（`voice_keyboard_cmd.json` + `com.reai.recordingcard.kbd.cmd`）；
 /// - 原子写入 128 字节固定波形缓冲（`voice_keyboard_wave.bin` + `com.reai.recordingcard.kbd.wave`）；
-/// - 写入最终润色结果（`voice_keyboard_result.json` + `com.reai.recordingcard.kbd.result`）。
+/// - 写入最终识别结果（`voice_keyboard_result.json` + `com.reai.recordingcard.kbd.result`）与宿主心跳状态。
 final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
   static let shared = VoiceKeyboardIpcBridge()
 
@@ -12,6 +12,7 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
   static let darwinCmdNotification = "com.reai.recordingcard.kbd.cmd"
   static let darwinWaveNotification = "com.reai.recordingcard.kbd.wave"
   static let darwinResultNotification = "com.reai.recordingcard.kbd.result"
+  static let darwinStateNotification = "com.reai.recordingcard.kbd.state"
 
   private let methodChannelName = "com.reai.recordingcard/voice_keyboard_ipc"
   private let eventChannelName = "com.reai.recordingcard/voice_keyboard_cmd"
@@ -24,14 +25,18 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
   private var eventChannel: FlutterEventChannel?
   private var eventSink: FlutterEventSink?
   private var observerRegistered = false
+  private var pollTimer: DispatchSourceTimer?
   private var waveSeq: UInt32 = 0
-  private var lastHandledSeq: UInt64 = 0
+  private var handledCommandKeys: [String] = []
+  private var handledCommandSet: Set<String> = []
+  private var pendingDeepLinkAction: String?
 
   private override init() {
     super.init()
   }
 
   deinit {
+    stopPollTimer()
     if observerRegistered {
       CFNotificationCenterRemoveEveryObserver(
         CFNotificationCenterGetDarwinNotifyCenter(),
@@ -62,13 +67,68 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
 
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
     eventSink = events
-    dispatchLatestCommandIfPresent()
+    dispatchLatestCommandIfPresent(ignoreStale: true)
+    startPollTimer()
+    flushPendingDeepLinkIfNeeded()
     return nil
+  }
+
+  func triggerKeyboardDeepLink(action: String) {
+    let normalized = action.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let resolvedAction = normalized.isEmpty ? "arm" : normalized
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      if let sink = self.eventSink {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        sink([
+          "type": "arm",
+          "action": resolvedAction,
+          "timestampMs": nowMs,
+          "sessionToken": "deeplink-\(nowMs)",
+        ])
+      } else {
+        self.pendingDeepLinkAction = resolvedAction
+      }
+    }
+  }
+
+  private func flushPendingDeepLinkIfNeeded() {
+    guard let action = pendingDeepLinkAction, let sink = eventSink else { return }
+    pendingDeepLinkAction = nil
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    sink([
+      "type": "arm",
+      "action": action,
+      "timestampMs": nowMs,
+      "sessionToken": "deeplink-\(nowMs)",
+    ])
   }
 
   func onCancel(withArguments arguments: Any?) -> FlutterError? {
     eventSink = nil
+    stopPollTimer()
     return nil
+  }
+
+  private func startPollTimer() {
+    ioQueue.async { [weak self] in
+      guard let self else { return }
+      self.pollTimer?.cancel()
+      let timer = DispatchSource.makeTimerSource(queue: self.ioQueue)
+      timer.schedule(deadline: .now() + 0.15, repeating: 0.15)
+      timer.setEventHandler { [weak self] in
+        self?.readAndDispatchCommandSync(ignoreStale: true)
+      }
+      self.pollTimer = timer
+      timer.resume()
+    }
+  }
+
+  private func stopPollTimer() {
+    ioQueue.async { [weak self] in
+      self?.pollTimer?.cancel()
+      self?.pollTimer = nil
+    }
   }
 
   private func containerURL() -> URL? {
@@ -86,7 +146,7 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
       { _, obs, _, _, _ in
         guard let obs else { return }
         let bridge = Unmanaged<VoiceKeyboardIpcBridge>.fromOpaque(obs).takeUnretainedValue()
-        bridge.dispatchLatestCommandIfPresent()
+        bridge.dispatchLatestCommandIfPresent(ignoreStale: false)
       },
       Self.darwinCmdNotification as CFString,
       nil,
@@ -119,30 +179,55 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
       }
       result(nil)
 
+    case "publishState":
+      guard let args = call.arguments as? [String: Any] else {
+        result(nil)
+        return
+      }
+      ioQueue.async { [weak self] in
+        self?.writeStateJson(args)
+      }
+      result(nil)
+
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
-  private func dispatchLatestCommandIfPresent() {
+  private func dispatchLatestCommandIfPresent(ignoreStale: Bool) {
     ioQueue.async { [weak self] in
-      guard let self,
-            let dir = self.containerURL() else { return }
-      let cmdURL = dir.appendingPathComponent("voice_keyboard_cmd.json")
-      guard let data = try? Data(contentsOf: cmdURL),
-            let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      self?.readAndDispatchCommandSync(ignoreStale: ignoreStale)
+    }
+  }
+
+  private func readAndDispatchCommandSync(ignoreStale: Bool) {
+    guard let dir = containerURL() else { return }
+    let cmdURL = dir.appendingPathComponent("voice_keyboard_cmd.json")
+    guard let data = try? Data(contentsOf: cmdURL),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+      return
+    }
+    let type = ((obj["type"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let token = ((obj["sessionToken"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let tsMs = (obj["timestampMs"] as? NSNumber)?.int64Value ?? 0
+    if ignoreStale && tsMs > 0 {
+      let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+      if nowMs - tsMs > 30_000 {
         return
       }
-      let seq = (obj["seq"] as? NSNumber)?.uint64Value ?? 0
-      if seq > 0 && seq <= self.lastHandledSeq {
-        return
-      }
-      if seq > 0 {
-        self.lastHandledSeq = seq
-      }
-      DispatchQueue.main.async {
-        self.eventSink?(obj)
-      }
+    }
+    let dedupeKey = token.isEmpty ? "\(tsMs):\(type)" : "\(token):\(type)"
+    if handledCommandSet.contains(dedupeKey) {
+      return
+    }
+    handledCommandSet.insert(dedupeKey)
+    handledCommandKeys.append(dedupeKey)
+    if handledCommandKeys.count > 64, let oldest = handledCommandKeys.first {
+      handledCommandKeys.removeFirst()
+      handledCommandSet.remove(oldest)
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(obj)
     }
   }
 
@@ -193,6 +278,22 @@ final class VoiceKeyboardIpcBridge: NSObject, FlutterStreamHandler {
     CFNotificationCenterPostNotification(
       CFNotificationCenterGetDarwinNotifyCenter(),
       CFNotificationName(Self.darwinResultNotification as CFString),
+      nil,
+      nil,
+      true
+    )
+  }
+
+  private func writeStateJson(_ payload: [String: Any]) {
+    guard let dir = containerURL(),
+          let data = try? JSONSerialization.data(withJSONObject: payload, options: []) else {
+      return
+    }
+    let fileURL = dir.appendingPathComponent("voice_keyboard_state.json")
+    try? data.write(to: fileURL, options: .atomic)
+    CFNotificationCenterPostNotification(
+      CFNotificationCenterGetDarwinNotifyCenter(),
+      CFNotificationName(Self.darwinStateNotification as CFString),
       nil,
       nil,
       true

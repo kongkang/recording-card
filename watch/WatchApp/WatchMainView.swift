@@ -156,7 +156,17 @@ struct WatchMainView: View {
 
     private func centerDial(theme: WatchThemePalette, compact: Bool, width: CGFloat) -> some View {
         VStack(spacing: compact ? 2 : 4) {
-            if engine.snapshot.isRecording {
+            if engine.recordingTransition != .idle {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(engine.recordingTransition == .starting ? theme.startBg : theme.recordingAccent)
+                    Text(engine.recordingTransition == .starting ? "正在开启录音…" : "正在停止保存…")
+                        .font(.system(size: 12, weight: .semibold, design: theme.metaDesign))
+                        .foregroundStyle(theme.textPrimary)
+                }
+                .padding(.vertical, 6)
+            } else if engine.snapshot.isRecording {
                 HStack(spacing: 6) {
                     HStack(spacing: 4) {
                         Group {
@@ -307,7 +317,24 @@ struct WatchMainView: View {
         )
         return VStack(spacing: 5) {
             Group {
-                if engine.snapshot.isRecording {
+                if engine.recordingTransition != .idle {
+                    let isStarting = engine.recordingTransition == .starting
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(isStarting ? theme.startFg : theme.textPrimary)
+                        Text(isStarting ? "正在开启中…" : "正在停止中…")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(isStarting ? theme.startFg : theme.textPrimary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: height)
+                    .background(
+                        (isStarting ? theme.startBg.opacity(0.82) : theme.surface),
+                        in: controlShape
+                    )
+                    .overlay(controlShape.stroke(theme.border, lineWidth: isStarting ? 0 : 1))
+                } else if engine.snapshot.isRecording {
                     if isLuminanceReduced {
                         Text("先点亮屏幕 · 再滑动停止")
                             .font(.system(size: 11, weight: .semibold))

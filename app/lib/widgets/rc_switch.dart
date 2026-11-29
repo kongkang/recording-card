@@ -13,7 +13,7 @@ class RCSwitch extends StatelessWidget {
 
   final bool on;
 
-  /// 命令进行中：保留当前位置，降低透明度，避免连点。
+  /// 命令进行中：立即展示目标过渡状态并微降透明度，避免连点或误以为卡死。
   final bool busy;
 
   @override
@@ -21,7 +21,7 @@ class RCSwitch extends StatelessWidget {
     final c = context.rc;
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 150),
-      opacity: busy ? 0.5 : 1,
+      opacity: busy ? 0.88 : 1,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         width: 50,

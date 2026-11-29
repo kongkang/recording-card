@@ -7,6 +7,12 @@ import WatchRecorderCore
 #endif
 import WidgetKit
 
+enum WatchRecordingTransition: Equatable {
+    case idle
+    case starting
+    case stopping
+}
+
 /// 手表端总控枢纽：串联本地采集、音频后台会话、`WCSession` 指令/文件队列、以及表盘复杂功能同步。
 @MainActor
 final class WatchSessionSyncEngine: NSObject, ObservableObject {
@@ -18,6 +24,7 @@ final class WatchSessionSyncEngine: NSObject, ObservableObject {
     @Published private(set) var isCompanionInstalled = true
     @Published private(set) var lastSyncNote: String?
     @Published private(set) var uiStyle: WatchUIStyle = .warmPaper
+    @Published private(set) var recordingTransition: WatchRecordingTransition = .idle
 
     let keepAlive = WatchRuntimeKeepAlive()
     let captureEngine: WatchAudioCaptureEngine
@@ -50,6 +57,20 @@ final class WatchSessionSyncEngine: NSObject, ObservableObject {
         self.captureEngine.onRecordingStateChanged = { [weak self] in
             self?.refreshSnapshotAndBroadcast(pushContext: true)
         }
+        self.captureEngine.onDictationLevel = { requestId, level in
+            guard WCSession.isSupported(),
+                  WCSession.default.activationState == .activated,
+                  WCSession.default.isReachable else { return }
+            WCSession.default.sendMessage(
+                [
+                    "type": "dictationLevel",
+                    "dictationId": requestId,
+                    "level": Int(level),
+                ],
+                replyHandler: nil,
+                errorHandler: nil
+            )
+        }
         self.keepAlive.$mode
             .sink { [weak self] _ in
                 self?.refreshSnapshotAndBroadcast(pushContext: false)
@@ -62,27 +83,48 @@ final class WatchSessionSyncEngine: NSObject, ObservableObject {
     }
 
     func toggleRecording() {
+        guard recordingTransition == .idle else { return }
         if captureEngine.isRecording {
-            stopRecording()
+            WKInterfaceDevice.current().play(.stop)
+            recordingTransition = .stopping
+            Task { @MainActor in
+                // 让「正在停止中…」至少渲染一帧并立即给出触感反馈
+                await Task.yield()
+                stopRecording()
+            }
         } else {
-            Task {
+            WKInterfaceDevice.current().play(.start)
+            recordingTransition = .starting
+            Task { @MainActor in
                 await startRecording(sessionIdOverride: nil)
             }
         }
     }
 
     func startRecording(sessionIdOverride: String? = nil) async {
+        recordingTransition = .starting
+        defer {
+            if recordingTransition == .starting {
+                recordingTransition = .idle
+            }
+        }
         keepAlive.start()
         let started = await captureEngine.startRecording(sessionIdOverride: sessionIdOverride)
         if !started {
             keepAlive.stop()
+            WKInterfaceDevice.current().play(.failure)
         } else {
             lastSyncNote = isPhoneReachable ? "录音中 · 切片将实时本地推回手机" : "离线录音中 · 切片先存手表"
+            WKInterfaceDevice.current().play(.success)
         }
         refreshSnapshotAndBroadcast(pushContext: true)
     }
 
     func stopRecording() {
+        recordingTransition = .stopping
+        defer {
+            recordingTransition = .idle
+        }
         captureEngine.stopRecording()
         keepAlive.stop()
         flushPendingTransfers()
@@ -263,16 +305,21 @@ final class WatchSessionSyncEngine: NSObject, ObservableObject {
         }
     }
 
+    private func registerCommandIfNew(_ commandId: String) -> Bool {
+        if recentHandledCommandIds.contains(commandId) { return false }
+        recentHandledCommandIds.append(commandId)
+        if recentHandledCommandIds.count > 32 {
+            recentHandledCommandIds.removeFirst(recentHandledCommandIds.count - 32)
+        }
+        return true
+    }
+
     private func handleIncomingDictionary(_ dict: [String: Any]) {
         if let rawStyle = dict[WatchConstants.uiStyleKey] as? String {
             setLocalStyle(WatchUIStyle.fromRawOrDefault(rawStyle))
         }
         guard let cmd = WatchControlCommand.fromDictionary(dict) else { return }
-        if recentHandledCommandIds.contains(cmd.commandId) { return }
-        recentHandledCommandIds.append(cmd.commandId)
-        if recentHandledCommandIds.count > 32 {
-            recentHandledCommandIds.removeFirst(recentHandledCommandIds.count - 32)
-        }
+        guard registerCommandIfNew(cmd.commandId) else { return }
 
         switch cmd.action {
         case .startRecording:
@@ -295,6 +342,16 @@ final class WatchSessionSyncEngine: NSObject, ObservableObject {
             }
         case .setStyle:
             setLocalStyle(WatchUIStyle.fromRawOrDefault(cmd.styleId))
+        case .startDictation:
+            let reqId = cmd.sessionId ?? cmd.commandId
+            Task {
+                _ = await captureEngine.beginDictationCapture(requestId: reqId)
+            }
+        case .stopDictation:
+            let reqId = cmd.sessionId ?? cmd.commandId
+            _ = captureEngine.finishDictationCapture(requestId: reqId)
+        case .cancelDictation:
+            captureEngine.cancelDictationCapture(requestId: cmd.sessionId)
         }
     }
 }
@@ -349,6 +406,89 @@ extension WatchSessionSyncEngine: WCSessionDelegate {
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
         Task { @MainActor in
+            if let cmd = WatchControlCommand.fromDictionary(message) {
+                switch cmd.action {
+                case .startDictation:
+                    guard self.registerCommandIfNew(cmd.commandId) else {
+                        replyHandler(["ok": true, "dictationId": cmd.sessionId ?? cmd.commandId])
+                        return
+                    }
+                    WKInterfaceDevice.current().play(.start)
+                    let reqId = cmd.sessionId ?? cmd.commandId
+                    let res = await self.captureEngine.beginDictationCapture(requestId: reqId)
+                    if !res.ok {
+                        WKInterfaceDevice.current().play(.failure)
+                    }
+                    replyHandler([
+                        "ok": res.ok,
+                        "dictationId": reqId,
+                        "isRecording": self.captureEngine.isRecording,
+                        "error": res.error ?? "",
+                    ])
+                    return
+
+                case .stopDictation:
+                    guard self.registerCommandIfNew(cmd.commandId) else {
+                        replyHandler(["ok": false, "error": "重复的停止指令"])
+                        return
+                    }
+                    WKInterfaceDevice.current().play(.stop)
+                    let reqId = cmd.sessionId ?? cmd.commandId
+                    let res = self.captureEngine.finishDictationCapture(requestId: reqId)
+                    if let data = res.data, !data.isEmpty {
+                        if data.count <= 55_000 {
+                            replyHandler([
+                                "ok": true,
+                                "dictationId": reqId,
+                                "audioBase64": data.base64EncodedString(),
+                                "format": "m4a",
+                                "byteSize": data.count,
+                            ])
+                        } else {
+                            let fileURL: URL
+                            if let existing = res.fileURL {
+                                fileURL = existing
+                            } else {
+                                let safeId = reqId.replacingOccurrences(of: "/", with: "_")
+                                let tmp = FileManager.default.temporaryDirectory
+                                    .appendingPathComponent("dictation_tx_\(safeId).m4a", isDirectory: false)
+                                try? data.write(to: tmp, options: [.atomic])
+                                fileURL = tmp
+                            }
+                            WCSession.default.transferFile(
+                                fileURL,
+                                metadata: [
+                                    "kind": "dictation",
+                                    "dictationId": reqId,
+                                    "format": "m4a",
+                                ]
+                            )
+                            replyHandler([
+                                "ok": true,
+                                "dictationId": reqId,
+                                "pendingFileTransfer": true,
+                                "byteSize": data.count,
+                            ])
+                        }
+                    } else {
+                        replyHandler([
+                            "ok": false,
+                            "dictationId": reqId,
+                            "error": res.error ?? "手表未采集到有效语音",
+                        ])
+                    }
+                    return
+
+                case .cancelDictation:
+                    _ = self.registerCommandIfNew(cmd.commandId)
+                    self.captureEngine.cancelDictationCapture(requestId: cmd.sessionId)
+                    replyHandler(["ok": true])
+                    return
+
+                default:
+                    break
+                }
+            }
             self.handleIncomingDictionary(message)
             replyHandler(self.snapshot.toDictionary())
         }
@@ -367,6 +507,12 @@ extension WatchSessionSyncEngine: WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: (any Error)?) {
+        let kind = fileTransfer.file.metadata?["kind"] as? String
+        if kind == "dictation" {
+            let url = fileTransfer.file.fileURL
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
         let sliceId = fileTransfer.file.metadata?["sliceId"] as? String
         let errorText = error?.localizedDescription
         Task { @MainActor in

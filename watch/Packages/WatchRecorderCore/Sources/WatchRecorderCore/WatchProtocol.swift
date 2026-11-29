@@ -71,6 +71,9 @@ public enum WatchCommandAction: String, Codable, Sendable, CaseIterable {
     case flushPending
     case ackSlice
     case setStyle
+    case startDictation
+    case stopDictation
+    case cancelDictation
 }
 
 /// 手机 ⇄ 手表双向控制指令（可经 `sendMessage` 实时发送，也可经 `applicationContext` 传递）。

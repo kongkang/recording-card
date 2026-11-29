@@ -270,7 +270,8 @@ final class LocalLlmBridge: NSObject, FlutterStreamHandler {
     }
     var cparams = llama_context_default_params()
     cparams.n_ctx = UInt32(max(512, nCtx))
-    cparams.n_batch = 256
+    cparams.n_batch = 512
+    cparams.n_ubatch = 512
     if quantizeKvQ8 {
       cparams.type_k = GGML_TYPE_Q8_0
       cparams.type_v = GGML_TYPE_Q8_0
@@ -450,7 +451,11 @@ final class LocalLlmBridge: NSObject, FlutterStreamHandler {
       return
     }
 
-    let prompt = "<|im_start|>system\n\(systemPrompt)<|im_end|>\n<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n"
+    if let mem = llama_get_memory(ctx) {
+      llama_memory_clear(mem, true)
+    }
+
+    let prompt = "<|im_start|>system\n\(systemPrompt)<|im_end|>\n<|im_start|>user\n\(userPrompt)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n"
     let vocab = llama_model_get_vocab(model)
     let utf8Count = prompt.utf8.count
     let maxPromptTokens = Int32(utf8Count + 32)
@@ -483,27 +488,57 @@ final class LocalLlmBridge: NSObject, FlutterStreamHandler {
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(Float(temperature)))
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED))
 
-    var batch = llama_batch_get_one(&promptTokens, tokenCount)
-    if llama_decode(ctx, batch) != 0 {
-      emitEvent([
-        "requestId": requestId,
-        "kind": "error",
-        "code": "DECODE_FAILED",
-        "message": "Prefill 解码失败",
-      ])
-      return
+    let nBatch = max(1, Int(llama_n_batch(ctx)))
+    var prefillOffset = 0
+    while prefillOffset < promptTokens.count {
+      if isCancelled(requestId) {
+        emitEvent(["requestId": requestId, "kind": "done"])
+        return
+      }
+      let chunkCount = min(nBatch, promptTokens.count - prefillOffset)
+      var chunk = Array(promptTokens[prefillOffset..<(prefillOffset + chunkCount)])
+      let batch = llama_batch_get_one(&chunk, Int32(chunkCount))
+      if llama_decode(ctx, batch) != 0 {
+        emitEvent([
+          "requestId": requestId,
+          "kind": "error",
+          "code": "DECODE_FAILED",
+          "message": "Prefill 解码失败",
+        ])
+        return
+      }
+      prefillOffset += chunkCount
     }
 
     var generated = 0
     var pieceBuf = [CChar](repeating: 0, count: 128)
+    var utf8Pending = Data()
     while generated < maxTokens {
       if isCancelled(requestId) { break }
       var nextToken = llama_sampler_sample(sampler, ctx, -1)
       if llama_vocab_is_eog(vocab, nextToken) { break }
       let n = llama_token_to_piece(vocab, nextToken, &pieceBuf, Int32(pieceBuf.count), 0, false)
       if n > 0 {
-        let data = Data(bytes: pieceBuf, count: Int(n))
-        if let piece = String(data: data, encoding: .utf8), !piece.isEmpty {
+        pieceBuf.withUnsafeBytes { rawBuf in
+          if let base = rawBuf.baseAddress {
+            utf8Pending.append(base.assumingMemoryBound(to: UInt8.self), count: Int(n))
+          }
+        }
+      } else if n < 0 {
+        let needed = Int(-n)
+        var bigBuf = [CChar](repeating: 0, count: needed)
+        let n2 = llama_token_to_piece(vocab, nextToken, &bigBuf, Int32(needed), 0, false)
+        if n2 > 0 {
+          bigBuf.withUnsafeBytes { rawBuf in
+            if let base = rawBuf.baseAddress {
+              utf8Pending.append(base.assumingMemoryBound(to: UInt8.self), count: Int(n2))
+            }
+          }
+        }
+      }
+      if !utf8Pending.isEmpty {
+        let piece = Self.popCompleteUtf8(from: &utf8Pending)
+        if !piece.isEmpty {
           emitEvent([
             "requestId": requestId,
             "kind": "delta",
@@ -511,9 +546,19 @@ final class LocalLlmBridge: NSObject, FlutterStreamHandler {
           ])
         }
       }
-      batch = llama_batch_get_one(&nextToken, 1)
-      if llama_decode(ctx, batch) != 0 { break }
+      let nextBatch = llama_batch_get_one(&nextToken, 1)
+      if llama_decode(ctx, nextBatch) != 0 { break }
       generated += 1
+    }
+    if !utf8Pending.isEmpty {
+      let tail = String(decoding: utf8Pending, as: UTF8.self)
+      if !tail.isEmpty {
+        emitEvent([
+          "requestId": requestId,
+          "kind": "delta",
+          "text": tail,
+        ])
+      }
     }
     llama_synchronize(ctx)
     emitEvent(["requestId": requestId, "kind": "done"])
@@ -531,6 +576,29 @@ final class LocalLlmBridge: NSObject, FlutterStreamHandler {
     DispatchQueue.main.async { [weak self] in
       self?.eventSink?(payload)
     }
+  }
+
+  private static func popCompleteUtf8(from buffer: inout Data) -> String {
+    guard !buffer.isEmpty else { return "" }
+    if let full = String(data: buffer, encoding: .utf8) {
+      buffer.removeAll(keepingCapacity: true)
+      return full
+    }
+    let maxTrailing = min(3, buffer.count)
+    for k in 1...maxTrailing {
+      let prefixCount = buffer.count - k
+      if prefixCount == 0 {
+        return ""
+      }
+      let prefix = buffer.prefix(prefixCount)
+      if let valid = String(data: prefix, encoding: .utf8) {
+        buffer = Data(buffer.suffix(k))
+        return valid
+      }
+    }
+    let fallback = String(decoding: buffer, as: UTF8.self)
+    buffer.removeAll(keepingCapacity: true)
+    return fallback
   }
 
   private static func machineIdentifier() -> String {

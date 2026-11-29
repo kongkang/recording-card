@@ -255,8 +255,11 @@ class PhoneMicRecorder {
   final Future<Directory> Function()? _sliceRootDir;
   final DateTime Function() _clock;
 
-  /// 最近 120 秒本机麦实时音频内存环形缓冲，供侧边按钮按 `[startMs, endMs]` 截取。
+  /// 最近 120 秒本机麦实时音频内存环形缓冲，供侧边按钮与语音输入法按 `[startMs, endMs]` 截取。
   final PcmRingBuffer ringBuffer = PcmRingBuffer();
+
+  /// 供语音输入法订阅本机麦克风实时 PCM 帧并计算低延迟波形电平。
+  void Function(Uint8List pcm16le)? onPcmSamples;
 
   final StreamController<LiveAudioSlice> _slices =
       StreamController<LiveAudioSlice>.broadcast();
@@ -333,6 +336,7 @@ class PhoneMicRecorder {
         aligned,
         endTimestampMs: _clock().millisecondsSinceEpoch,
       );
+      onPcmSamples?.call(aligned);
     }
   }
 
