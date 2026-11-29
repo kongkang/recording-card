@@ -360,8 +360,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _agentConfig.saveHardwareMediaToAlbum || _agentConfig.icloudSyncEnabled;
     widget.store.deviceGateway ??= () => _device.gateway;
     _device.attachAgentConfig(_agentConfig);
+    _device.isExternalBleSyncBusy ??= () => widget.store.isHardwareCameraSyncBusy;
     _device.onHardwarePhotoCaptured ??= () {
-      if (_device.isConnected && _device.activeCapabilities.hasCameraMedia) {
+      if (_device.isConnected &&
+          _device.activeCapabilities.hasCameraMedia &&
+          !_device.isCameraCaptureInFlight) {
         unawaited(widget.store.syncHardwareCameraPhotos(_device.gateway));
       }
     };

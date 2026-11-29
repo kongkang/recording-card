@@ -27,8 +27,12 @@ pub const DATA_UUID: &str = "0000ff12-0000-1000-8000-00805f9b34fb";
 pub const LEGACY_GEN1_SERVICE_UUID: &str = "0000180a-0000-1000-8000-00805f9b34fb";
 pub const LEGACY_GEN1_CHAR_UUID: &str = "00002a29-0000-1000-8000-00805f9b34fb";
 pub const LEGACY_GEN1_ALT_CHAR_UUID: &str = "0000180e-0000-1000-8000-00805f9b34fb";
-/// 订阅 notify 后到首笔写之间的最小间隔（`subscribe()` 已等蓝牙栈 CCCD ACK 返回，40ms 后立即发首包以避免落入 macOS LSTO=360ms 超时悬崖）。
+/// 订阅 notify 后到首笔写之间的最小间隔：
+/// macOS LSTO 只有 ~360ms，40ms 后立即发首包；iOS / Android 留 300ms 稳定窗口避免 CCCD 未就绪丢首包。
+#[cfg(target_os = "macos")]
 const NOTIFY_SETTLE: Duration = Duration::from_millis(40);
+#[cfg(not(target_os = "macos"))]
+const NOTIFY_SETTLE: Duration = Duration::from_millis(300);
 const GATT_OP_TIMEOUT: Duration = Duration::from_secs(6);
 
 fn epoch_ms_now() -> u64 {
@@ -392,31 +396,59 @@ impl DyjV1Session {
         cached_peripheral_id: Option<&PeripheralId>,
         connecting_slot: Option<&Mutex<Option<Peripheral>>>,
     ) -> std::result::Result<(Arc<Self>, Value), String> {
+        Self::connect_with_budget(
+            adapter,
+            id_hint,
+            name,
+            cached_peripheral_id,
+            connecting_slot,
+            Duration::from_secs(26),
+            3,
+        )
+        .await
+    }
+
+    pub async fn connect_with_budget(
+        adapter: &Adapter,
+        id_hint: &str,
+        name: &str,
+        cached_peripheral_id: Option<&PeripheralId>,
+        connecting_slot: Option<&Mutex<Option<Peripheral>>>,
+        total_budget: Duration,
+        max_attempts: usize,
+    ) -> std::result::Result<(Arc<Self>, Value), String> {
+        let attempts = max_attempts.max(1);
+        let deadline = tokio::time::Instant::now() + total_budget;
         let mut attempt_cached = cached_peripheral_id;
         let mut attempt_id = id_hint;
-        for attempt in 0..5 {
+        for attempt in 0..attempts {
             match Self::connect_once(
                 adapter,
                 attempt_id,
                 name,
                 attempt_cached,
                 connecting_slot,
+                deadline,
             )
             .await
             {
                 Ok(res) => return Ok(res),
                 Err(err)
-                    if attempt < 4
+                    if attempt + 1 < attempts
                         && !err.starts_with("LEGACY_UPGRADE_REQUIRED|")
                         && !name.trim().is_empty() =>
                 {
+                    let rem = deadline.saturating_duration_since(tokio::time::Instant::now());
+                    if rem <= Duration::from_secs(3) {
+                        return Err(err);
+                    }
                     log::warn!(
                         "dyj_v1_session: 第 {} 轮连接 {name} 失败（{err}），0.8s 后清缓存重扫重试",
                         attempt + 1
                     );
                     attempt_cached = None;
                     attempt_id = "";
-                    tokio::time::sleep(Duration::from_millis(800)).await;
+                    tokio::time::sleep(Duration::from_millis(800).min(rem)).await;
                 }
                 Err(err) => return Err(err),
             }
@@ -430,6 +462,7 @@ impl DyjV1Session {
         name: &str,
         cached_peripheral_id: Option<&PeripheralId>,
         connecting_slot: Option<&Mutex<Option<Peripheral>>>,
+        deadline: tokio::time::Instant,
     ) -> std::result::Result<(Arc<Self>, Value), String> {
         struct SlotGuard<'a>(Option<&'a Mutex<Option<Peripheral>>>);
         impl Drop for SlotGuard<'_> {
@@ -447,6 +480,7 @@ impl DyjV1Session {
             name,
             cached_peripheral_id,
             connecting_slot,
+            deadline,
         )
         .await?;
 
@@ -810,20 +844,25 @@ impl DyjV1Session {
         name: &str,
         cached_peripheral_id: Option<&PeripheralId>,
         connecting_slot: Option<&Mutex<Option<Peripheral>>>,
+        deadline: tokio::time::Instant,
     ) -> std::result::Result<Peripheral, String> {
         let trimmed_name = name.trim();
         let mut last_err: Option<String> = None;
         let mut tried_id: Option<String> = None;
+        let remaining = || {
+            deadline
+                .saturating_duration_since(tokio::time::Instant::now())
+                .max(Duration::from_millis(500))
+        };
 
-        // 1) 优先使用 unified_scan 缓存的精确 PeripheralId 零重扫直连（无需枚举 peripherals 或调 properties()，
-        //    避免点一机 V1 间歇广播静默窗口内盲目重扫导致 5s 超时）。
+        // 1) 优先使用 unified_scan 缓存的精确 PeripheralId 零重扫直连（3s 短超时，避免换环境后 RPA 过期空等）。
         if let Some(pid) = cached_peripheral_id {
             tried_id = Some(pid.to_string());
             if let Ok(cached) = adapter.peripheral(pid).await {
                 match Self::try_connect_candidate(
                     &cached,
                     name,
-                    Duration::from_secs(5),
+                    Duration::from_secs(3).min(remaining()),
                     connecting_slot,
                 )
                 .await
@@ -859,7 +898,7 @@ impl DyjV1Session {
                         match Self::try_connect_candidate(
                             &cached,
                             name,
-                            Duration::from_secs(5),
+                            Duration::from_secs(3).min(remaining()),
                             connecting_slot,
                         )
                         .await
@@ -888,7 +927,7 @@ impl DyjV1Session {
                 match Self::try_connect_candidate(
                     &cached,
                     name,
-                    Duration::from_secs(4),
+                    Duration::from_secs(3).min(remaining()),
                     connecting_slot,
                 )
                 .await
@@ -906,7 +945,8 @@ impl DyjV1Session {
             .map_err(|e| format!("点一机蓝牙事件流失败: {e}"))?;
         let _ = adapter.start_scan(ScanFilter::default()).await;
 
-        let scan_deadline = tokio::time::Instant::now() + Duration::from_millis(7500);
+        let scan_budget = Duration::from_millis(7500).min(remaining());
+        let scan_deadline = tokio::time::Instant::now() + scan_budget;
         let mut fresh: Option<Peripheral> = None;
         loop {
             let now = tokio::time::Instant::now();
@@ -945,7 +985,7 @@ impl DyjV1Session {
         Self::try_connect_candidate(
             &fresh_peripheral,
             name,
-            Duration::from_secs(6),
+            Duration::from_secs(6).min(remaining()),
             connecting_slot,
         )
         .await?;
@@ -1985,5 +2025,14 @@ mod tests {
         // Even if last_io is stale (e.g. attempt failed), do not spam within interval.
         assert!(!should_send_dyj_keepalive(165_000, 100_000, 160_000, 60_000));
         assert!(should_send_dyj_keepalive(220_000, 100_000, 160_000, 60_000));
+    }
+
+    #[test]
+    fn notify_settle_respects_platform_bounds() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(NOTIFY_SETTLE, Duration::from_millis(40));
+        } else {
+            assert_eq!(NOTIFY_SETTLE, Duration::from_millis(300));
+        }
     }
 }

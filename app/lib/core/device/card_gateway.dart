@@ -1199,6 +1199,7 @@ abstract class CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   });
 
   Future<CardDisconnectReport> disconnect();
@@ -1928,6 +1929,7 @@ class RealCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     final json = await _once(
       'connect',
@@ -1936,8 +1938,10 @@ class RealCardGateway implements CardGateway {
         if (name != null && name.isNotEmpty) 'name': name,
         if (deviceKind != null && deviceKind.isNotEmpty)
           'deviceKind': deviceKind,
+        if (background) 'background': true,
+        if (background) 'timeoutMs': 16000,
       },
-      const Duration(seconds: 55),
+      background ? const Duration(seconds: 20) : const Duration(seconds: 55),
     );
     final data = json['data'];
     if (data is Map<String, dynamic> &&
@@ -2344,6 +2348,7 @@ class UnsupportedCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async => _fail();
   @override
   Future<CardDisconnectReport> disconnect() async => _fail();
@@ -2488,8 +2493,14 @@ class ActivityGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) => _run(
-    () => _inner.connect(deviceId, name: name, deviceKind: deviceKind),
+    () => _inner.connect(
+      deviceId,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    ),
   );
 
   @override
