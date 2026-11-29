@@ -298,6 +298,10 @@ impl EventFeed {
         }
     }
 
+    fn clear_items_keep_seq(&mut self) {
+        self.items.clear();
+    }
+
     fn since(&self, after: u64) -> Value {
         let items: Vec<Value> = self
             .items
@@ -1766,6 +1770,7 @@ async fn connect_card_v2(id: &str, name_hint: Option<&str>) -> Result<Value, Bri
             id: actual_id,
             name: connected_name,
         } => {
+            state().events.lock().expect("events lock").clear_items_keep_seq();
             let pump = spawn_card_v2_event_pump(&device, peripheral.clone());
             *state().event_pump.lock().await = Some(pump);
             *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -1857,7 +1862,7 @@ fn update_dyj_v1_meta_from_info(meta: &Arc<Mutex<DyjV1CachedMeta>>, info: &Value
 fn spawn_dyj_v1_post_connect_sync(device: &Arc<DyjV1Session>, fw_version_code: u64) {
     let bg_device = Arc::downgrade(device);
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
         let Some(dev) = bg_device.upgrade() else {
             return;
         };
@@ -1908,6 +1913,7 @@ async fn connect_dyj_v1(
     // 尽量用 hello 信息建连，首轮 snapshot 会按需补齐 device.info 与 wifi_status；
     // 对时与按键模式检查异步延后执行，避免阻塞握手并挤占首包指令通道。
     spawn_dyj_v1_post_connect_sync(&device, initial_ver_code);
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_dyj_v1_event_pump(&device);
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -1989,6 +1995,7 @@ async fn connect_board_v21(id: &str, name: &str) -> Result<Value, BridgeError> {
     }
 
     let recording = Arc::new(AtomicBool::new(false));
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_board_event_pump(&board, cached_info.clone());
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(id.to_string());
@@ -2059,6 +2066,7 @@ async fn connect_external_sdk(
     let device = driver.connect(peripheral, ble_name.clone()).await?;
     let connected_name = device.device_name().to_string();
     let caps = capabilities::HardwareCapabilities::from_sdk(device.capabilities());
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_external_event_pump(&device);
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -2125,7 +2133,6 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
             let dev_name = name.clone();
             let dev_meta = meta.clone();
             let rt_flag = realtime_active.clone();
-            let _ = tokio::time::timeout(Duration::from_secs(2), device.disconnect()).await;
             if let Some(pump) = state().event_pump.lock().await.take() {
                 pump.abort();
             }
@@ -2133,6 +2140,7 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
                 let _ = stop.send(());
             }
             rt_flag.store(false, Ordering::SeqCst);
+            let _ = tokio::time::timeout(Duration::from_secs(2), device.disconnect()).await;
             let adapter = scan_adapter().await?;
             let (new_dev, hello) = tokio::time::timeout(
                 Duration::from_secs(18),
@@ -2165,6 +2173,7 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
                     peripheral_id: Some(actual_pid),
                 },
             );
+            state().events.lock().expect("events lock").clear_items_keep_seq();
             let pump = spawn_dyj_v1_event_pump(&new_dev);
             *state().event_pump.lock().await = Some(pump);
             spawn_dyj_v1_post_connect_sync(&new_dev, reconnected_ver_code);
@@ -2292,6 +2301,7 @@ async fn release_device_except(keep_id: Option<&str>) -> Value {
             }
         }
     }
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let released = !had_device || sdk == json!("ok");
     eprintln!(
         "[card_bridge] disconnect had_device={had_device} id={device_id:?} sdk={sdk} released={released}"
@@ -8910,5 +8920,25 @@ mod tests {
             clamp_dyj_connect_budget(Some(30_000), true),
             (Duration::from_secs(18), 2)
         );
+    }
+
+    #[test]
+    fn event_feed_clear_items_keeps_monotonic_seq() {
+        let mut feed = EventFeed::new();
+        feed.push(json!({"kind": "disconnected"}));
+        feed.push(json!({"kind": "button", "gesture": "click"}));
+        assert_eq!(feed.since(0)["seq"], json!(2));
+        assert_eq!(feed.since(0)["events"].as_array().map(|a| a.len()), Some(2));
+
+        feed.clear_items_keep_seq();
+        let after_clear = feed.since(0);
+        assert_eq!(after_clear["seq"], json!(2));
+        assert_eq!(after_clear["events"].as_array().map(|a| a.len()), Some(0));
+
+        feed.push(json!({"kind": "power", "battery": {"level": 90}}));
+        let fresh = feed.since(2);
+        assert_eq!(fresh["seq"], json!(3));
+        assert_eq!(fresh["events"].as_array().map(|a| a.len()), Some(1));
+        assert_eq!(fresh["events"][0]["event"]["kind"], json!("power"));
     }
 }

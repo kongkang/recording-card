@@ -22,6 +22,7 @@ import '../../services/ai/summary_generator.dart';
 import '../../services/audio/live_audio_recorder.dart';
 import '../../services/audio/recording_status.dart';
 import '../../services/media/media_backup_service.dart';
+import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/photos/photo_library_service.dart';
 import '../../services/recordings/multi_track_reconciler.dart';
 import '../../services/recordings/recording_pipeline.dart';
@@ -2503,6 +2504,11 @@ class AppStore extends ChangeNotifier {
       serverOrigin: serverOrigin,
     );
     if (_disposed || items.isEmpty) return 0;
+
+    for (final item in items) {
+      if (item.isVideo) continue;
+      await DyjPhotoOrientation.normalizeFileInPlace(item.path);
+    }
 
     final backup = mediaBackup;
     if (backup != null) {

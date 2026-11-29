@@ -25,6 +25,7 @@ import '../../services/device/oled_bitmap_renderer.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_controller.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_gateway.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_models.dart';
+import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/platform/live_activity_service.dart';
 import '../../services/platform/local_notification_service.dart';
 import '../../services/watch/watch_hardware_service.dart';
@@ -812,7 +813,8 @@ class DeviceStore extends ChangeNotifier {
       );
       if (epoch != _epoch) return;
       _persistCurrentDeviceState(overrideDevice: target);
-      _eventSeq = 0;
+      await _syncEventCursorToLatest(epoch);
+      if (epoch != _epoch || _disposed) return;
       _startHeartbeat();
       if (sheetOpen) {
         _startSheetWatch();
@@ -1291,7 +1293,8 @@ class DeviceStore extends ChangeNotifier {
       if (!hasActiveRecording) {
         _stopLiveActivity();
       }
-      _eventSeq = 0;
+      await _syncEventCursorToLatest(epoch);
+      if (epoch != _epoch || _disposed) return;
       _startHeartbeat();
       if (sheetOpen) {
         _startSheetWatch();
@@ -1569,7 +1572,8 @@ class DeviceStore extends ChangeNotifier {
           _applySnapshot(snap);
           await _reconcileRecordingOnConnect();
           if (epoch != _epoch || _disposed) return null;
-          _eventSeq = 0;
+          await _syncEventCursorToLatest(epoch);
+          if (epoch != _epoch || _disposed) return null;
           _startHeartbeat();
           if (sheetOpen) {
             _startSheetWatch();
@@ -1765,6 +1769,21 @@ class DeviceStore extends ChangeNotifier {
 
   /// 事件队列里的序号：下一次只取比它新的。
   int _eventSeq = 0;
+
+  /// 将 Dart 侧事件游标推进到 Rust 事件缓冲的最新位置，忽略建连前遗留的旧断连事件，
+  /// 防止刚连上即被历史 `disconnected` 踢进二次/三次重连。
+  Future<void> _syncEventCursorToLatest(int epoch) async {
+    try {
+      final batch = await _gw
+          .pullEvents(after: 0)
+          .timeout(const Duration(seconds: 2));
+      if (epoch != _epoch || _disposed) return;
+      _eventSeq = batch.seq;
+    } on Object {
+      if (epoch != _epoch || _disposed) return;
+      _eventSeq = 0;
+    }
+  }
 
   /// 供测试或外部主动触发一次设备事件消费（autoStart=false 时无后台定时器）。
   Future<void> pollEventsNow() => _pullDeviceEvents();
@@ -2255,6 +2274,8 @@ class DeviceStore extends ChangeNotifier {
     if (!hasActiveRecording) {
       _stopLiveActivity();
     }
+    await _syncEventCursorToLatest(epoch);
+    if (epoch != _epoch || _disposed) return;
     _startHeartbeat();
     if (sheetOpen) {
       _startSheetWatch();
@@ -2406,32 +2427,55 @@ class DeviceStore extends ChangeNotifier {
       }
     } on CardException catch (e) {
       if (epoch != _epoch) return;
+      if (e.kind == CardErrorKind.timeout) {
+        await _handleWatchdogTimeout(
+          epoch,
+          probingWhileRecording: probingWhileRecording,
+        );
+        return;
+      }
       _resetHeartbeatFailures();
       await _handleWatchdogLinkLoss('（${e.kind}）：${e.message}', epoch);
     } on TimeoutException {
       if (epoch != _epoch) return;
-      if (probingWhileRecording) {
-        _consecutiveHeartbeatFailures++;
-        if (_consecutiveHeartbeatFailures < _recordingHeartbeatMissLimit) {
-          debugPrint(
-            '[watchdog] 录音心跳第 $_consecutiveHeartbeatFailures 次超时，'
-            '${_fastHeartbeatConfirmDelay.inSeconds}s 后二次确认（暂不切本机兜底）',
-          );
-          _fastHeartbeatConfirmTimer?.cancel();
-          _fastHeartbeatConfirmTimer = Timer(_fastHeartbeatConfirmDelay, () {
-            if (epoch == _epoch && isConnected && isRecording) {
-              unawaited(_watchdogProbe());
-            }
-          });
-        } else {
-          final misses = _consecutiveHeartbeatFailures;
-          _resetHeartbeatFailures();
-          await _handleWatchdogLinkLoss('（连续 $misses 次录音心跳超时）', epoch);
-        }
-      }
+      await _handleWatchdogTimeout(
+        epoch,
+        probingWhileRecording: probingWhileRecording,
+      );
     } finally {
       _watchdogProbing = false;
     }
+  }
+
+  Future<void> _handleWatchdogTimeout(
+    int epoch, {
+    required bool probingWhileRecording,
+  }) async {
+    _consecutiveHeartbeatFailures++;
+    if (_consecutiveHeartbeatFailures < _recordingHeartbeatMissLimit) {
+      debugPrint(
+        '[watchdog] ${probingWhileRecording ? '录音' : '待机'}心跳第 '
+        '$_consecutiveHeartbeatFailures 次超时，'
+        '${_fastHeartbeatConfirmDelay.inSeconds}s 后二次确认',
+      );
+      _fastHeartbeatConfirmTimer?.cancel();
+      _fastHeartbeatConfirmTimer = Timer(_fastHeartbeatConfirmDelay, () {
+        if (epoch == _epoch &&
+            isConnected &&
+            (!probingWhileRecording || isRecording)) {
+          unawaited(_watchdogProbe());
+        }
+      });
+      return;
+    }
+    final misses = _consecutiveHeartbeatFailures;
+    _resetHeartbeatFailures();
+    await _handleWatchdogLinkLoss(
+      probingWhileRecording
+          ? '（连续 $misses 次录音心跳超时）'
+          : '（连续 $misses 次待机心跳超时）',
+      epoch,
+    );
   }
 
   Future<void> _handleWatchdogLinkLoss(String detail, int epoch) async {
@@ -3011,7 +3055,7 @@ class DeviceStore extends ChangeNotifier {
     _cameraOpInFlight++;
     _markLinkActivity();
     try {
-      return await _gw.invokeBridgeCommand(
+      final res = await _gw.invokeBridgeCommand(
         'camera_capture_and_fetch',
         {
           'dir': dir,
@@ -3020,6 +3064,17 @@ class DeviceStore extends ChangeNotifier {
         },
         const Duration(seconds: 45),
       );
+      final dataMap = res['data'] is Map ? res['data'] as Map : null;
+      final rawPath = (dataMap != null
+              ? (dataMap['path'] ?? dataMap['localPath'])
+              : null) ??
+          res['path'] ??
+          res['localPath'];
+      final localPath = '${rawPath ?? ''}'.trim();
+      if (localPath.isNotEmpty) {
+        await DyjPhotoOrientation.normalizeFileInPlace(localPath);
+      }
+      return res;
     } finally {
       _cameraOpInFlight = _cameraOpInFlight > 0 ? _cameraOpInFlight - 1 : 0;
       _markLinkActivity();

@@ -253,5 +253,84 @@ void main() {
         expect(gw.connectCalls, callsBeforeUserScan);
       },
     );
+
+    testWidgets(
+      '4. 建连与重连前残留的历史 disconnected 事件被游标跳过，不再触发幽灵二次/三次重连',
+      (tester) async {
+        final gw = FakeCardGateway(
+          initialSnapshot: dyjSnapshot,
+          devices: const [dyjDevice],
+        );
+        // 模拟前一次断开后 Rust 事件环形队列尚存的历史 disconnected 事件
+        gw.pushDisconnectedEvent();
+
+        final store = DeviceStore(gateway: gw, autoStart: true);
+        try {
+          await store.connectTo(dyjDevice);
+          expect(store.isConnected, isTrue);
+          final callsAfterConnect = gw.connectCalls;
+
+          // 推进多个 200ms 事件轮询周期：不应再重连，也不应释放链路
+          await tester.pump(const Duration(seconds: 2));
+          expect(store.isConnected, isTrue);
+          expect(gw.connectCalls, callsAfterConnect);
+          expect(gw.disconnectCalls, 0);
+
+          // 只有连接之后真正新到来的 disconnected 才会触发重连
+          gw.pushDisconnectedEvent();
+          await tester.pump(const Duration(milliseconds: 800));
+          expect(gw.connectCalls, greaterThan(callsAfterConnect));
+          expect(store.isConnected, isTrue);
+        } finally {
+          store.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      '5. 看门狗遇到单次 CardException.timeout 走 2s 二次确认不秒断，连续 2 次超时或明确 disconnected 才重连',
+      (tester) async {
+        final gw = FakeCardGateway(
+          initialSnapshot: dyjSnapshot,
+          devices: const [dyjDevice],
+        );
+        final store = DeviceStore(gateway: gw, autoStart: true);
+        try {
+          await store.connectTo(dyjDevice);
+          await tester.pump(const Duration(milliseconds: 100));
+          final callsAfterConnect = gw.connectCalls;
+
+          // 单次瞬态超时：待机满 30s 触发首次探测失败 -> 保持已连接，2s 后二次确认
+          gw.failSnapshot = CardException.timeout();
+          await tester.pump(const Duration(seconds: 31));
+          expect(store.isConnected, isTrue);
+          expect(gw.disconnectCalls, 0);
+          expect(gw.connectCalls, callsAfterConnect);
+
+          // 若在 2s 二次确认前链路恢复，计数清零并稳定保持连接
+          gw.failSnapshot = null;
+          await tester.pump(const Duration(seconds: 3));
+          expect(store.isConnected, isTrue);
+          expect(gw.disconnectCalls, 0);
+          expect(gw.connectCalls, callsAfterConnect);
+
+          // 若连续两次超时（27s 跨过 30s 门槛触发第 1 次超时 + 2s 后二次确认），则确认掉线并触发重连
+          gw.failSnapshot = CardException.timeout();
+          await tester.pump(const Duration(seconds: 27));
+          expect(gw.disconnectCalls, 0);
+          await tester.pump(const Duration(seconds: 2));
+          expect(gw.disconnectCalls, greaterThanOrEqualTo(1));
+          expect(gw.connectCalls, greaterThan(callsAfterConnect));
+
+          // 明确 CardException.disconnected() 仍保持单次即判掉线
+          final beforeExplicitDrop = gw.disconnectCalls;
+          gw.failSnapshot = CardException.disconnected();
+          await tester.pump(const Duration(seconds: 31));
+          expect(gw.disconnectCalls, greaterThan(beforeExplicitDrop));
+        } finally {
+          store.dispose();
+        }
+      },
+    );
   });
 }
