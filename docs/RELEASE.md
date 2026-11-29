@@ -13,7 +13,7 @@
 | TestFlight 公开邀请链接 | https://testflight.apple.com/join/fMWkZSv5 （`publicLinkId`: `fMWkZSv5`） |
 | Android applicationId / namespace | `com.reai.recordingcard` |
 | 显示名 | 录音卡 |
-| 版本 | pubspec `version: 1.0.0+2026112603` → iOS `1.0.0 (2026112603)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.0` / versionCode `2026112603`（当前 TestFlight 外部测试构建：`1.0.0 (2026112603)`） |
+| 版本 | pubspec `version: 1.0.0+2026112902` → iOS `1.0.0 (2026112902)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.0` / versionCode `2026112902`（当前 TestFlight 外部测试构建：`1.0.0 (2026112902)`） |
 | 隐私政策 / 技术支持网页 | 隐私政策 `https://ai-card.app.reai.com/privacy.html` · 技术支持 `https://ai-card.app.reai.com/support.html` |
 | 最低系统 | iOS 15.0、Android 7.0（minSdk 24） |
 | 目标系统 | Android targetSdk 36（Play 新应用要求 ≥ 35） |
@@ -152,6 +152,7 @@ App Store Connect 需要填：
 
 #### 当前已过审外部测试构建（截至 2026-11-29）
 
+- **`1.0.0 (2026112902)`**：Build ID `3b1a0b3c-3cb1-4927-b289-b8342d5e33b9`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明修复点一机 V1 历史断连事件引发的第 2/3 次反复重连、连拍断连与切换环境重连卡死、拍照 180° 倒置自动摆正以及最新第三方硬件适配），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112901)`**：Build ID `4da25a56-5928-49ba-b350-946c18e9e873`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明新增公模 `0xAE20` 录音卡 / Hey Pocket AI Beta / Limitless Pendant Beta 三类第三方蓝牙硬件接入与纯 Rust MP3/Raw Opus 解码及讯飞 A1 防撞、点一机拍照相册自动保存与 iCloud 可选备份及 BLE 断连重连稳定性修复），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112603)`**：Build ID `83da831b-3860-4dd3-8b07-4b7865ad48e7`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明点一机 V1 拍照与录像默认自动保存到系统相册、未开 iCloud 时本机「文件 → 我的 iPhone → 录音卡」仅导出转录 Markdown 文本、新增默认关闭的 iCloud 云盘同步及三档范围选择），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112602)`**：Build ID `e35c3d01-d111-4a41-9f5e-d1db8a374005`，上传日期 `2026-11-26`，有效期至 `2027-02-24`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明修复 iOS 内存警告未识别选择器闪退与 Apple Silicon Mac/兼容运行时 `ActivityKit` 弱链接闪退），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
