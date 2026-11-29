@@ -111,18 +111,35 @@ pub fn extract_user_id_from_mfd(manufacturer_data: &HashMap<u16, Vec<u8>>) -> Op
     String::from_utf8(raw).ok()
 }
 
+pub const POCKET_ADV_SVC_5536: Uuid = Uuid::from_u128(0x00005536_0000_1000_8000_00805f9b34fb);
+pub const POCKET_ADV_SVC_2222: Uuid = Uuid::from_u128(0x00002222_0000_1000_8000_00805f9b34fb);
+
 pub fn matches_a1_advertisement(
     local_name: Option<&str>,
     services: &[Uuid],
     manufacturer_data: &HashMap<u16, Vec<u8>>,
 ) -> bool {
+    let trimmed = local_name.map(str::trim).filter(|s| !s.is_empty());
+    let has_a1_mfd = extract_user_id_from_mfd(manufacturer_data).is_some();
+    // 规避与 Hey Pocket AI (PKT01) 共用 001120a0 服务 UUID 造成的误判
+    if let Some(name) = trimmed {
+        if name.to_ascii_uppercase().starts_with("PKT01") {
+            return false;
+        }
+    }
+    if !has_a1_mfd
+        && services.contains(&POCKET_ADV_SVC_5536)
+        && services.contains(&POCKET_ADV_SVC_2222)
+    {
+        return false;
+    }
     if services.iter().any(|u| *u == SERVICE_UUID) {
         return true;
     }
-    if extract_user_id_from_mfd(manufacturer_data).is_some() {
+    if has_a1_mfd {
         return true;
     }
-    let Some(name) = local_name.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(name) = trimmed else {
         return false;
     };
     let lower = name.to_lowercase();

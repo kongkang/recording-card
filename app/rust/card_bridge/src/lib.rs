@@ -26,10 +26,13 @@ use btleplug::api::{
 use futures::StreamExt;
 use capabilities::{classify_ble_advertisement, DeviceKind};
 use dyj_v1_session::{parse_dyj_audio_filename, version_code_from_semver, DyjV1Session};
+use reai_ae20_sdk::Ae20SdkDriver;
 use reai_ext_sdk::{RecorderDevice, RecorderSdkDriver, SdkDeviceEvent};
 use reai_feishu_sdk::FeishuSdkDriver;
 use reai_iflytek_sdk::IflytekSdkDriver;
+use reai_limitless_sdk::LimitlessSdkDriver;
 use reai_omi_sdk::OmiSdkDriver;
+use reai_pocket_sdk::PocketSdkDriver;
 use reai_board_sdk::kernel::audio::{
     AudioFrame, AudioStreamAction, AudioStreamScope, AudioTransport,
 };
@@ -298,6 +301,10 @@ impl EventFeed {
         }
     }
 
+    fn clear_items_keep_seq(&mut self) {
+        self.items.clear();
+    }
+
     fn since(&self, after: u64) -> Value {
         let items: Vec<Value> = self
             .items
@@ -318,7 +325,7 @@ static STATE: OnceLock<BridgeState> = OnceLock::new();
 static VERSION: &str = concat!(
     "card_bridge/",
     env!("CARGO_PKG_VERSION"),
-    " card-v2/0.0.8 dyj-v1/0.1 board-v21/0.3 omi/0.1 feishu/0.1 iflytek/0.1"
+    " card-v2/0.0.8 dyj-v1/0.1 board-v21/0.3 omi/0.1 feishu/0.1 iflytek/0.1 ae20/0.1 pocket/0.1 limitless/0.1"
 );
 
 /// Android 直连 logcat 的零依赖检查点输出（不经 log crate，绕开 logger 初始化问题）。
@@ -1001,6 +1008,9 @@ pub(crate) fn known_hardware_service_uuids() -> Vec<uuid::Uuid> {
         reai_omi_sdk::protocol::SVC_FRIEND_PENDANT_UUID,
         reai_feishu_sdk::SERVICE_UUID,
         reai_iflytek_sdk::SERVICE_UUID,
+        reai_ae20_sdk::SERVICE_UUID,
+        reai_pocket_sdk::ADVERTISED_SERVICE_5536,
+        reai_limitless_sdk::SERVICE_UUID,
         reai_board_sdk::kernel::protocol_gatt::SERVICE_UUID,
         uuid::Uuid::from_u128(0x0000fe60_0000_1000_8000_00805f9b34fb),
         uuid::Uuid::from_u128(0x0000ff10_0000_1000_8000_00805f9b34fb),
@@ -1312,6 +1322,24 @@ async fn unified_scan_once(
     Ok(out)
 }
 
+pub(crate) fn clamp_dyj_connect_budget(
+    timeout_ms: Option<u64>,
+    background: bool,
+) -> (Duration, usize) {
+    if background {
+        let clamped = timeout_ms
+            .map(|ms| ms.clamp(12_000, 18_000))
+            .unwrap_or(16_000);
+        return (Duration::from_millis(clamped), 2);
+    }
+    if let Some(ms) = timeout_ms {
+        let clamped = ms.clamp(12_000, 30_000);
+        let attempts = if clamped <= 18_000 { 2 } else { 3 };
+        return (Duration::from_millis(clamped), attempts);
+    }
+    (Duration::from_secs(26), 3)
+}
+
 async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
     let id = str_field(&payload, "id");
     let explicit_name = payload
@@ -1320,6 +1348,12 @@ async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
     let explicit_kind = payload.get("deviceKind").and_then(Value::as_str);
+    let background = payload
+        .get("background")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let timeout_ms = payload.get("timeoutMs").and_then(Value::as_u64);
+    let (dyj_budget, dyj_attempts) = clamp_dyj_connect_budget(timeout_ms, background);
 
     let (cached, cached_dyj_pid) = {
         let cache = state().scan_cache.lock().expect("scan cache lock");
@@ -1347,7 +1381,14 @@ async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
             let name = target_name.ok_or_else(|| {
                 BridgeError::from(format!("点一机 V1 连接需要设备广播名称（id={id}）"))
             })?;
-            connect_dyj_v1(&id, &name, cached_dyj_pid.as_ref()).await?
+            connect_dyj_v1(
+                &id,
+                &name,
+                cached_dyj_pid.as_ref(),
+                dyj_budget,
+                dyj_attempts,
+            )
+            .await?
         }
         DeviceKind::BoardV21 => {
             let name = target_name.ok_or_else(|| {
@@ -1355,7 +1396,19 @@ async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
             })?;
             connect_board_v21(&id, &name).await?
         }
-        DeviceKind::OmiCv1 | DeviceKind::FeishuD3200 | DeviceKind::IflytekA1 => {
+        DeviceKind::OmiCv1
+        | DeviceKind::FeishuD3200
+        | DeviceKind::IflytekA1
+        | DeviceKind::Ae20Card
+        | DeviceKind::PocketPkt01
+        | DeviceKind::LimitlessPendant => {
+            if target_kind == DeviceKind::PocketPkt01 {
+                let sk = payload
+                    .get("pocketSessionKey")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                reai_pocket_sdk::set_session_key_override(&id, sk);
+            }
             connect_external_sdk(&id, target_name.as_deref(), target_kind).await?
         }
     };
@@ -1735,6 +1788,7 @@ async fn connect_card_v2(id: &str, name_hint: Option<&str>) -> Result<Value, Bri
             id: actual_id,
             name: connected_name,
         } => {
+            state().events.lock().expect("events lock").clear_items_keep_seq();
             let pump = spawn_card_v2_event_pump(&device, peripheral.clone());
             *state().event_pump.lock().await = Some(pump);
             *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -1826,7 +1880,7 @@ fn update_dyj_v1_meta_from_info(meta: &Arc<Mutex<DyjV1CachedMeta>>, info: &Value
 fn spawn_dyj_v1_post_connect_sync(device: &Arc<DyjV1Session>, fw_version_code: u64) {
     let bg_device = Arc::downgrade(device);
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(600)).await;
+        tokio::time::sleep(Duration::from_millis(2500)).await;
         let Some(dev) = bg_device.upgrade() else {
             return;
         };
@@ -1850,14 +1904,18 @@ async fn connect_dyj_v1(
     id: &str,
     name: &str,
     cached_peripheral_id: Option<&btleplug::platform::PeripheralId>,
+    total_budget: Duration,
+    max_attempts: usize,
 ) -> Result<Value, BridgeError> {
     let adapter = scan_adapter().await?;
-    let (device, hello) = DyjV1Session::connect(
+    let (device, hello) = DyjV1Session::connect_with_budget(
         &adapter,
         id,
         name,
         cached_peripheral_id,
         Some(&state().connecting_peripheral),
+        total_budget,
+        max_attempts,
     )
     .await?;
     let actual_id = device.peripheral().id().to_string();
@@ -1873,6 +1931,7 @@ async fn connect_dyj_v1(
     // 尽量用 hello 信息建连，首轮 snapshot 会按需补齐 device.info 与 wifi_status；
     // 对时与按键模式检查异步延后执行，避免阻塞握手并挤占首包指令通道。
     spawn_dyj_v1_post_connect_sync(&device, initial_ver_code);
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_dyj_v1_event_pump(&device);
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -1954,6 +2013,7 @@ async fn connect_board_v21(id: &str, name: &str) -> Result<Value, BridgeError> {
     }
 
     let recording = Arc::new(AtomicBool::new(false));
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_board_event_pump(&board, cached_info.clone());
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(id.to_string());
@@ -1982,6 +2042,9 @@ async fn connect_external_sdk(
         DeviceKind::OmiCv1 => &OmiSdkDriver,
         DeviceKind::FeishuD3200 => &FeishuSdkDriver,
         DeviceKind::IflytekA1 => &IflytekSdkDriver,
+        DeviceKind::Ae20Card => &Ae20SdkDriver,
+        DeviceKind::PocketPkt01 => &PocketSdkDriver,
+        DeviceKind::LimitlessPendant => &LimitlessSdkDriver,
         _ => {
             return Err(BridgeError::from(format!(
                 "非第三方 SDK 设备类型: {}",
@@ -2024,6 +2087,7 @@ async fn connect_external_sdk(
     let device = driver.connect(peripheral, ble_name.clone()).await?;
     let connected_name = device.device_name().to_string();
     let caps = capabilities::HardwareCapabilities::from_sdk(device.capabilities());
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let pump = spawn_external_event_pump(&device);
     *state().event_pump.lock().await = Some(pump);
     *state().last_device_id.lock().expect("device id lock") = Some(actual_id.clone());
@@ -2090,7 +2154,6 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
             let dev_name = name.clone();
             let dev_meta = meta.clone();
             let rt_flag = realtime_active.clone();
-            let _ = tokio::time::timeout(Duration::from_secs(2), device.disconnect()).await;
             if let Some(pump) = state().event_pump.lock().await.take() {
                 pump.abort();
             }
@@ -2098,15 +2161,18 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
                 let _ = stop.send(());
             }
             rt_flag.store(false, Ordering::SeqCst);
+            let _ = tokio::time::timeout(Duration::from_secs(2), device.disconnect()).await;
             let adapter = scan_adapter().await?;
             let (new_dev, hello) = tokio::time::timeout(
-                Duration::from_secs(42),
-                DyjV1Session::connect(
+                Duration::from_secs(18),
+                DyjV1Session::connect_with_budget(
                     &adapter,
                     "",
                     &dev_name,
                     None,
                     Some(&state().connecting_peripheral),
+                    Duration::from_secs(16),
+                    2,
                 ),
             )
             .await
@@ -2128,6 +2194,7 @@ async fn active_device() -> Result<ActiveDevice, BridgeError> {
                     peripheral_id: Some(actual_pid),
                 },
             );
+            state().events.lock().expect("events lock").clear_items_keep_seq();
             let pump = spawn_dyj_v1_event_pump(&new_dev);
             *state().event_pump.lock().await = Some(pump);
             spawn_dyj_v1_post_connect_sync(&new_dev, reconnected_ver_code);
@@ -2255,6 +2322,7 @@ async fn release_device_except(keep_id: Option<&str>) -> Value {
             }
         }
     }
+    state().events.lock().expect("events lock").clear_items_keep_seq();
     let released = !had_device || sdk == json!("ok");
     eprintln!(
         "[card_bridge] disconnect had_device={had_device} id={device_id:?} sdk={sdk} released={released}"
@@ -4608,6 +4676,10 @@ fn classify_dyj_media_kind(name: &str, kind_hint: Option<&str>) -> Option<&'stat
     }
 }
 
+pub(crate) fn should_poll_dyj_upload_status(iter: usize) -> bool {
+    iter > 0 && iter % 3 == 0
+}
+
 /// 同步点一机 V1 硬件按键拍摄的照片与视频（触发 `upload.start` 并从配网媒体服务拉取媒体到本地 `dir`）。
 async fn camera_sync(
     active: &ActiveDevice,
@@ -4618,7 +4690,11 @@ async fn camera_sync(
         return Ok(json!({"photos": [], "videos": [], "media": [], "pendingOnDevice": 0}));
     };
 
-    let cam = device.camera_list().await.unwrap_or(Value::Null);
+    let (cam, active_dev) =
+        match dyj_call_with_reconnect(device, |d| async move { d.camera_list().await }).await {
+            Ok((v, dev)) => (v, dev),
+            Err(_) => (Value::Null, device.clone()),
+        };
     let items = cam
         .get("items")
         .and_then(Value::as_array)
@@ -4627,12 +4703,16 @@ async fn camera_sync(
     let mut mtime_by_name: HashMap<String, u64> = HashMap::new();
     let mut photo_items: Vec<Value> = Vec::new();
     let mut video_items: Vec<Value> = Vec::new();
+    let mut pending_names: HashSet<String> = HashSet::new();
     for it in items {
         let name = it.get("name").and_then(Value::as_str).unwrap_or("");
         let kind_hint = it.get("kind").and_then(Value::as_str);
         let Some(media_kind) = classify_dyj_media_kind(name, kind_hint) else {
             continue;
         };
+        if !name.is_empty() {
+            pending_names.insert(name.to_string());
+        }
         if let Some(m) = it.get("mtime").and_then(Value::as_u64) {
             if !name.is_empty() {
                 if let Some(sec) = normalize_mtime_sec(m) {
@@ -4647,69 +4727,96 @@ async fn camera_sync(
         }
     }
 
-    // 若设备上有未上传媒体且已连接 Wi-Fi，触发后台上传并短暂等待落盘后再查服务器列表
+    let device_id = resolve_dyj_device_id(&active_dev, meta).await;
+    let origin = resolve_dyj_server_origin(&active_dev, server_origin_override).await;
+    let server = origin
+        .as_deref()
+        .and_then(|o| DyjV1ServerClient::new(o).ok());
+
+    // 若设备上有未上传媒体且已连接 Wi-Fi，触发后台上传；优先用零 BLE 流量的 HTTP 探测落盘，
+    // 节流 BLE upload_status 轮询降低 2.4GHz Wi-Fi/BLE 共存冲突。
     if !photo_items.is_empty() || !video_items.is_empty() {
-        let wifi_st = device.wifi_status().await.unwrap_or(Value::Null);
+        let (wifi_st, active_dev) =
+            match dyj_call_with_reconnect(&active_dev, |d| async move { d.wifi_status().await })
+                .await
+            {
+                Ok((v, dev)) => (v, dev),
+                Err(_) => (Value::Null, active_dev.clone()),
+            };
         if is_dyj_wifi_connected(&wifi_st) {
-            if device.upload_start(None).await.is_ok() {
+            if let Ok((_, active_dev)) = dyj_call_with_reconnect(&active_dev, |d| async move {
+                d.upload_start(None).await
+            })
+            .await
+            {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+                let mut iter = 0usize;
                 while tokio::time::Instant::now() < deadline {
                     tokio::time::sleep(Duration::from_millis(600)).await;
-                    let Ok(st) = device.upload_status().await else {
-                        break;
-                    };
-                    if st.get("uploading").and_then(Value::as_bool) != Some(true) {
-                        break;
+                    iter += 1;
+                    if let (Some(did), Some(srv)) = (device_id.as_deref(), server.as_ref()) {
+                        if let Ok(remote) = srv.list_files(did).await {
+                            if !pending_names.is_empty()
+                                && pending_names.iter().all(|p| {
+                                    remote.files.iter().any(|rf| rf.name == *p && rf.size > 0)
+                                })
+                            {
+                                break;
+                            }
+                        }
+                    }
+                    if !should_poll_dyj_upload_status(iter) {
+                        continue;
+                    }
+                    if let Ok(st) = active_dev.upload_status().await {
+                        if st.get("uploading").and_then(Value::as_bool) != Some(true) {
+                            break;
+                        }
                     }
                 }
             }
         }
     }
 
-    let device_id = resolve_dyj_device_id(device, meta).await;
-    let origin = resolve_dyj_server_origin(device, server_origin_override).await;
-
     let mut downloaded_photos = Vec::new();
     let mut downloaded_videos = Vec::new();
     let mut downloaded_media = Vec::new();
     let dir_path = Path::new(dir);
-    if let (Some(did), Some(orig)) = (device_id, origin) {
-        if let Ok(server) = DyjV1ServerClient::new(&orig) {
-            if let Ok(remote_list) = server.list_files(&did).await {
-                for rf in remote_list.files {
-                    let Some(media_type) = classify_dyj_media_kind(&rf.name, None) else {
-                        continue;
-                    };
-                    if rf.size == 0 {
-                        continue;
+    if let (Some(did), Some(server)) = (device_id, server) {
+        if let Ok(remote_list) = server.list_files(&did).await {
+            for rf in remote_list.files {
+                let Some(media_type) = classify_dyj_media_kind(&rf.name, None) else {
+                    continue;
+                };
+                if rf.size == 0 {
+                    continue;
+                }
+                if let Ok(sf) = atomic_download_dyj_server_file(
+                    &server,
+                    &did,
+                    &rf.name,
+                    dir_path,
+                    Some(rf.size),
+                    None,
+                )
+                .await
+                {
+                    let captured_at = mtime_by_name.get(&sf.name).copied();
+                    let entry = json!({
+                        "name": sf.name,
+                        "path": sf.path.to_string_lossy(),
+                        "bytesWritten": sf.bytes_written,
+                        "bytes": sf.bytes_written,
+                        "capturedAt": captured_at,
+                        "source": "dyj_camera",
+                        "mediaType": media_type,
+                    });
+                    if media_type == "video" {
+                        downloaded_videos.push(entry.clone());
+                    } else {
+                        downloaded_photos.push(entry.clone());
                     }
-                    if let Ok(sf) = atomic_download_dyj_server_file(
-                        &server,
-                        &did,
-                        &rf.name,
-                        dir_path,
-                        Some(rf.size),
-                        None,
-                    )
-                    .await
-                    {
-                        let captured_at = mtime_by_name.get(&sf.name).copied();
-                        let entry = json!({
-                            "name": sf.name,
-                            "path": sf.path.to_string_lossy(),
-                            "bytesWritten": sf.bytes_written,
-                            "bytes": sf.bytes_written,
-                            "capturedAt": captured_at,
-                            "source": "dyj_camera",
-                            "mediaType": media_type,
-                        });
-                        if media_type == "video" {
-                            downloaded_videos.push(entry.clone());
-                        } else {
-                            downloaded_photos.push(entry.clone());
-                        }
-                        downloaded_media.push(entry);
-                    }
+                    downloaded_media.push(entry);
                 }
             }
         }
@@ -5655,7 +5762,11 @@ async fn camera_capture_and_fetch(
         return Err(BridgeError::from("点一机拍照未返回文件名".to_string()));
     }
 
-    let wifi_st = device.wifi_status().await.unwrap_or(Value::Null);
+    let (wifi_st, active_dev) =
+        match dyj_call_with_reconnect(device, |d| async move { d.wifi_status().await }).await {
+            Ok((v, dev)) => (v, dev),
+            Err(_) => (Value::Null, device.clone()),
+        };
     if !is_dyj_wifi_connected(&wifi_st) {
         return Ok(json!({
             "name": name,
@@ -5666,7 +5777,7 @@ async fn camera_capture_and_fetch(
         }));
     }
 
-    let Some(did) = resolve_dyj_device_id(device, meta).await else {
+    let Some(did) = resolve_dyj_device_id(&active_dev, meta).await else {
         return Ok(json!({
             "name": name,
             "bytes": bytes,
@@ -5675,7 +5786,7 @@ async fn camera_capture_and_fetch(
             "error": "未获取到点一机设备标识，请稍后重试",
         }));
     };
-    let Some(origin) = resolve_dyj_server_origin(device, server_origin_override).await else {
+    let Some(origin) = resolve_dyj_server_origin(&active_dev, server_origin_override).await else {
         return Ok(json!({
             "name": name,
             "bytes": bytes,
@@ -5685,26 +5796,40 @@ async fn camera_capture_and_fetch(
         }));
     };
 
-    if let Err(e) = device.upload_start(Some(&name)).await {
-        return Ok(json!({
-            "name": name,
-            "bytes": bytes,
-            "wifiConnected": true,
-            "downloaded": false,
-            "error": format!("触发照片上传失败: {e}"),
-        }));
-    }
+    let target_name = name.clone();
+    let active_dev = match dyj_call_with_reconnect(&active_dev, move |d| {
+        let n = target_name.clone();
+        async move { d.upload_start(Some(&n)).await }
+    })
+    .await
+    {
+        Ok((_, dev)) => dev,
+        Err((e, _)) => {
+            return Ok(json!({
+                "name": name,
+                "bytes": bytes,
+                "wifiConnected": true,
+                "downloaded": false,
+                "error": format!("触发照片上传失败: {e}"),
+            }));
+        }
+    };
 
     let server = DyjV1ServerClient::new(&origin)?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let mut iter = 0usize;
     while tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        iter += 1;
         if let Ok(list) = server.list_files(&did).await {
             if list.files.iter().any(|f| f.name == name && f.size > 0) {
                 break;
             }
         }
-        let Ok(st) = device.upload_status().await else {
+        if !should_poll_dyj_upload_status(iter) {
+            continue;
+        }
+        let Ok(st) = active_dev.upload_status().await else {
             continue;
         };
         let last = st.get("last");
@@ -8675,6 +8800,9 @@ mod tests {
         assert!(services.contains(&reai_omi_sdk::protocol::SVC_FRIEND_PENDANT_UUID));
         assert!(services.contains(&reai_feishu_sdk::SERVICE_UUID));
         assert!(services.contains(&reai_iflytek_sdk::SERVICE_UUID));
+        assert!(services.contains(&reai_ae20_sdk::SERVICE_UUID));
+        assert!(services.contains(&reai_pocket_sdk::ADVERTISED_SERVICE_5536));
+        assert!(services.contains(&reai_limitless_sdk::SERVICE_UUID));
         assert!(services.contains(&reai_board_sdk::kernel::protocol_gatt::SERVICE_UUID));
         assert!(services.contains(&uuid::Uuid::parse_str("0000fe60-0000-1000-8000-00805f9b34fb").unwrap()));
         assert!(services.contains(&uuid::Uuid::parse_str(NUS_SERVICE_UUID).unwrap()));
@@ -8784,5 +8912,57 @@ mod tests {
             classify_dyj_media_kind("audio_20261126-100000.amr", None),
             None
         );
+    }
+
+    #[test]
+    fn throttles_dyj_upload_status_ble_polling_and_clamps_connect_budget() {
+        assert!(!should_poll_dyj_upload_status(0));
+        assert!(!should_poll_dyj_upload_status(1));
+        assert!(!should_poll_dyj_upload_status(2));
+        assert!(should_poll_dyj_upload_status(3));
+        assert!(!should_poll_dyj_upload_status(4));
+        assert!(!should_poll_dyj_upload_status(5));
+        assert!(should_poll_dyj_upload_status(6));
+
+        assert_eq!(
+            clamp_dyj_connect_budget(None, false),
+            (Duration::from_secs(26), 3)
+        );
+        assert_eq!(
+            clamp_dyj_connect_budget(None, true),
+            (Duration::from_secs(16), 2)
+        );
+        assert_eq!(
+            clamp_dyj_connect_budget(Some(5_000), false),
+            (Duration::from_secs(12), 2)
+        );
+        assert_eq!(
+            clamp_dyj_connect_budget(Some(60_000), false),
+            (Duration::from_secs(30), 3)
+        );
+        assert_eq!(
+            clamp_dyj_connect_budget(Some(30_000), true),
+            (Duration::from_secs(18), 2)
+        );
+    }
+
+    #[test]
+    fn event_feed_clear_items_keeps_monotonic_seq() {
+        let mut feed = EventFeed::new();
+        feed.push(json!({"kind": "disconnected"}));
+        feed.push(json!({"kind": "button", "gesture": "click"}));
+        assert_eq!(feed.since(0)["seq"], json!(2));
+        assert_eq!(feed.since(0)["events"].as_array().map(|a| a.len()), Some(2));
+
+        feed.clear_items_keep_seq();
+        let after_clear = feed.since(0);
+        assert_eq!(after_clear["seq"], json!(2));
+        assert_eq!(after_clear["events"].as_array().map(|a| a.len()), Some(0));
+
+        feed.push(json!({"kind": "power", "battery": {"level": 90}}));
+        let fresh = feed.since(2);
+        assert_eq!(fresh["seq"], json!(3));
+        assert_eq!(fresh["events"].as_array().map(|a| a.len()), Some(1));
+        assert_eq!(fresh["events"][0]["event"]["kind"], json!("power"));
     }
 }

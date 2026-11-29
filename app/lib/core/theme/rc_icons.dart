@@ -368,6 +368,21 @@ class DeviceKindBadge extends StatelessWidget {
           const Color(0xFF1F4E52),
           const Color(0xFF5CDBD3),
         ),
+        DeviceKind.ae20Card => (
+          const Color(0xFF2B2214),
+          const Color(0xFF524022),
+          const Color(0xFFFFC56D),
+        ),
+        DeviceKind.pocketPkt01 => (
+          const Color(0xFF1E2233),
+          const Color(0xFF394366),
+          const Color(0xFF9FB4FF),
+        ),
+        DeviceKind.limitlessPendant => (
+          const Color(0xFF1D2926),
+          const Color(0xFF314D46),
+          const Color(0xFF7BE3C6),
+        ),
         DeviceKind.appleWatch => (
           const Color(0xFF172B1F),
           const Color(0xFF294F38),
@@ -405,6 +420,21 @@ class DeviceKindBadge extends StatelessWidget {
         const Color(0xFFE6FFFB),
         const Color(0xFF87E8DE),
         const Color(0xFF006D75),
+      ),
+      DeviceKind.ae20Card => (
+        const Color(0xFFFFF7E6),
+        const Color(0xFFFFD591),
+        const Color(0xFFAD6800),
+      ),
+      DeviceKind.pocketPkt01 => (
+        const Color(0xFFEEF2FF),
+        const Color(0xFFC7D2FE),
+        const Color(0xFF3730A3),
+      ),
+      DeviceKind.limitlessPendant => (
+        const Color(0xFFECFDF5),
+        const Color(0xFFA7F3D0),
+        const Color(0xFF065F46),
       ),
       DeviceKind.appleWatch => (
         const Color(0xFFEAF7EE),

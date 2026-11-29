@@ -24,6 +24,7 @@ import '../../services/ai/summary_generator.dart';
 import '../../services/audio/live_audio_recorder.dart';
 import '../../services/audio/recording_status.dart';
 import '../../services/media/media_backup_service.dart';
+import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/photos/photo_library_service.dart';
 import '../../services/recordings/multi_track_reconciler.dart';
 import '../../services/recordings/recording_pipeline.dart';
@@ -424,6 +425,11 @@ class AppStore extends ChangeNotifier {
   bool _photoSyncRunning = false;
   bool _photoSyncQueued = false;
   bool _photoSyncQueuedFull = false;
+  bool _hardwareCameraSyncRunning = false;
+  bool _hardwareCameraSyncPending = false;
+
+  /// 是否正在同步点一机 V1 硬件相机照片/视频（供蓝牙看门狗顺延心跳，避免占队误判掉线）。
+  bool get isHardwareCameraSyncBusy => _hardwareCameraSyncRunning;
 
   bool loading = false;
   String? loadError;
@@ -2456,13 +2462,13 @@ class AppStore extends ChangeNotifier {
             (deviceHasCameraMedia?.call() ?? false) &&
             (_isPhotoSyncEnabled || _isHardwareMediaBackupEnabled)) {
           final gw = runGateway ?? deviceGateway?.call() ?? _pipeline?.gateway;
-          if (gw != null) {
+          if (gw != null && !_hardwareCameraSyncRunning) {
             try {
               totalAdded += await syncHardwareCameraPhotos(
                 gw,
                 photoService: photoLibrary,
                 outputDirOverride: outputDirOverride,
-              ).timeout(const Duration(seconds: 8));
+              ).timeout(const Duration(seconds: 25));
             } on Object catch (e) {
               debugPrint('[store] 自动同步硬件媒体失败：$e');
             }
@@ -2542,10 +2548,41 @@ class AppStore extends ChangeNotifier {
     return added;
   }
 
-  /// 同步点一机 V1 硬件按键抓拍照片与视频：
+  /// 同步点一机 V1 硬件按键抓拍照片与视频（带并发防重入合并，避免连拍多次堵死 BLE 串行队列）：
   /// 1. 照片/视频均立即交由 [mediaBackup] 写入系统相册（默认开）与 iCloud（开启时）；
   /// 2. 抓拍照片同时按拍摄时间戳对齐到最近一段录音记录。
   Future<int> syncHardwareCameraPhotos(
+    CardGateway gateway, {
+    PhotoLibraryService? photoService,
+    String? outputDirOverride,
+    String? serverOrigin,
+  }) async {
+    if (_disposed) return 0;
+    if (_hardwareCameraSyncRunning) {
+      _hardwareCameraSyncPending = true;
+      return 0;
+    }
+    _hardwareCameraSyncRunning = true;
+    var totalAdded = 0;
+    try {
+      while (!_disposed) {
+        _hardwareCameraSyncPending = false;
+        totalAdded += await _runHardwareCameraSyncOnce(
+          gateway,
+          photoService: photoService,
+          outputDirOverride: outputDirOverride,
+          serverOrigin: serverOrigin,
+        );
+        if (_disposed || !_hardwareCameraSyncPending) break;
+      }
+    } finally {
+      _hardwareCameraSyncRunning = false;
+      _hardwareCameraSyncPending = false;
+    }
+    return totalAdded;
+  }
+
+  Future<int> _runHardwareCameraSyncOnce(
     CardGateway gateway, {
     PhotoLibraryService? photoService,
     String? outputDirOverride,
@@ -2560,6 +2597,11 @@ class AppStore extends ChangeNotifier {
       serverOrigin: serverOrigin,
     );
     if (_disposed || items.isEmpty) return 0;
+
+    for (final item in items) {
+      if (item.isVideo) continue;
+      await DyjPhotoOrientation.normalizeFileInPlace(item.path);
+    }
 
     final backup = mediaBackup;
     if (backup != null) {

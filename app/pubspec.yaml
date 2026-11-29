@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+2026112603
+version: 1.0.0+2026112901
 
 environment:
   sdk: ^3.10.4
@@ -53,6 +53,7 @@ dependencies:
   audioplayers: ^6.8.1
   sqflite: ^2.4.2                 # 本机健康与位置样本库（不上传）
   path: ^1.9.1
+  image: 4.10.2                   # 点一机照片物理像素 180° 纠偏（与 dependency_overrides 锁版本一致）
 
 # 微信 OpenSDK iOS 侧锁死配置：
 # - no_pay：链接 OpenWeChatSDKNoPay，本 App 无支付业务，不引入微信支付符号（审核与包体）

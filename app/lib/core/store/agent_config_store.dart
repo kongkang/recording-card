@@ -395,6 +395,9 @@ class AgentConfigStore extends ChangeNotifier {
   bool omiLinkEnabled = false;
   bool feishuLinkEnabled = false;
   bool iflytekA1LinkEnabled = false;
+  bool ae20LinkEnabled = false;
+  bool pocketLinkEnabled = false;
+  bool limitlessLinkEnabled = false;
 
   /// 行为与健康信号总开关。默认关闭；打开后才申请系统权限并在本机采集。
   bool healthSignalEnabled = false;
@@ -574,7 +577,10 @@ class AgentConfigStore extends ChangeNotifier {
   int get enabledExtHardwareCount =>
       (omiLinkEnabled ? 1 : 0) +
       (feishuLinkEnabled ? 1 : 0) +
-      (iflytekA1LinkEnabled ? 1 : 0);
+      (iflytekA1LinkEnabled ? 1 : 0) +
+      (ae20LinkEnabled ? 1 : 0) +
+      (pocketLinkEnabled ? 1 : 0) +
+      (limitlessLinkEnabled ? 1 : 0);
 
   /// 用户手动指定的模型。空字符串表示没有指定，不能把目录里的 deepseek-v3 当成已选。
   String cloudModel = '';
@@ -820,6 +826,15 @@ class AgentConfigStore extends ChangeNotifier {
     }
     if (data['iflytekA1LinkEnabled'] is bool) {
       iflytekA1LinkEnabled = data['iflytekA1LinkEnabled'] as bool;
+    }
+    if (data['ae20LinkEnabled'] is bool) {
+      ae20LinkEnabled = data['ae20LinkEnabled'] as bool;
+    }
+    if (data['pocketLinkEnabled'] is bool) {
+      pocketLinkEnabled = data['pocketLinkEnabled'] as bool;
+    }
+    if (data['limitlessLinkEnabled'] is bool) {
+      limitlessLinkEnabled = data['limitlessLinkEnabled'] as bool;
     }
     if (data['healthSignalEnabled'] is bool) {
       healthSignalEnabled = data['healthSignalEnabled'] as bool;
@@ -1138,6 +1153,24 @@ class AgentConfigStore extends ChangeNotifier {
 
   Future<void> setIflytekA1LinkEnabled(bool value) async {
     iflytekA1LinkEnabled = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAe20LinkEnabled(bool value) async {
+    ae20LinkEnabled = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setPocketLinkEnabled(bool value) async {
+    pocketLinkEnabled = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setLimitlessLinkEnabled(bool value) async {
+    limitlessLinkEnabled = value;
     notifyListeners();
     await _save();
   }
@@ -1727,6 +1760,9 @@ class AgentConfigStore extends ChangeNotifier {
       'omiLinkEnabled': omiLinkEnabled,
       'feishuLinkEnabled': feishuLinkEnabled,
       'iflytekA1LinkEnabled': iflytekA1LinkEnabled,
+      'ae20LinkEnabled': ae20LinkEnabled,
+      'pocketLinkEnabled': pocketLinkEnabled,
+      'limitlessLinkEnabled': limitlessLinkEnabled,
       'healthSignalEnabled': healthSignalEnabled,
       if (preferredAsrEngine != null) 'asrEngine': preferredAsrEngine,
       if (byoAsrUrl.isNotEmpty) 'byoAsrUrl': byoAsrUrl,

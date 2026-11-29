@@ -25,6 +25,7 @@ import '../../services/device/oled_bitmap_renderer.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_controller.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_gateway.dart';
 import '../../services/legacy_upgrade/legacy_upgrade_models.dart';
+import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/platform/live_activity_service.dart';
 import '../../services/platform/local_notification_service.dart';
 import '../../services/watch/watch_hardware_service.dart';
@@ -91,6 +92,9 @@ class DeviceStore extends ChangeNotifier {
     bool initialOmiLinkEnabled = false,
     bool initialFeishuLinkEnabled = false,
     bool initialIflytekA1LinkEnabled = false,
+    bool initialAe20LinkEnabled = false,
+    bool initialPocketLinkEnabled = false,
+    bool initialLimitlessLinkEnabled = false,
     bool deferInitialRestore = false,
     this.onAutoSyncMissedData,
     AgentConfigStore? agentConfig,
@@ -143,6 +147,9 @@ class DeviceStore extends ChangeNotifier {
     _omiLinkEnabled = initialOmiLinkEnabled;
     _feishuLinkEnabled = initialFeishuLinkEnabled;
     _iflytekA1LinkEnabled = initialIflytekA1LinkEnabled;
+    _ae20LinkEnabled = initialAe20LinkEnabled;
+    _pocketLinkEnabled = initialPocketLinkEnabled;
+    _limitlessLinkEnabled = initialLimitlessLinkEnabled;
     _lastSyncedLocalOnly = _agentConfig?.localOnlyMode;
     _agentConfig?.addListener(_onAgentConfigUpdated);
     _bindDownloadProgressActivity(_bleGateway);
@@ -419,6 +426,11 @@ class DeviceStore extends ChangeNotifier {
   /// 点一机 V1 硬件拍照事件到达时触发（供外层同步硬件抓拍照片）。
   VoidCallback? onHardwarePhotoCaptured;
 
+  int _cameraOpInFlight = 0;
+
+  /// 是否正在执行点一机拍照及大图回传（期间顺延蓝牙心跳探针，防止占用串行队列被误判掉线）。
+  bool get isCameraCaptureInFlight => _cameraOpInFlight > 0;
+
   final StreamController<HardwareButtonEvent> _hardwareButtonCtrl =
       StreamController<HardwareButtonEvent>.broadcast();
 
@@ -626,6 +638,9 @@ class DeviceStore extends ChangeNotifier {
     DeviceKind.omiCv1 => _omiLinkEnabled,
     DeviceKind.feishuD3200 => _feishuLinkEnabled,
     DeviceKind.iflytekA1 => _iflytekA1LinkEnabled,
+    DeviceKind.ae20Card => _ae20LinkEnabled,
+    DeviceKind.pocketPkt01 => _pocketLinkEnabled,
+    DeviceKind.limitlessPendant => _limitlessLinkEnabled,
     DeviceKind.cardV2 || DeviceKind.dyjV1 || DeviceKind.boardV21 => true,
   };
 
@@ -809,7 +824,8 @@ class DeviceStore extends ChangeNotifier {
       );
       if (epoch != _epoch) return;
       _persistCurrentDeviceState(overrideDevice: target);
-      _eventSeq = 0;
+      await _syncEventCursorToLatest(epoch);
+      if (epoch != _epoch || _disposed) return;
       _startHeartbeat();
       if (sheetOpen) {
         _startSheetWatch();
@@ -925,10 +941,16 @@ class DeviceStore extends ChangeNotifier {
   bool _omiLinkEnabled = false;
   bool _feishuLinkEnabled = false;
   bool _iflytekA1LinkEnabled = false;
+  bool _ae20LinkEnabled = false;
+  bool _pocketLinkEnabled = false;
+  bool _limitlessLinkEnabled = false;
 
   bool get omiLinkEnabled => _omiLinkEnabled;
   bool get feishuLinkEnabled => _feishuLinkEnabled;
   bool get iflytekA1LinkEnabled => _iflytekA1LinkEnabled;
+  bool get ae20LinkEnabled => _ae20LinkEnabled;
+  bool get pocketLinkEnabled => _pocketLinkEnabled;
+  bool get limitlessLinkEnabled => _limitlessLinkEnabled;
 
   /// 只展示我们自己的录音卡/点一机/键盘（按需含已开启的 Apple Watch 与第三方硬件）。
   ///
@@ -940,6 +962,9 @@ class DeviceStore extends ChangeNotifier {
     bool allowOmi = false,
     bool allowFeishu = false,
     bool allowIflytekA1 = false,
+    bool allowAe20 = false,
+    bool allowPocket = false,
+    bool allowLimitless = false,
     bool listAll = false,
   }) {
     if (listAll) return true;
@@ -951,6 +976,9 @@ class DeviceStore extends ChangeNotifier {
       DeviceKind.omiCv1 => allowOmi,
       DeviceKind.feishuD3200 => allowFeishu,
       DeviceKind.iflytekA1 => allowIflytekA1,
+      DeviceKind.ae20Card => allowAe20,
+      DeviceKind.pocketPkt01 => allowPocket,
+      DeviceKind.limitlessPendant => allowLimitless,
     };
   }
 
@@ -958,21 +986,38 @@ class DeviceStore extends ChangeNotifier {
     bool? omi,
     bool? feishu,
     bool? iflytekA1,
+    bool? ae20,
+    bool? pocket,
+    bool? limitless,
   }) async {
     final nextOmi = omi ?? _omiLinkEnabled;
     final nextFeishu = feishu ?? _feishuLinkEnabled;
     final nextIflytekA1 = iflytekA1 ?? _iflytekA1LinkEnabled;
+    final nextAe20 = ae20 ?? _ae20LinkEnabled;
+    final nextPocket = pocket ?? _pocketLinkEnabled;
+    final nextLimitless = limitless ?? _limitlessLinkEnabled;
     if (nextOmi == _omiLinkEnabled &&
         nextFeishu == _feishuLinkEnabled &&
-        nextIflytekA1 == _iflytekA1LinkEnabled) {
+        nextIflytekA1 == _iflytekA1LinkEnabled &&
+        nextAe20 == _ae20LinkEnabled &&
+        nextPocket == _pocketLinkEnabled &&
+        nextLimitless == _limitlessLinkEnabled) {
       return;
     }
     _omiLinkEnabled = nextOmi;
     _feishuLinkEnabled = nextFeishu;
     _iflytekA1LinkEnabled = nextIflytekA1;
+    _ae20LinkEnabled = nextAe20;
+    _pocketLinkEnabled = nextPocket;
+    _limitlessLinkEnabled = nextLimitless;
     if ((!nextOmi && isConnected && activeKind == DeviceKind.omiCv1) ||
         (!nextFeishu && isConnected && activeKind == DeviceKind.feishuD3200) ||
-        (!nextIflytekA1 && isConnected && activeKind == DeviceKind.iflytekA1)) {
+        (!nextIflytekA1 && isConnected && activeKind == DeviceKind.iflytekA1) ||
+        (!nextAe20 && isConnected && activeKind == DeviceKind.ae20Card) ||
+        (!nextPocket && isConnected && activeKind == DeviceKind.pocketPkt01) ||
+        (!nextLimitless &&
+            isConnected &&
+            activeKind == DeviceKind.limitlessPendant)) {
       await disconnectSafely();
     }
     if (!nextOmi) {
@@ -984,6 +1029,15 @@ class DeviceStore extends ChangeNotifier {
     if (!nextIflytekA1) {
       await _clearPersistedIfMatching(DeviceKind.iflytekA1);
     }
+    if (!nextAe20) {
+      await _clearPersistedIfMatching(DeviceKind.ae20Card);
+    }
+    if (!nextPocket) {
+      await _clearPersistedIfMatching(DeviceKind.pocketPkt01);
+    }
+    if (!nextLimitless) {
+      await _clearPersistedIfMatching(DeviceKind.limitlessPendant);
+    }
     if (discovered.isNotEmpty) {
       discovered = discovered
           .where(
@@ -993,6 +1047,9 @@ class DeviceStore extends ChangeNotifier {
               allowOmi: _omiLinkEnabled,
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
+              allowAe20: _ae20LinkEnabled,
+              allowPocket: _pocketLinkEnabled,
+              allowLimitless: _limitlessLinkEnabled,
             ),
           )
           .toList(growable: false);
@@ -1135,6 +1192,11 @@ class DeviceStore extends ChangeNotifier {
         return;
       }
 
+      if (userInitiated) {
+        _autoReconnectTarget = null;
+        _stopBackgroundAutoReconnect();
+      }
+
       final epoch = ++_epoch;
       if (interruptReconnect) {
         _stopScanExpiryTimer();
@@ -1192,6 +1254,9 @@ class DeviceStore extends ChangeNotifier {
               allowOmi: _omiLinkEnabled,
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
+              allowAe20: _ae20LinkEnabled,
+              allowPocket: _pocketLinkEnabled,
+              allowLimitless: _limitlessLinkEnabled,
             ))
               device,
         ]..sort((a, b) => (b.rssi ?? -100).compareTo(a.rssi ?? -100));
@@ -1284,7 +1349,8 @@ class DeviceStore extends ChangeNotifier {
       if (!hasActiveRecording) {
         _stopLiveActivity();
       }
-      _eventSeq = 0;
+      await _syncEventCursorToLatest(epoch);
+      if (epoch != _epoch || _disposed) return;
       _startHeartbeat();
       if (sheetOpen) {
         _startSheetWatch();
@@ -1562,7 +1628,8 @@ class DeviceStore extends ChangeNotifier {
           _applySnapshot(snap);
           await _reconcileRecordingOnConnect();
           if (epoch != _epoch || _disposed) return null;
-          _eventSeq = 0;
+          await _syncEventCursorToLatest(epoch);
+          if (epoch != _epoch || _disposed) return null;
           _startHeartbeat();
           if (sheetOpen) {
             _startSheetWatch();
@@ -1758,6 +1825,21 @@ class DeviceStore extends ChangeNotifier {
 
   /// 事件队列里的序号：下一次只取比它新的。
   int _eventSeq = 0;
+
+  /// 将 Dart 侧事件游标推进到 Rust 事件缓冲的最新位置，忽略建连前遗留的旧断连事件，
+  /// 防止刚连上即被历史 `disconnected` 踢进二次/三次重连。
+  Future<void> _syncEventCursorToLatest(int epoch) async {
+    try {
+      final batch = await _gw
+          .pullEvents(after: 0)
+          .timeout(const Duration(seconds: 2));
+      if (epoch != _epoch || _disposed) return;
+      _eventSeq = batch.seq;
+    } on Object {
+      if (epoch != _epoch || _disposed) return;
+      _eventSeq = 0;
+    }
+  }
 
   /// 供测试或外部主动触发一次设备事件消费（autoStart=false 时无后台定时器）。
   Future<void> pollEventsNow() => _pullDeviceEvents();
@@ -2199,8 +2281,9 @@ class DeviceStore extends ChangeNotifier {
             target.id,
             name: target.name,
             deviceKind: target.deviceKind.code,
+            background: true,
           )
-          .timeout(_retryConnectTimeout);
+          .timeout(const Duration(seconds: 20));
       if (epoch != _epoch) return;
       snapshot ??= await _gw.snapshot().timeout(_snapshotTimeout);
       if (epoch != _epoch) return;
@@ -2250,6 +2333,8 @@ class DeviceStore extends ChangeNotifier {
     if (!hasActiveRecording) {
       _stopLiveActivity();
     }
+    await _syncEventCursorToLatest(epoch);
+    if (epoch != _epoch || _disposed) return;
     _startHeartbeat();
     if (sheetOpen) {
       _startSheetWatch();
@@ -2344,10 +2429,11 @@ class DeviceStore extends ChangeNotifier {
   /// 发起轻量非侵入式链路存活探测；录音期单次超时不立即断链或切手机兜底，连续 2 次失败后再判掉线重连。
   void _heartbeatTick() {
     if (linkState != LinkState.connected) return;
-    // 固件升级/同步/外部下载管线/录音命令链路忙：不插队，且这些动作本身已算活动
+    // 固件升级/同步/外部下载管线/拍照回传/录音命令链路忙：不插队，且这些动作本身已算活动
     if (fwUpdating ||
         syncing ||
         _linkBusy ||
+        isCameraCaptureInFlight ||
         (isExternalBleSyncBusy?.call() ?? false)) {
       _markLinkActivity();
       return;
@@ -2400,32 +2486,55 @@ class DeviceStore extends ChangeNotifier {
       }
     } on CardException catch (e) {
       if (epoch != _epoch) return;
+      if (e.kind == CardErrorKind.timeout) {
+        await _handleWatchdogTimeout(
+          epoch,
+          probingWhileRecording: probingWhileRecording,
+        );
+        return;
+      }
       _resetHeartbeatFailures();
       await _handleWatchdogLinkLoss('（${e.kind}）：${e.message}', epoch);
     } on TimeoutException {
       if (epoch != _epoch) return;
-      if (probingWhileRecording) {
-        _consecutiveHeartbeatFailures++;
-        if (_consecutiveHeartbeatFailures < _recordingHeartbeatMissLimit) {
-          debugPrint(
-            '[watchdog] 录音心跳第 $_consecutiveHeartbeatFailures 次超时，'
-            '${_fastHeartbeatConfirmDelay.inSeconds}s 后二次确认（暂不切本机兜底）',
-          );
-          _fastHeartbeatConfirmTimer?.cancel();
-          _fastHeartbeatConfirmTimer = Timer(_fastHeartbeatConfirmDelay, () {
-            if (epoch == _epoch && isConnected && isRecording) {
-              unawaited(_watchdogProbe());
-            }
-          });
-        } else {
-          final misses = _consecutiveHeartbeatFailures;
-          _resetHeartbeatFailures();
-          await _handleWatchdogLinkLoss('（连续 $misses 次录音心跳超时）', epoch);
-        }
-      }
+      await _handleWatchdogTimeout(
+        epoch,
+        probingWhileRecording: probingWhileRecording,
+      );
     } finally {
       _watchdogProbing = false;
     }
+  }
+
+  Future<void> _handleWatchdogTimeout(
+    int epoch, {
+    required bool probingWhileRecording,
+  }) async {
+    _consecutiveHeartbeatFailures++;
+    if (_consecutiveHeartbeatFailures < _recordingHeartbeatMissLimit) {
+      debugPrint(
+        '[watchdog] ${probingWhileRecording ? '录音' : '待机'}心跳第 '
+        '$_consecutiveHeartbeatFailures 次超时，'
+        '${_fastHeartbeatConfirmDelay.inSeconds}s 后二次确认',
+      );
+      _fastHeartbeatConfirmTimer?.cancel();
+      _fastHeartbeatConfirmTimer = Timer(_fastHeartbeatConfirmDelay, () {
+        if (epoch == _epoch &&
+            isConnected &&
+            (!probingWhileRecording || isRecording)) {
+          unawaited(_watchdogProbe());
+        }
+      });
+      return;
+    }
+    final misses = _consecutiveHeartbeatFailures;
+    _resetHeartbeatFailures();
+    await _handleWatchdogLinkLoss(
+      probingWhileRecording
+          ? '（连续 $misses 次录音心跳超时）'
+          : '（连续 $misses 次待机心跳超时）',
+      epoch,
+    );
   }
 
   Future<void> _handleWatchdogLinkLoss(String detail, int epoch) async {
@@ -3008,15 +3117,33 @@ class DeviceStore extends ChangeNotifier {
     if (!activeCapabilities.hasCameraMedia) {
       throw const CardException(CardErrorKind.device, '当前硬件不支持拍照');
     }
-    return _gw.invokeBridgeCommand(
-      'camera_capture_and_fetch',
-      {
-        'dir': dir,
-        if (serverOrigin != null && serverOrigin.trim().isNotEmpty)
-          'serverOrigin': serverOrigin.trim(),
-      },
-      const Duration(seconds: 45),
-    );
+    _cameraOpInFlight++;
+    _markLinkActivity();
+    try {
+      final res = await _gw.invokeBridgeCommand(
+        'camera_capture_and_fetch',
+        {
+          'dir': dir,
+          if (serverOrigin != null && serverOrigin.trim().isNotEmpty)
+            'serverOrigin': serverOrigin.trim(),
+        },
+        const Duration(seconds: 45),
+      );
+      final dataMap = res['data'] is Map ? res['data'] as Map : null;
+      final rawPath = (dataMap != null
+              ? (dataMap['path'] ?? dataMap['localPath'])
+              : null) ??
+          res['path'] ??
+          res['localPath'];
+      final localPath = '${rawPath ?? ''}'.trim();
+      if (localPath.isNotEmpty) {
+        await DyjPhotoOrientation.normalizeFileInPlace(localPath);
+      }
+      return res;
+    } finally {
+      _cameraOpInFlight = _cameraOpInFlight > 0 ? _cameraOpInFlight - 1 : 0;
+      _markLinkActivity();
+    }
   }
 
   /// 向点一机 V1 下发 LED 状态提示（best-effort，不抛异常中断主链路）。

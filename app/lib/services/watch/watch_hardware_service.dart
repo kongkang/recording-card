@@ -1261,6 +1261,7 @@ class WatchCompositeCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     final isWatch =
         deviceId == WatchHardwareService.watchDeviceId ||
@@ -1277,7 +1278,12 @@ class WatchCompositeCardGateway implements CardGateway {
     if (_watchActive) {
       await watchService.disconnectHardware();
     }
-    return bleGateway.connect(deviceId, name: name, deviceKind: deviceKind);
+    return bleGateway.connect(
+      deviceId,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    );
   }
 
   @override

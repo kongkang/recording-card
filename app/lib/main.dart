@@ -457,7 +457,8 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
         _agentConfig.saveHardwareMediaToAlbum || _agentConfig.icloudSyncEnabled;
     _store.deviceGateway = () => _device.gateway;
     _device.attachAgentConfig(_agentConfig);
-    _device.isExternalBleSyncBusy = () => _pipeline.isBusy;
+    _device.isExternalBleSyncBusy = () =>
+        _pipeline.isBusy || _store.isHardwareCameraSyncBusy;
     _device.onManualBleSync = () => _store.syncRecordings();
     _device.onBleReconnectedNeedSync = (_) => _store.syncAfterBleReconnect(
       flushWatch: _device.flushWatchRecordingSlice,
@@ -674,6 +675,9 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
       omi: _agentConfig.omiLinkEnabled,
       feishu: _agentConfig.feishuLinkEnabled,
       iflytekA1: _agentConfig.iflytekA1LinkEnabled,
+      ae20: _agentConfig.ae20LinkEnabled,
+      pocket: _agentConfig.pocketLinkEnabled,
+      limitless: _agentConfig.limitlessLinkEnabled,
     );
     if (!mounted) return;
     await _device.restoreLink();

@@ -1,7 +1,7 @@
 # 多硬件录音设备解耦与无缝多源切换架构设计
 
-> 状态：Phase 1（统一抽象层 + 自研三款设备单连接落地）已实施；第三方独立 SDK 包装层（`reai-ext-sdk` + `reai-getseed-sdk` + `reai-omi-sdk` + `reai-feishu-sdk` + `reai-iflytek-sdk`）已落地。飞书录音豆当前包只覆盖 BLE 文件同步，SoftAP 与 OTA 未纳入；讯飞智能录音笔 A1 已完成实机 BLE 实时流与文件同步全链路接入；Priority 3（Plaud Note / Pro）待独立分支推进；Phase 2（多设备并发连接与无缝切源）架构定稿
-> 更新日期：2026-11-22
+> 状态：Phase 1（统一抽象层 + 自研三款设备单连接落地）已实施；第三方独立 SDK 包装层（`reai-ext-sdk` + `reai-getseed-sdk` + `reai-omi-sdk` + `reai-feishu-sdk` + `reai-iflytek-sdk` + `reai-ae20-sdk` + `reai-pocket-sdk` + `reai-limitless-sdk`）已落地。飞书录音豆当前包只覆盖 BLE 文件同步，SoftAP 与 OTA 未纳入；讯飞智能录音笔 A1 已完成实机 BLE 实时流与文件同步全链路接入；公模 `0xAE20` / Pocket AI（Beta）/ Limitless Pendant（Beta）已完成纯 Rust 协议栈与统一架构接入（待实机在环验证）；Priority 3（Plaud Note / Pro）待独立分支推进；Phase 2（多设备并发连接与无缝切源）架构定稿
+> 更新日期：2026-11-29
 
 ---
 
@@ -106,7 +106,10 @@ UI 与同步调度器**严禁写 `if (deviceKind == 'board_v21')` 之类的型�
   - **`app/rust/sdks/reai-getseed-sdk`**（得到 Get 笔记录音卡 / GetSeed GSC10，`deviceKind: "getseed_gsc10"`）：厂商广播过滤（Company ID `0x544A` / `Get-*`）、GATT `0x9000`（AES-128-ECB `Walkiz52832iLock`）只读获取 MAC/固件版本/SN + `0x9100` TLV 命令帧、Ogg Opus / WAV 离线文件拉取、只删单文件（`0x0044`；严禁调用 `0x0041` 全盘擦除）、`v0.2.5+` 云端鉴权锁定显式报错、`hasRemoteRecordControl = false`（UI 裁剪为「机身按键控录」）。
   - **`app/rust/sdks/reai-omi-sdk`**（Omi 量产版 CV1 / Friend Pendant，`deviceKind: "omi_cv1"`）：UUID-only / `Omi-*` / `Friend_*` 广播识别、Opus / PCM / μ-law / LC3 实时分片重组（`19B10000` 服务）、按键手势特征（`23BA7924` → `voice_key` / `mark`）、StorageRing（`30295780`）离线文件下载与单文件清理、标准 BAS（`0x2A19`）电量读取。
   - **`app/rust/sdks/reai-feishu-sdk`**（飞书录音豆 / soundcore Work D3200，`deviceKind: "feishu_d3200"`）：服务 `020cf5da-0000-1000-8000-00805f9b34fb` 或名称 `D3200-*` / `soundcore Work` 识别。本包实现设备信息、时间同步、远程启停、分页目录、ECDH P-256 会话密钥与 AES-CTR 离线 Opus 拉取，再封装 Ogg 并转 16kHz WAV。`realtime_audio = false`，`has_wifi_config = false`，`ota_mode = none`。SoftAP 快传与固件升级仍走官方 App。
-  - **`app/rust/sdks/reai-iflytek-sdk`**（讯飞智能录音笔 A1，`deviceKind: "iflytek_a1"`）：服务 `001120a0-2233-4455-6677-889912345678`、厂商广播 `0x3332` 或名称 `讯飞录音笔A1_*` / `IFLYTEK_A1*` 识别。实现离线免鉴权握手（`0x3332` `userId` → `62012`）、时间同步（`62001`）、电量与存储快照（`62002`）、远程启停与物理键状态事件（`62003` / `61001`）、`001120a4` 实时 16kHz SBC 流与 `.sbc` 分块并发 CRC-8 校验下载（`62004` / `62008` / `62007` / `62005`），通过 `reai-ext-sdk::sbc` 纯 Rust 解码为 16kHz Mono PCM / WAV。`has_wifi_config = false`，`ota_mode = none`。
+  - **`app/rust/sdks/reai-iflytek-sdk`**（讯飞智能录音笔 A1，`deviceKind: "iflytek_a1"`）：服务 `001120a0-2233-4455-6677-889912345678`、厂商广播 `0x3332` 或名称 `讯飞录音笔A1_*` / `IFLYTEK_A1*` 识别（显式排除无 `0x3332` 的 `PKT01*` 与 `0x5536`+`0x2222` 防撞）。实现离线免鉴权握手（`0x3332` `userId` → `62012`）、时间同步（`62001`）、电量与存储快照（`62002`）、远程启停与物理键状态事件（`62003` / `61001`）、`001120a4` 实时 16kHz SBC 流与 `.sbc` 分块并发 CRC-8 校验下载（`62004` / `62008` / `62007` / `62005`），通过 `reai-ext-sdk::sbc` 纯 Rust 解码为 16kHz Mono PCM / WAV。`has_wifi_config = false`，`ota_mode = none`。
+  - **`app/rust/sdks/reai-ae20-sdk`**（公模开放协议 `0xAE20` 录音卡：Sonicloud Pnote / SNUGOGO CB08 / QS668，`deviceKind: "ae20_card"`）：通过 `0xAE20` 服务或 `CB08-*` / `QS668-*` / `Pnote*` / `AE20*` 识别。实现无加密 `AE21/AE22/AE23` 双路分片组帧与 CRC-16/XMODEM 校验、时间/电量/状态同步、远程启停（`1-5`）、原子 36B 文件下载与自动 ACK、单文件删除（`1-7`），并通过 `reai-ext-sdk` 纯 Rust Raw Opus / WAV 转 16kHz Mono WAV。`realtime_audio = false`，`has_wifi_config = false`，`ota_mode = none`。
+  - **`app/rust/sdks/reai-pocket-sdk`**（Hey Pocket AI `PKT01`，`deviceKind: "pocket_pkt01"`，设置项标 Beta）：通过 `PKT01*` 或 `0x5536` + `0x2222`（非讯飞 `0x3332`）识别（驱动注册顺序排在 `iflytek` 之前防止与共用的 `001120a0` 音频服务冲突）。实现 `APP&`/`MCU&` 明文命令与通知、`live_audio_streaming` MP3 实时流（`001120a4` + `symphonia` 纯 Rust MP3 → 16kHz Mono PCM）与 `transfer:audio` 离线下载 + `delete:file`；`has_remote_record_control = false`（仅机身按键控录，严格不订阅 `FFD2`），`has_wifi_config = false`，`ota_mode = none`。
+  - **`app/rust/sdks/reai-limitless-sdk`**（Limitless Pendant `LSPT01`，`deviceKind: "limitless_pendant"`，设置项标 Beta）：通过 `632de001-6004-46a2-ac29-d0351f5b8f64` 服务或 `Pendant*` / `LSPT*` 识别。实现手写零依赖 Proto3 编解码与 180B 分片重组、时间/电量/状态/按键 Mark 事件、FlashPage 环形页同步与游标清理（`LIMITLESS_PAGES_{start}_{end}.wav`）、ECDH P-256 + HKDF-SHA256 + AES-128-GCM 加密通道支持及纯 Rust Raw Opus 解码。`has_wifi_config = false`，`ota_mode = none`。
 - **后续独立分支规划**：
   - Priority 3：Plaud Note / Pro（`reai-plaud-sdk`）
 
