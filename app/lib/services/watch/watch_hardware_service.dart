@@ -1112,6 +1112,7 @@ class WatchCompositeCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     final isWatch =
         deviceId == WatchHardwareService.watchDeviceId ||
@@ -1128,7 +1129,12 @@ class WatchCompositeCardGateway implements CardGateway {
     if (_watchActive) {
       await watchService.disconnectHardware();
     }
-    return bleGateway.connect(deviceId, name: name, deviceKind: deviceKind);
+    return bleGateway.connect(
+      deviceId,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    );
   }
 
   @override
@@ -1277,6 +1283,14 @@ class WatchCompositeCardGateway implements CardGateway {
   }) => _watchActive
       ? Future<List<CameraSyncItem>>.value(const [])
       : bleGateway.syncCameraPhotos(dir, serverOrigin: serverOrigin);
+
+  @override
+  Future<List<CameraSyncItem>> syncCameraMedia(
+    String dir, {
+    String? serverOrigin,
+  }) => _watchActive
+      ? Future<List<CameraSyncItem>>.value(const [])
+      : bleGateway.syncCameraMedia(dir, serverOrigin: serverOrigin);
 
   @override
   Future<List<CardWifiNetwork>> scanWifi() => _watchActive

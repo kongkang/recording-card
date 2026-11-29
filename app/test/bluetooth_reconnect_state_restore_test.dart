@@ -30,9 +30,15 @@ class _SpyRestoreGateway extends FakeCardGateway {
     String id, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     connectedIds.add(id);
-    final res = await super.connect(id, name: name, deviceKind: deviceKind);
+    final res = await super.connect(
+      id,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    );
     if (snapshotOnConnect != null) {
       current = snapshotOnConnect!;
       return snapshotOnConnect!;

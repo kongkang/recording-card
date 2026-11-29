@@ -358,8 +358,14 @@ class _MultiCardOtaScanGateway extends FakeCardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) {
     connectedIds.add(deviceId);
-    return super.connect(deviceId, name: name, deviceKind: deviceKind);
+    return super.connect(
+      deviceId,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    );
   }
 }

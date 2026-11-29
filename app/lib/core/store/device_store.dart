@@ -423,6 +423,11 @@ class DeviceStore extends ChangeNotifier {
   /// 点一机 V1 硬件拍照事件到达时触发（供外层同步硬件抓拍照片）。
   VoidCallback? onHardwarePhotoCaptured;
 
+  int _cameraOpInFlight = 0;
+
+  /// 是否正在执行点一机拍照及大图回传（期间顺延蓝牙心跳探针，防止占用串行队列被误判掉线）。
+  bool get isCameraCaptureInFlight => _cameraOpInFlight > 0;
+
   final StreamController<HardwareButtonEvent> _hardwareButtonCtrl =
       StreamController<HardwareButtonEvent>.broadcast();
 
@@ -1180,6 +1185,11 @@ class DeviceStore extends ChangeNotifier {
       final interruptReconnect = linkState == LinkState.reconnecting;
       if (interruptReconnect && !userInitiated) {
         return;
+      }
+
+      if (userInitiated) {
+        _autoReconnectTarget = null;
+        _stopBackgroundAutoReconnect();
       }
 
       final epoch = ++_epoch;
@@ -2246,8 +2256,9 @@ class DeviceStore extends ChangeNotifier {
             target.id,
             name: target.name,
             deviceKind: target.deviceKind.code,
+            background: true,
           )
-          .timeout(_retryConnectTimeout);
+          .timeout(const Duration(seconds: 20));
       if (epoch != _epoch) return;
       snapshot ??= await _gw.snapshot().timeout(_snapshotTimeout);
       if (epoch != _epoch) return;
@@ -2391,10 +2402,11 @@ class DeviceStore extends ChangeNotifier {
   /// 发起轻量非侵入式链路存活探测；录音期单次超时不立即断链或切手机兜底，连续 2 次失败后再判掉线重连。
   void _heartbeatTick() {
     if (linkState != LinkState.connected) return;
-    // 固件升级/同步/外部下载管线/录音命令链路忙：不插队，且这些动作本身已算活动
+    // 固件升级/同步/外部下载管线/拍照回传/录音命令链路忙：不插队，且这些动作本身已算活动
     if (fwUpdating ||
         syncing ||
         _linkBusy ||
+        isCameraCaptureInFlight ||
         (isExternalBleSyncBusy?.call() ?? false)) {
       _markLinkActivity();
       return;
@@ -3049,15 +3061,22 @@ class DeviceStore extends ChangeNotifier {
     if (!activeCapabilities.hasCameraMedia) {
       throw const CardException(CardErrorKind.device, '当前硬件不支持拍照');
     }
-    return _gw.invokeBridgeCommand(
-      'camera_capture_and_fetch',
-      {
-        'dir': dir,
-        if (serverOrigin != null && serverOrigin.trim().isNotEmpty)
-          'serverOrigin': serverOrigin.trim(),
-      },
-      const Duration(seconds: 45),
-    );
+    _cameraOpInFlight++;
+    _markLinkActivity();
+    try {
+      return await _gw.invokeBridgeCommand(
+        'camera_capture_and_fetch',
+        {
+          'dir': dir,
+          if (serverOrigin != null && serverOrigin.trim().isNotEmpty)
+            'serverOrigin': serverOrigin.trim(),
+        },
+        const Duration(seconds: 45),
+      );
+    } finally {
+      _cameraOpInFlight = _cameraOpInFlight > 0 ? _cameraOpInFlight - 1 : 0;
+      _markLinkActivity();
+    }
   }
 
   /// 向点一机 V1 下发 LED 状态提示（best-effort，不抛异常中断主链路）。

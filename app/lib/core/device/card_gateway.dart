@@ -632,7 +632,7 @@ class CardDevice {
       capabilities ?? HardwareCapabilities.forKind(deviceKind);
 }
 
-/// 点一机 V1 硬件抓拍照片同步结果。
+/// 点一机 V1 硬件抓拍照片/视频同步结果。
 class CameraSyncItem {
   const CameraSyncItem({
     required this.name,
@@ -640,10 +640,18 @@ class CameraSyncItem {
     required this.bytesWritten,
     this.capturedAtSec,
     this.source = 'dyj_camera',
+    this.mediaType = 'photo',
   });
 
   factory CameraSyncItem.fromJson(Map<String, dynamic> json) {
     final name = (json['name'] as String?) ?? '';
+    final rawType = (json['mediaType'] as String?)?.trim().toLowerCase();
+    final lowName = name.toLowerCase();
+    final mediaType = (rawType == 'video' || rawType == 'photo')
+        ? rawType!
+        : ((lowName.endsWith('.mp4') || lowName.endsWith('.mov'))
+              ? 'video'
+              : 'photo');
     return CameraSyncItem(
       name: name,
       path: (json['path'] as String?) ?? '',
@@ -657,6 +665,7 @@ class CameraSyncItem {
           (json['createdAt'] as num?)?.toInt() ??
           _parseCapturedEpochSec(name),
       source: (json['source'] as String?) ?? 'dyj_camera',
+      mediaType: mediaType,
     );
   }
 
@@ -699,6 +708,9 @@ class CameraSyncItem {
   final int bytesWritten;
   final int? capturedAtSec;
   final String source;
+  final String mediaType; // 'photo' | 'video'
+
+  bool get isVideo => mediaType == 'video';
 }
 
 /// 断连结果：桥如实报告这次是否真的释放了 BLE 链路。
@@ -1279,6 +1291,7 @@ abstract class CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   });
 
   Future<CardDisconnectReport> disconnect();
@@ -1327,6 +1340,12 @@ abstract class CardGateway {
     String dir, {
     String? serverOrigin,
   });
+
+  /// 点一机 V1 抓拍照片与录像同步到本地目录（非相机设备安全返回空列表）。
+  Future<List<CameraSyncItem>> syncCameraMedia(
+    String dir, {
+    String? serverOrigin,
+  }) => syncCameraPhotos(dir, serverOrigin: serverOrigin);
 
   Future<List<CardWifiNetwork>> scanWifi();
   Future<void> connectWifi(String ssid, String password);
@@ -2002,6 +2021,7 @@ class RealCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     final json = await _once(
       'connect',
@@ -2010,8 +2030,10 @@ class RealCardGateway implements CardGateway {
         if (name != null && name.isNotEmpty) 'name': name,
         if (deviceKind != null && deviceKind.isNotEmpty)
           'deviceKind': deviceKind,
+        if (background) 'background': true,
+        if (background) 'timeoutMs': 16000,
       },
-      const Duration(seconds: 55),
+      background ? const Duration(seconds: 20) : const Duration(seconds: 55),
     );
     final data = json['data'];
     if (data is Map<String, dynamic> &&
@@ -2254,6 +2276,15 @@ class RealCardGateway implements CardGateway {
     String dir, {
     String? serverOrigin,
   }) async {
+    final all = await syncCameraMedia(dir, serverOrigin: serverOrigin);
+    return all.where((item) => !item.isVideo).toList();
+  }
+
+  @override
+  Future<List<CameraSyncItem>> syncCameraMedia(
+    String dir, {
+    String? serverOrigin,
+  }) async {
     final json = await _once(
       'camera.sync',
       {
@@ -2266,8 +2297,18 @@ class RealCardGateway implements CardGateway {
     final rawData = json['data'];
     final list = switch (rawData) {
       final List<dynamic> l => l,
-      final Map<String, dynamic> m => m['photos'] as List<dynamic>? ?? const [],
-      final Map<Object?, Object?> m => m['photos'] as List<dynamic>? ?? const [],
+      final Map<String, dynamic> m =>
+        (m['media'] as List<dynamic>?) ??
+            <dynamic>[
+              ...(m['photos'] as List<dynamic>? ?? const []),
+              ...(m['videos'] as List<dynamic>? ?? const []),
+            ],
+      final Map<Object?, Object?> m =>
+        (m['media'] as List<dynamic>?) ??
+            <dynamic>[
+              ...(m['photos'] as List<dynamic>? ?? const []),
+              ...(m['videos'] as List<dynamic>? ?? const []),
+            ],
       _ => const <dynamic>[],
     };
     return list
@@ -2399,6 +2440,7 @@ class UnsupportedCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async => _fail();
   @override
   Future<CardDisconnectReport> disconnect() async => _fail();
@@ -2450,6 +2492,11 @@ class UnsupportedCardGateway implements CardGateway {
   }) async => _fail();
   @override
   Future<List<CameraSyncItem>> syncCameraPhotos(
+    String dir, {
+    String? serverOrigin,
+  }) async => _fail();
+  @override
+  Future<List<CameraSyncItem>> syncCameraMedia(
     String dir, {
     String? serverOrigin,
   }) async => _fail();
@@ -2538,8 +2585,14 @@ class ActivityGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) => _run(
-    () => _inner.connect(deviceId, name: name, deviceKind: deviceKind),
+    () => _inner.connect(
+      deviceId,
+      name: name,
+      deviceKind: deviceKind,
+      background: background,
+    ),
   );
 
   @override
@@ -2647,6 +2700,12 @@ class ActivityGateway implements CardGateway {
     String dir, {
     String? serverOrigin,
   }) => _run(() => _inner.syncCameraPhotos(dir, serverOrigin: serverOrigin));
+
+  @override
+  Future<List<CameraSyncItem>> syncCameraMedia(
+    String dir, {
+    String? serverOrigin,
+  }) => _run(() => _inner.syncCameraMedia(dir, serverOrigin: serverOrigin));
 
   @override
   Future<List<CardWifiNetwork>> scanWifi() => _run(_inner.scanWifi);
