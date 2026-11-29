@@ -107,7 +107,7 @@ impl Peripheral {
             services: Vec::new(),
             class: None,
         });
-        let (notifications_channel, _) = broadcast::channel(16);
+        let (notifications_channel, _) = broadcast::channel(512);
 
         let shared = Arc::new(Shared {
             properties,
