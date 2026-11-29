@@ -99,6 +99,8 @@ class FakeCardGateway implements CardGateway {
   /// syncCameraMedia() 额外返回的硬件录像条目。
   List<CameraSyncItem> cameraVideos;
   int syncCameraCalls = 0;
+  bool? lastConnectBackground;
+  final List<bool> connectBackgroundHistory = [];
 
   /// 测试用硬件抓拍字节（响应 `camera_capture_and_fetch`）。
   Uint8List? fakeCapturedPhotoBytes;
@@ -295,6 +297,7 @@ class FakeCardGateway implements CardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
+    bool background = false,
   }) async {
     connectCalls++;
     callLog.add('connect');
@@ -302,6 +305,8 @@ class FakeCardGateway implements CardGateway {
     lastConnectedId = deviceId;
     lastConnectedName = name;
     lastConnectedKind = deviceKind;
+    lastConnectBackground = background;
+    connectBackgroundHistory.add(background);
     if (connectOverride != null) {
       return connectOverride!(deviceId, name: name, deviceKind: deviceKind);
     }

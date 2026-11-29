@@ -601,7 +601,13 @@ class _StreamingFakeGateway extends FakeCardGateway {
     String deviceId, {
     String? name,
     String? deviceKind,
-  }) => _delegate.connect(deviceId, name: name, deviceKind: deviceKind);
+    bool background = false,
+  }) => _delegate.connect(
+    deviceId,
+    name: name,
+    deviceKind: deviceKind,
+    background: background,
+  );
 
   @override
   Future<CardDisconnectReport> disconnect() => _delegate.disconnect();

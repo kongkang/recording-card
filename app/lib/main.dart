@@ -444,7 +444,8 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
         _agentConfig.saveHardwareMediaToAlbum || _agentConfig.icloudSyncEnabled;
     _store.deviceGateway = () => _device.gateway;
     _device.attachAgentConfig(_agentConfig);
-    _device.isExternalBleSyncBusy = () => _pipeline.isBusy;
+    _device.isExternalBleSyncBusy = () =>
+        _pipeline.isBusy || _store.isHardwareCameraSyncBusy;
     _device.onManualBleSync = () => _store.syncRecordings();
     _device.onBleReconnectedNeedSync = (_) => _store.syncAfterBleReconnect(
       flushWatch: _device.flushWatchRecordingSlice,
