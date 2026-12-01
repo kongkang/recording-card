@@ -113,6 +113,26 @@ enum HardwareButtonAction {
     }
     return fallback;
   }
+
+  /// 点一机 V1 固件 `button.bind.set` 的 action 取值。
+  ///
+  /// 只有 [recordToggle] 映射为设备本地 `record.toggle`：绑定后设备在蓝牙断开、
+  /// 手机不在身边时也能自行开始/停止录音并落盘，重连后由 App 拉取文件；
+  /// 其余动作需要 App 在线解释，保持 `event_only` 只上报手势事件。
+  String toDyjFirmwareWire() => switch (this) {
+    HardwareButtonAction.recordToggle => 'record.toggle',
+    _ => 'event_only',
+  };
+
+  /// 从点一机 V1 设备端绑定回读本地可执行动作。
+  ///
+  /// 只有设备端能独立执行的动作才有枚举映射；`event_only` 等由 App 解释的
+  /// 绑定返回 null，表示「保留 App 本地配置，不要覆盖成无动作」。
+  static HardwareButtonAction? fromDyjFirmwareWire(String? raw) =>
+      switch (raw?.trim().toLowerCase()) {
+        'record.toggle' => HardwareButtonAction.recordToggle,
+        _ => null,
+      };
 }
 
 /// iPhone 侧边操作按钮默认快捷指令行为。
@@ -427,6 +447,10 @@ class AgentConfigStore extends ChangeNotifier {
   HardwareButtonAction dyjDoubleClickAction =
       HardwareButtonAction.photoRecognize;
 
+  /// 用户是否主动改过点一机 V1 按键行为。
+  /// false 时连接后优先采用设备端已持久化的绑定（例如换手机/重装后沿用设备配置）。
+  bool dyjControlsUserConfigured = false;
+
   /// 录音卡 V2（CardV2）物理按钮与侧边拨杆默认行为：
   /// 单击=重点、双击=立即同步数据、长按=调用 Agent、拨杆开=开始录音、拨杆关=结束录音。
   HardwareButtonAction cardClickAction = HardwareButtonAction.mark;
@@ -450,6 +474,56 @@ class AgentConfigStore extends ChangeNotifier {
     'double_click' || 'double_tap' => dyjDoubleClickAction,
     _ => HardwareButtonAction.none,
   };
+
+  Map<String, String> dyjFirmwareBindingsPayload() => {
+    'click': dyjClickAction.toDyjFirmwareWire(),
+    'double_click': dyjDoubleClickAction.toDyjFirmwareWire(),
+    'long_press': dyjLongPressAction.toDyjFirmwareWire(),
+  };
+
+  /// 计算 App 目标绑定与设备端 `button.bind.get` 回读值之间的差异。
+  Map<String, String> dyjFirmwareBindingsDiff(Map<String, dynamic> deviceRaw) {
+    final desired = dyjFirmwareBindingsPayload();
+    final diff = <String, String>{};
+    for (final entry in desired.entries) {
+      final curRaw =
+          deviceRaw[entry.key]?.toString().trim().toLowerCase() ?? '';
+      final curNorm = curRaw.isEmpty ? 'event_only' : curRaw;
+      if (curNorm != entry.value) {
+        diff[entry.key] = entry.value;
+      }
+    }
+    return diff;
+  }
+
+  /// 从点一机 V1 设备端回读既有绑定到 App 配置。
+  ///
+  /// 设备端 `event_only` 无法区分「重点 / 语音任务 / 拍照识别」，这些手势
+  /// 保留 App 当前配置；只有 `record.toggle` 这类设备本地动作会覆盖本地值，
+  /// 保证断连后按键仍按设备端真实绑定执行。
+  Future<void> syncDyjBindingsFromDevice(Map<String, dynamic> bindings) async {
+    final nextClick = HardwareButtonAction.fromDyjFirmwareWire(
+      bindings['click']?.toString(),
+    );
+    final nextDouble = HardwareButtonAction.fromDyjFirmwareWire(
+      bindings['double_click']?.toString(),
+    );
+    final nextLong = HardwareButtonAction.fromDyjFirmwareWire(
+      bindings['long_press']?.toString(),
+    );
+    final changed =
+        !dyjControlsUserConfigured ||
+        (nextClick != null && nextClick != dyjClickAction) ||
+        (nextDouble != null && nextDouble != dyjDoubleClickAction) ||
+        (nextLong != null && nextLong != dyjLongPressAction);
+    if (nextClick != null) dyjClickAction = nextClick;
+    if (nextDouble != null) dyjDoubleClickAction = nextDouble;
+    if (nextLong != null) dyjLongPressAction = nextLong;
+    dyjControlsUserConfigured = true;
+    if (!changed) return;
+    notifyListeners();
+    await _save();
+  }
 
   HardwareButtonAction cardActionForGesture(String gesture) => switch (gesture) {
     'click' || 'single_tap' => cardClickAction,
@@ -914,6 +988,9 @@ class AgentConfigStore extends ChangeNotifier {
         data['dyjBtnDouble'] as String,
         fallback: HardwareButtonAction.photoRecognize,
       );
+    }
+    if (data['dyjBtnUserConfigured'] is bool) {
+      dyjControlsUserConfigured = data['dyjBtnUserConfigured'] as bool;
     }
     if (data['cardBtnClick'] is String) {
       cardClickAction = HardwareButtonAction.fromCode(
@@ -1573,7 +1650,8 @@ class AgentConfigStore extends ChangeNotifier {
     String gesture,
     HardwareButtonAction action,
   ) async {
-    var changed = false;
+    var changed = !dyjControlsUserConfigured;
+    dyjControlsUserConfigured = true;
     switch (gesture) {
       case 'click':
         if (dyjClickAction != action) {
@@ -1785,6 +1863,7 @@ class AgentConfigStore extends ChangeNotifier {
       'dyjBtnClick': dyjClickAction.code,
       'dyjBtnLong': dyjLongPressAction.code,
       'dyjBtnDouble': dyjDoubleClickAction.code,
+      if (dyjControlsUserConfigured) 'dyjBtnUserConfigured': true,
       'cardBtnClick': cardClickAction.code,
       'cardBtnDouble': cardDoubleClickAction.code,
       'cardBtnLong': cardLongPressAction.code,

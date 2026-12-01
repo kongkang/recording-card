@@ -175,20 +175,28 @@ class HardwareAgentTaskCoordinator extends ChangeNotifier {
     }
   }
 
-  bool _wasExecutedByFirmware(
+  /// 本次手势是否已由固件本地执行；已执行时返回实际动作。
+  ///
+  /// 录音卡 V2 / 键盘的事件自带 `deviceAction`；点一机 V1 的 `button.event`
+  /// 不带动作，以设备端当前持久化绑定为准（`record.toggle` 会在本地起停录音并落盘，
+  /// 即使蓝牙断开也生效，App 不能再重复翻转一次）。
+  HardwareButtonAction? _firmwareExecutedAction(
     HardwareButtonEvent ev,
-    HardwareButtonAction action,
+    HardwareButtonAction configured,
   ) {
     final raw = ev.deviceAction?.trim().toLowerCase() ?? '';
-    if (raw.isEmpty || raw == 'none') return false;
-    return switch ((raw, action)) {
-      ('record_mark', HardwareButtonAction.mark) => true,
-      ('record_start', HardwareButtonAction.recordStart) => true,
-      ('record_stop', HardwareButtonAction.recordStop) => true,
-      ('record_toggle', HardwareButtonAction.recordToggle) => true,
-      ('sync_upload', HardwareButtonAction.syncNow) => true,
-      _ => false,
-    };
+    if (raw.isNotEmpty && raw != 'none') {
+      final matched = switch ((raw, configured)) {
+        ('record_mark', HardwareButtonAction.mark) => true,
+        ('record_start', HardwareButtonAction.recordStart) => true,
+        ('record_stop', HardwareButtonAction.recordStop) => true,
+        ('record_toggle', HardwareButtonAction.recordToggle) => true,
+        ('sync_upload', HardwareButtonAction.syncNow) => true,
+        _ => false,
+      };
+      return matched ? configured : null;
+    }
+    return _device.dyjFirmwareBoundActionForGesture(ev.gesture);
   }
 
   void _sendHardwareHint(
@@ -400,11 +408,15 @@ class HardwareAgentTaskCoordinator extends ChangeNotifier {
           }),
         );
       } else {
+        final firmwareAction = _firmwareExecutedAction(normalizedEv, action);
         unawaited(
           _enqueue(() async {
             await _interruptSpeechIfActive(timestampMs: ev.receivedAtMs);
-            if (_wasExecutedByFirmware(normalizedEv, action)) {
-              await _handleFirmwareExecutedAction(normalizedEv, action);
+            if (firmwareAction != null) {
+              await _handleFirmwareExecutedAction(
+                normalizedEv,
+                firmwareAction,
+              );
             } else {
               await _executeImmediateAction(action);
             }
@@ -419,10 +431,11 @@ class HardwareAgentTaskCoordinator extends ChangeNotifier {
         normalizedGesture == 'long_press' ||
         normalizedGesture == 'switch_on' ||
         normalizedGesture == 'switch_off') {
-      if (_wasExecutedByFirmware(normalizedEv, action)) {
+      final firmwareAction = _firmwareExecutedAction(normalizedEv, action);
+      if (firmwareAction != null) {
         unawaited(
           _enqueue(() async {
-            await _handleFirmwareExecutedAction(normalizedEv, action);
+            await _handleFirmwareExecutedAction(normalizedEv, firmwareAction);
           }),
         );
       } else if (action == HardwareButtonAction.agentVoice) {
@@ -495,10 +508,15 @@ class HardwareAgentTaskCoordinator extends ChangeNotifier {
       case HardwareButtonAction.recordStart:
       case HardwareButtonAction.recordStop:
       case HardwareButtonAction.recordToggle:
-        if ((action == HardwareButtonAction.recordStart &&
+        // 点一机 V1 的按键绑定在设备端执行，不额外回传动作；立即回读一次状态，
+        // 即使固件没有补发 record.state，界面也能跟上。其余硬件按既有条件刷新。
+        final needsRefresh =
+            _device.activeKind == DeviceKind.dyjV1 ||
+            (action == HardwareButtonAction.recordStart &&
                 !_device.isRecording) ||
             (action == HardwareButtonAction.recordStop &&
-                _device.isRecording)) {
+                _device.isRecording);
+        if (needsRefresh) {
           await _device.refreshFromDevice();
         }
         if (_device.activeCapabilities.hasOledDisplay &&

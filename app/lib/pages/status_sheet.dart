@@ -2984,7 +2984,7 @@ class _ButtonConfigView extends StatelessWidget {
               ? '配置录音卡物理按键与侧边拨杆触发的动作，修改后自动同步到硬件；若软件蓝牙开关与拨杆状态不一致，以软件蓝牙开关为准。'
               : (store.activeKind == DeviceKind.omiCv1
                     ? '配置 Omi 录音器物理按键动作。因固件写死长按约 3 秒直接关机且蓝牙不可改，已禁用长按交互以防误触关机；推荐将双击设为「语音任务」（双击开始说话、再双击发送）。'
-                    : '配置点一机 V1 物理按键触发的动作；未开启持续录音时触发「语音任务」将自动开启临时录音并在完成后关闭。'),
+                    : '配置点一机 V1 物理按键触发的动作。设置会写入设备并持久保存：将手势设为「录音」后，即使蓝牙断开或手机不在身边，按键也会在设备本地开始/停止录音，重新连接后自动同步录音文件。未开启持续录音时触发「语音任务」将自动开启临时录音并在完成后关闭。'),
           style: TextStyle(fontSize: 12, height: 1.45, color: c.sec),
         ),
         const SizedBox(height: 12),
@@ -2998,8 +2998,15 @@ class _ButtonConfigView extends StatelessWidget {
             listenable: Listenable.merge([config, store]),
             builder: (context, _) {
               final rc = context.rc;
-              final err = store.cardControlsError;
               final isOmi = store.activeKind == DeviceKind.omiCv1;
+              final supportsBindSync =
+                  isCardControl || store.activeKind == DeviceKind.dyjV1;
+              final syncing = isCardControl
+                  ? store.cardControlsSyncing
+                  : store.dyjControlsSyncing;
+              final err = isCardControl
+                  ? store.cardControlsError
+                  : store.dyjControlsError;
               final nonCardActions = isOmi
                   ? HardwareButtonAction.dyjButtonOptions
                         .where((a) => a != HardwareButtonAction.photoRecognize)
@@ -3008,7 +3015,7 @@ class _ButtonConfigView extends StatelessWidget {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (isCardControl && store.cardControlsSyncing)
+                  if (supportsBindSync && syncing)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Row(
@@ -3026,7 +3033,7 @@ class _ButtonConfigView extends StatelessWidget {
                         ],
                       ),
                     ),
-                  if (isCardControl && err != null && err.isNotEmpty)
+                  if (supportsBindSync && err != null && err.isNotEmpty)
                     Container(
                       key: const Key('btn-cfg-error'),
                       margin: const EdgeInsets.only(bottom: 10),
@@ -3052,7 +3059,7 @@ class _ButtonConfigView extends StatelessWidget {
                           const SizedBox(width: 8),
                           TextButton(
                             key: const Key('btn-cfg-retry'),
-                            onPressed: store.cardControlsSyncing
+                            onPressed: syncing
                                 ? null
                                 : () => unawaited(store.retryCardControlsSync()),
                             style: TextButton.styleFrom(
@@ -3198,7 +3205,7 @@ class _ButtonConfigView extends StatelessWidget {
                       onPick: (a) => unawaited(
                         isOmi
                             ? config.setOmiButtonAction('click', a)
-                            : config.setDyjButtonAction('click', a),
+                            : store.applyDyjButtonAction(config, 'click', a),
                       ),
                     ),
                     if (!isOmi) ...[
@@ -3211,7 +3218,7 @@ class _ButtonConfigView extends StatelessWidget {
                         actions: nonCardActions,
                         current: config.dyjLongPressAction,
                         onPick: (a) => unawaited(
-                          config.setDyjButtonAction('long_press', a),
+                          store.applyDyjButtonAction(config, 'long_press', a),
                         ),
                       ),
                     ],
@@ -3228,7 +3235,11 @@ class _ButtonConfigView extends StatelessWidget {
                       onPick: (a) => unawaited(
                         isOmi
                             ? config.setOmiButtonAction('double_click', a)
-                            : config.setDyjButtonAction('double_click', a),
+                            : store.applyDyjButtonAction(
+                                config,
+                                'double_click',
+                                a,
+                              ),
                       ),
                     ),
                     if (isOmi) ...[

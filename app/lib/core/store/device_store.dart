@@ -233,6 +233,14 @@ class DeviceStore extends ChangeNotifier {
   bool cardControlsSyncing = false;
   String? cardControlsError;
 
+  /// 点一机 V1 物理按键绑定（`button.bind.get/set`）写入状态与设备端最近生效值。
+  bool dyjControlsSyncing = false;
+  String? dyjControlsError;
+  Map<String, String> _dyjDeviceBindings = const {};
+  int _syncedDyjControlsEpoch = -1;
+  bool _dyjControlsSyncInFlight = false;
+  int _dyjControlsSyncSeq = 0;
+
   /// 硬件远程重启/关机命令执行状态（「更多」二级页内展示）。
   String? _connectedDeviceId;
   bool devicePowerBusy = false;
@@ -294,6 +302,7 @@ class DeviceStore extends ChangeNotifier {
     config.addListener(_onAgentConfigUpdated);
     if (isConnected) {
       unawaited(_syncCardControlsAndDisplayOnConnect(_epoch));
+      unawaited(_syncDyjButtonBindingsOnConnect(_epoch));
     }
   }
 
@@ -1408,6 +1417,8 @@ class DeviceStore extends ChangeNotifier {
     }
     await _syncCardControlsAndDisplayOnConnect(epoch);
     if (epoch != _epoch || !isConnected) return;
+    await _syncDyjButtonBindingsOnConnect(epoch);
+    if (epoch != _epoch || !isConnected) return;
     if (includePrefetch) {
       await prefetchSummaryInfo();
     }
@@ -1801,6 +1812,10 @@ class DeviceStore extends ChangeNotifier {
     _wifiClosingInFlight = false;
     _wifiReturnView = DeviceView.main;
     deviceWifiOpen = null;
+    _dyjDeviceBindings = const {};
+    _syncedDyjControlsEpoch = -1;
+    dyjControlsSyncing = false;
+    dyjControlsError = null;
     activeKind = DeviceKind.cardV2;
     activeCapabilities = HardwareCapabilities.cardV2;
     activeModelLabel = DeviceKind.cardV2.displayModel;
@@ -3238,8 +3253,14 @@ class DeviceStore extends ChangeNotifier {
 
   /// 重新向录音卡同步当前按键与拨杆行为配置（失败后手动一键重试入口）。
   Future<void> retryCardControlsSync() async {
-    if (!isConnected || !activeCapabilities.hasConfigurableSwitch) return;
-    await _syncCardControlsAndDisplayOnConnect(_epoch, force: true);
+    if (!isConnected) return;
+    if (activeCapabilities.hasConfigurableSwitch) {
+      await _syncCardControlsAndDisplayOnConnect(_epoch, force: true);
+      return;
+    }
+    if (activeKind == DeviceKind.dyjV1) {
+      await _syncDyjButtonBindingsOnConnect(_epoch, force: true);
+    }
   }
 
   Future<void> _syncCardControlsAndDisplayOnConnect(
@@ -3326,6 +3347,156 @@ class DeviceStore extends ChangeNotifier {
         notifyListeners();
       }
     }
+  }
+
+  /// 点一机 V1 设备端当前生效的按键绑定里，某个手势是否已绑定为固件本地动作。
+  ///
+  /// 固件 `button.event` 不携带本次执行的动作；以最近一次 `button.bind.get/set`
+  /// 回读值为准，避免把「设备已本地开录」再当成 App 侧按键重复执行一次。
+  HardwareButtonAction? dyjFirmwareBoundActionForGesture(String gesture) {
+    if (activeKind != DeviceKind.dyjV1) return null;
+    final key = switch (gesture) {
+      'click' || 'single_tap' => 'click',
+      'double_click' || 'double_tap' => 'double_click',
+      'long_press' || 'long_press_start' => 'long_press',
+      _ => null,
+    };
+    if (key == null) return null;
+    return HardwareButtonAction.fromDyjFirmwareWire(_dyjDeviceBindings[key]);
+  }
+
+  /// 点一机 V1 连接后读取设备端绑定：用户主动配置过则下发本地偏好，
+  /// 否则优先采用设备端已持久化的绑定（换手机/重装后不丢用户设置）。
+  Future<void> _syncDyjButtonBindingsOnConnect(
+    int epoch, {
+    bool force = false,
+  }) async {
+    if (epoch != _epoch || !isConnected) return;
+    if (activeKind != DeviceKind.dyjV1) return;
+    if (!activeCapabilities.hasConfigurableButtons || _agentConfig == null) {
+      return;
+    }
+    if ((!force && _syncedDyjControlsEpoch == epoch) ||
+        _dyjControlsSyncInFlight) {
+      return;
+    }
+    _dyjControlsSyncInFlight = true;
+    final syncToken = ++_dyjControlsSyncSeq;
+    dyjControlsSyncing = true;
+    dyjControlsError = null;
+    notifyListeners();
+    try {
+      final res = await _gw
+          .dyjButtonBindGet()
+          .timeout(const Duration(seconds: 6));
+      if (epoch != _epoch || !isConnected) return;
+      final rawBindings = res['bindings'];
+      final bindings = rawBindings is Map
+          ? Map<String, dynamic>.from(rawBindings)
+          : Map<String, dynamic>.from(res);
+      final deviceHasCustom = const ['click', 'double_click', 'long_press']
+          .any((k) {
+            final v = bindings[k]?.toString().trim().toLowerCase() ?? '';
+            return v.isNotEmpty && v != 'event_only';
+          });
+      final config = _agentConfig!;
+      if (!deviceHasCustom || config.dyjControlsUserConfigured) {
+        final diff = config.dyjFirmwareBindingsDiff(bindings);
+        for (final entry in diff.entries) {
+          final setRes = await _gw
+              .dyjButtonBindSet(entry.key, entry.value)
+              .timeout(const Duration(seconds: 8));
+          if (epoch != _epoch || !isConnected) return;
+          _mergeDyjBindings(setRes, gesture: entry.key, action: entry.value);
+        }
+        _dyjDeviceBindings = {
+          for (final e in config.dyjFirmwareBindingsPayload().entries)
+            e.key: diff[e.key] ?? _normalizeDyjFirmwareAction(bindings[e.key]),
+        };
+      } else {
+        await config.syncDyjBindingsFromDevice(bindings);
+        if (epoch != _epoch || !isConnected) return;
+        _dyjDeviceBindings = {
+          for (final key in const ['click', 'double_click', 'long_press'])
+            key: _normalizeDyjFirmwareAction(bindings[key]),
+        };
+      }
+      _syncedDyjControlsEpoch = epoch;
+      dyjControlsError = null;
+    } on CardException catch (e) {
+      if (epoch != _epoch) return;
+      dyjControlsError = '读取/同步设备按键绑定失败：${e.message}';
+    } on TimeoutException {
+      if (epoch != _epoch) return;
+      dyjControlsError = '同步设备按键绑定超时，可点击重试';
+    } finally {
+      if (syncToken == _dyjControlsSyncSeq) {
+        _dyjControlsSyncInFlight = false;
+      }
+      if (epoch == _epoch && syncToken == _dyjControlsSyncSeq) {
+        dyjControlsSyncing = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  /// 修改点一机 V1 的单个按键动作：先持久化本地偏好，连接状态下立即写入设备端
+  /// `button.bind.set`；写入 `record.toggle` 后设备断连也能自行起停录音。
+  Future<String?> applyDyjButtonAction(
+    AgentConfigStore config,
+    String input,
+    HardwareButtonAction action,
+  ) async {
+    await config.setDyjButtonAction(input, action);
+    if (!isConnected || activeKind != DeviceKind.dyjV1) return null;
+    if (!activeCapabilities.hasConfigurableButtons) return null;
+    dyjControlsSyncing = true;
+    dyjControlsError = null;
+    notifyListeners();
+    final wire = action.toDyjFirmwareWire();
+    try {
+      final res = await _gw
+          .dyjButtonBindSet(input, wire)
+          .timeout(const Duration(seconds: 8));
+      _mergeDyjBindings(res, gesture: input, action: wire);
+      dyjControlsError = null;
+      return null;
+    } on TimeoutException {
+      dyjControlsError = '写入设备按键设置超时，请重试';
+      return dyjControlsError;
+    } on CardException catch (e) {
+      dyjControlsError = '写入设备失败：${e.message}';
+      return dyjControlsError;
+    } finally {
+      dyjControlsSyncing = false;
+      notifyListeners();
+    }
+  }
+
+  static String _normalizeDyjFirmwareAction(Object? raw) {
+    final v = raw?.toString().trim().toLowerCase() ?? '';
+    return v.isEmpty ? 'event_only' : v;
+  }
+
+  void _mergeDyjBindings(
+    Map<String, dynamic> res, {
+    required String gesture,
+    required String action,
+  }) {
+    final next = <String, String>{
+      for (final key in const ['click', 'double_click', 'long_press'])
+        key: _normalizeDyjFirmwareAction(_dyjDeviceBindings[key]),
+    };
+    final raw = res['bindings'];
+    final map = raw is Map ? Map<String, dynamic>.from(raw) : res;
+    for (final key in const ['click', 'double_click', 'long_press']) {
+      final v = map[key]?.toString().trim();
+      if (v != null && v.isNotEmpty) {
+        next[key] = v.toLowerCase();
+      }
+    }
+    next[gesture] = action;
+    _dyjDeviceBindings = Map<String, String>.unmodifiable(next);
   }
 
   /// 修改录音卡 V2 的单个物理按键/拨杆动作，先持久化本地偏好，连卡状态下立即写入固件。
@@ -5158,6 +5329,12 @@ class DeviceStore extends ChangeNotifier {
         activeCapabilities.hasConfigurableSwitch &&
         (cardControlsError != null || _syncedControlsEpoch != _epoch)) {
       unawaited(_syncCardControlsAndDisplayOnConnect(_epoch, force: true));
+    }
+    if (v == DeviceView.btn &&
+        isConnected &&
+        activeKind == DeviceKind.dyjV1 &&
+        (dyjControlsError != null || _syncedDyjControlsEpoch != _epoch)) {
+      unawaited(_syncDyjButtonBindingsOnConnect(_epoch, force: true));
     }
     notifyListeners();
   }

@@ -76,6 +76,7 @@ class FakeCardGateway implements CardGateway {
     this.cameraVideos = const [],
     this.fakeCapturedPhotoBytes,
     Map<String, String>? initialCardControls,
+    Map<String, String>? initialDyjButtonBindings,
   }) : _initialSnapshot = initialSnapshot,
        current = initialSnapshot,
        savedCredentials = List<CardWifiCredential>.of(wifiCredentials),
@@ -87,6 +88,12 @@ class FakeCardGateway implements CardGateway {
          'switchOn': 'none',
          'switchOff': 'none',
          ...?initialCardControls,
+       },
+       dyjButtonBindings = {
+         'click': 'event_only',
+         'double_click': 'event_only',
+         'long_press': 'event_only',
+         ...?initialDyjButtonBindings,
        };
 
   final CardSnapshot? _initialSnapshot;
@@ -117,6 +124,11 @@ class FakeCardGateway implements CardGateway {
   final Map<String, String> cardControls;
   int cardControlsGetCalls = 0;
   final List<Map<String, dynamic>> cardControlsSetCalls = [];
+
+  /// 点一机 V1 物理按键绑定（`button.bind.get`/`set`，值如 `event_only` / `record.toggle`）。
+  final Map<String, String> dyjButtonBindings;
+  int dyjButtonBindGetCalls = 0;
+  final List<Map<String, dynamic>> dyjButtonBindSetCalls = [];
   final Map<String, String> deviceConfigs = {};
 
   /// 录音卡 V2（CardV2）OLED 屏幕调用记录（`card_display.show`/`clear`）。
@@ -894,6 +906,24 @@ class FakeCardGateway implements CardGateway {
           'buttons': const [],
           'bindings': {'record': 'event_only'},
         };
+      case 'dyj.button.bind.get':
+        dyjButtonBindGetCalls++;
+        return {'bindings': Map<String, String>.from(dyjButtonBindings)};
+      case 'dyj.button.bind.set':
+        final gesture = '${payload?['gesture'] ?? ''}'.trim();
+        final action = '${payload?['action'] ?? ''}'.trim();
+        if (!dyjButtonBindings.containsKey(gesture)) {
+          throw CardException(
+            CardErrorKind.device,
+            'invalid gesture: $gesture',
+          );
+        }
+        if (action.isEmpty) {
+          throw const CardException(CardErrorKind.device, 'invalid action');
+        }
+        dyjButtonBindings[gesture] = action;
+        dyjButtonBindSetCalls.add({'gesture': gesture, 'action': action});
+        return {'bindings': Map<String, String>.from(dyjButtonBindings)};
       case 'card_controls.get':
         cardControlsGetCalls++;
         return {
