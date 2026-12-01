@@ -1768,44 +1768,6 @@ impl DyjV1Session {
         .await
     }
 
-    /// 确保物理按键统一处于 `event_only`（由手机端解释手势行为，不触发固件本地自停录）。
-    pub async fn ensure_buttons_event_only(&self) -> bool {
-        for attempt in 0..2 {
-            if self.disconnected.load(Ordering::SeqCst) {
-                return false;
-            }
-            if let Ok(current) = self.button_bind_get().await {
-                let bindings = current.get("bindings");
-                let mut all_ok = true;
-                for gesture in ["click", "double_click", "long_press"] {
-                    let cur = bindings.and_then(|b| b.get(gesture)).and_then(Value::as_str);
-                    if cur != Some("event_only") {
-                        if let Err(err) = self.button_bind_set(gesture, "event_only").await {
-                            log::warn!(
-                                "dyj_v1_session: {} ensure_buttons_event_only failed for {gesture}: {err}",
-                                self.name
-                            );
-                            all_ok = false;
-                        }
-                    }
-                }
-                if all_ok {
-                    return true;
-                }
-            } else {
-                log::warn!(
-                    "dyj_v1_session: {} button.bind.get failed (attempt {})",
-                    self.name,
-                    attempt + 1
-                );
-            }
-            if attempt == 0 && !self.disconnected.load(Ordering::SeqCst) {
-                tokio::time::sleep(Duration::from_millis(1200)).await;
-            }
-        }
-        false
-    }
-
     pub async fn led_set(
         &self,
         pattern: &str,

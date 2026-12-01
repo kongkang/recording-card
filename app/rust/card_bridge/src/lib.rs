@@ -1896,7 +1896,9 @@ fn spawn_dyj_v1_post_connect_sync(device: &Arc<DyjV1Session>, fw_version_code: u
                 let _ = dev.device_time(Some(now_ms)).await;
             }
         }
-        let _ = dev.ensure_buttons_event_only().await;
+        // 按键绑定由 App 侧按用户设置在连接后读取/写入设备端（button.bind.get/set），
+        // 桥不再强制重置为 event_only：用户可把某个手势绑定为 record.toggle，
+        // 让设备在蓝牙断开时也能本地开始/停止录音并落盘，重连后由 App 拉取文件。
     });
 }
 

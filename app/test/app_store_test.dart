@@ -145,11 +145,18 @@ void main() {
 
       store.selRange('month');
       expect(store.selCount, _rangeCount('month'));
-      expect(
-        store.selCount,
-        greaterThanOrEqualTo(_rangeCount('week')),
-        reason: '本月至少包含本周',
-      );
+      // 跨月周（例如每月 1 日）里「本周」会包含上月的记录，本月不再必然覆盖本周。
+      final weekStart = DateTime.now().subtract(Duration(days: mondayOffset));
+      final weekCrossesMonth =
+          weekStart.year != DateTime.now().year ||
+          weekStart.month != DateTime.now().month;
+      if (!weekCrossesMonth) {
+        expect(
+          store.selCount,
+          greaterThanOrEqualTo(_rangeCount('week')),
+          reason: '本月至少包含本周',
+        );
+      }
 
       store.selNone();
       expect(store.selIds, isEmpty);
