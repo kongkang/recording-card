@@ -9,10 +9,13 @@ const _dow = ['周日', '周一', '周二', '周三', '周四', '周五', '周�
 /// 本周一距今天数（0 表示今天是周一）
 int get mondayOffset => (DateTime.now().weekday - 1);
 
-/// 上月同周期一天（与原型 MONPAST=min(MONOFF+7, 当月已过天数) 一致）
+/// 上月同周期一天（与原型 MONPAST=min(MONOFF+7, 当月已过天数) 一致）。
+/// 每月 1 日时「当月已过天数 - 1」为 0，会退化成今天；至少取昨天才属于上月。
 int get lastMonthOffset {
   final n = DateTime.now();
-  return mondayOffset + 7 <= n.day - 1 ? mondayOffset + 7 : n.day - 1;
+  final samePeriod =
+      mondayOffset + 7 <= n.day - 1 ? mondayOffset + 7 : n.day - 1;
+  return samePeriod < 1 ? 1 : samePeriod;
 }
 
 String dayLabel(int off) {
