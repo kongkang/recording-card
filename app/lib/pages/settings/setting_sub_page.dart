@@ -4976,7 +4976,7 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
                     modelTag: 'REC-NOTE9',
                     statusTag: '待实测',
                     statusKey: const Key('ext-recpoint-nt'),
-                    subtitle: '扫描已绑定的录音卡，使用机身按键录音',
+                    subtitle: '机身按键录音，停录保存后可通过蓝牙同步',
                     enabled: recpointOn,
                     connected: recpointConn,
                     onChanged: () => unawaited(_toggleRecpoint(!recpointOn)),

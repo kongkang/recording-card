@@ -4657,7 +4657,9 @@ class DeviceStore extends ChangeNotifier {
     final bleSync = onManualBleSync;
     if (bleSync != null) {
       if (isRecording) {
-        syncError = '录音期间正在实时切片转写，无需手动同步；停录后可补传离线文件';
+        syncError = activeKind == DeviceKind.recpointNote
+            ? '请用机身按键停录并保存后再同步'
+            : '录音期间正在实时切片转写，无需手动同步；停录后可补传离线文件';
         notifyListeners();
         return;
       }

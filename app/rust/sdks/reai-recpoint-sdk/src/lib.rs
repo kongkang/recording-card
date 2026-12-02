@@ -28,7 +28,7 @@ const CAPS: SdkCapabilities = SdkCapabilities {
     display_model: "RECPOINT NOTE",
     realtime_audio: false,
     has_onboard_storage: true,
-    has_file_sync: false,
+    has_file_sync: true,
     has_wifi_config: false,
     has_camera_media: false,
     has_physical_record_toggle: true,

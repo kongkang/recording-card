@@ -12,7 +12,7 @@ NGINX_CONF_LOCAL="${SCRIPT_DIR}/ai-card.app.reai.com.conf"
 echo "==> [1/4] Syncing site/ to ${HOST}:${WEB_ROOT}/..."
 ssh "${HOST}" "mkdir -p '${WEB_ROOT}'"
 rsync -avz --delay-updates --delete-delay \
-  --exclude='.DS_Store' \
+  --exclude='.DS_Store' --exclude='/downloads/' \
   "${REPO_ROOT}/site/" "${HOST}:${WEB_ROOT}/"
 
 echo "==> [2/4] Syncing ai-card-beta-api & ensuring systemd service..."
