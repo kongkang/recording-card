@@ -89,7 +89,8 @@ impl RecorderSdkDriver for RecpointDriver {
                     .cloned()
                     .ok_or_else(|| invalid("GATT"))
             };
-            let tx = characteristic(TX, CharPropFlags::WRITE)?;
+            let tx = characteristic(TX, CharPropFlags::WRITE_WITHOUT_RESPONSE)
+                .or_else(|_| characteristic(TX, CharPropFlags::WRITE))?;
             let rx = characteristic(RX, CharPropFlags::NOTIFY)?;
             let mut notifications = p.notifications().await.map_err(ble)?;
             p.subscribe(&rx).await.map_err(ble)?;
@@ -126,6 +127,8 @@ impl RecorderSdkDriver for RecpointDriver {
                 }
                 let _ = emitter.send(SdkDeviceEvent::Disconnected);
             });
+            // Allow the recorder to finish enabling its notification channel.
+            tokio::time::sleep(Duration::from_secs(1)).await;
             Ok(Session {
                 p: p.clone(),
                 name,
@@ -183,7 +186,11 @@ impl Session {
                 .write(
                     &self.tx,
                     &[&[1, bytes[0], bytes[1]][..], payload].concat(),
-                    WriteType::WithResponse,
+                    if self.tx.properties.contains(CharPropFlags::WRITE_WITHOUT_RESPONSE) {
+                        WriteType::WithoutResponse
+                    } else {
+                        WriteType::WithResponse
+                    },
                 )
                 .await
                 .map_err(ble)?;
