@@ -24,3 +24,7 @@ design-demos/default-polish/
 # Python 字节码缓存
 __pycache__/
 *.py[cod]
+
+# RECPOINT 本地测试凭据与真机录音
+/.recpoint.env
+/.recpoint-samples/

@@ -696,6 +696,14 @@ async fn dispatch(kind: &str, payload: Value, out: Emitter) -> Result<(), Bridge
             let active = active_device_raw().await?;
             out.ok(link_ping(&active).await?);
         }
+        "mic.gain" => {
+            let db = payload.get("gainDb").map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok())
+                .ok_or_else(|| BridgeError::from("gainDb 需要整数".to_string()))).transpose()?;
+            match active_device().await? {
+                ActiveDevice::External {device,..} => out.ok(device.microphone_gain(db).await?),
+                _ => return Err(BridgeError::from("设备没有此增益接口".to_string())),
+            }
+        }
         "wifi.scan" => {
             let active = active_device().await?;
             out.ok(wifi_scan(&active).await?);
@@ -821,10 +829,10 @@ async fn dispatch(kind: &str, payload: Value, out: Emitter) -> Result<(), Bridge
                 .filter(|r| r.is_finite() && (8_000.0..=48_000.0).contains(r));
             let src_path = Path::new(&src);
             let wav_path = Path::new(&wav);
-            let head = tokio::fs::read(src_path)
-                .await
-                .map(|b| b.into_iter().take(16).collect::<Vec<u8>>())
-                .unwrap_or_default();
+            use tokio::io::AsyncReadExt as _;
+            let source = tokio::fs::File::open(src_path).await.map_err(|e| BridgeError::from(e.to_string()))?;
+            let mut head = Vec::with_capacity(16);
+            source.take(16).read_to_end(&mut head).await.map_err(|e| BridgeError::from(e.to_string()))?;
             let lower = src_path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -837,11 +845,15 @@ async fn dispatch(kind: &str, payload: Value, out: Emitter) -> Result<(), Bridge
                     "samples": result.samples,
                     "durationSecs": result.duration_secs,
                 }));
-            } else if lower == "ogg" || lower == "opus" || head.starts_with(b"OggS") {
+            } else if lower == "avo" || lower == "ogg" || lower == "opus" || head.starts_with(b"OggS") {
                 let src_owned = src_path.to_path_buf();
                 let wav_owned = wav_path.to_path_buf();
                 let result = tokio::task::spawn_blocking(move || {
-                    reai_ext_sdk::audio::ogg_opus_to_wav_16k_mono(&src_owned, &wav_owned)
+                    if lower == "avo" {
+                        reai_recpoint_sdk::audio::decode_avo(&src_owned, &wav_owned)
+                    } else {
+                        reai_ext_sdk::audio::ogg_opus_to_wav_16k_mono(&src_owned, &wav_owned)
+                    }
                 })
                 .await
                 .map_err(|e| BridgeError::from(format!("音频解码任务失败: {e}")))??;
@@ -1009,6 +1021,7 @@ pub(crate) fn known_hardware_service_uuids() -> Vec<uuid::Uuid> {
         reai_feishu_sdk::SERVICE_UUID,
         reai_iflytek_sdk::SERVICE_UUID,
         reai_ae20_sdk::SERVICE_UUID,
+        reai_recpoint_sdk::SERVICE,
         reai_pocket_sdk::ADVERTISED_SERVICE_5536,
         reai_limitless_sdk::SERVICE_UUID,
         reai_board_sdk::kernel::protocol_gatt::SERVICE_UUID,
@@ -1400,6 +1413,7 @@ async fn connect_device(payload: Value) -> Result<Value, BridgeError> {
         | DeviceKind::FeishuD3200
         | DeviceKind::IflytekA1
         | DeviceKind::Ae20Card
+        | DeviceKind::RecpointNote
         | DeviceKind::PocketPkt01
         | DeviceKind::LimitlessPendant => {
             if target_kind == DeviceKind::PocketPkt01 {
@@ -2045,6 +2059,7 @@ async fn connect_external_sdk(
         DeviceKind::FeishuD3200 => &FeishuSdkDriver,
         DeviceKind::IflytekA1 => &IflytekSdkDriver,
         DeviceKind::Ae20Card => &Ae20SdkDriver,
+        DeviceKind::RecpointNote => &reai_recpoint_sdk::RecpointDriver,
         DeviceKind::PocketPkt01 => &PocketSdkDriver,
         DeviceKind::LimitlessPendant => &LimitlessSdkDriver,
         _ => {
@@ -6447,6 +6462,7 @@ async fn ap_start(
         ActiveDevice::CardV2DfuRecovery { .. } => Err(BridgeError::from(
             "录音卡处于恢复模式，请先完成固件升级".to_string(),
         )),
+        ActiveDevice::External { kind: DeviceKind::RecpointNote, device, .. } => Ok(device.request_hotspot().await?),
         ActiveDevice::External { kind, .. } => Err(BridgeError::from(format!(
             "{} 不支持热点模式",
             kind.display_model()

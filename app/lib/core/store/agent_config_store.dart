@@ -416,6 +416,7 @@ class AgentConfigStore extends ChangeNotifier {
   bool feishuLinkEnabled = false;
   bool iflytekA1LinkEnabled = false;
   bool ae20LinkEnabled = false;
+  bool recpointLinkEnabled = false;
   bool pocketLinkEnabled = false;
   bool limitlessLinkEnabled = false;
 
@@ -653,6 +654,7 @@ class AgentConfigStore extends ChangeNotifier {
       (feishuLinkEnabled ? 1 : 0) +
       (iflytekA1LinkEnabled ? 1 : 0) +
       (ae20LinkEnabled ? 1 : 0) +
+      (recpointLinkEnabled ? 1 : 0) +
       (pocketLinkEnabled ? 1 : 0) +
       (limitlessLinkEnabled ? 1 : 0);
 
@@ -903,6 +905,9 @@ class AgentConfigStore extends ChangeNotifier {
     }
     if (data['ae20LinkEnabled'] is bool) {
       ae20LinkEnabled = data['ae20LinkEnabled'] as bool;
+    }
+    if (data['recpointLinkEnabled'] is bool) {
+      recpointLinkEnabled = data['recpointLinkEnabled'] as bool;
     }
     if (data['pocketLinkEnabled'] is bool) {
       pocketLinkEnabled = data['pocketLinkEnabled'] as bool;
@@ -1240,6 +1245,11 @@ class AgentConfigStore extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setRecpointLinkEnabled(bool value) async {
+    recpointLinkEnabled = value;
+    notifyListeners();
+    await _save();
+  }
   Future<void> setPocketLinkEnabled(bool value) async {
     pocketLinkEnabled = value;
     notifyListeners();
@@ -1839,6 +1849,7 @@ class AgentConfigStore extends ChangeNotifier {
       'feishuLinkEnabled': feishuLinkEnabled,
       'iflytekA1LinkEnabled': iflytekA1LinkEnabled,
       'ae20LinkEnabled': ae20LinkEnabled,
+      'recpointLinkEnabled': recpointLinkEnabled,
       'pocketLinkEnabled': pocketLinkEnabled,
       'limitlessLinkEnabled': limitlessLinkEnabled,
       'healthSignalEnabled': healthSignalEnabled,

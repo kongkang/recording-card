@@ -558,6 +558,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _agentConfig.feishuLinkEnabled != _device.feishuLinkEnabled ||
         _agentConfig.iflytekA1LinkEnabled != _device.iflytekA1LinkEnabled ||
         _agentConfig.ae20LinkEnabled != _device.ae20LinkEnabled ||
+        _agentConfig.recpointLinkEnabled != _device.recpointLinkEnabled ||
         _agentConfig.pocketLinkEnabled != _device.pocketLinkEnabled ||
         _agentConfig.limitlessLinkEnabled != _device.limitlessLinkEnabled) {
       unawaited(
@@ -566,6 +567,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           feishu: _agentConfig.feishuLinkEnabled,
           iflytekA1: _agentConfig.iflytekA1LinkEnabled,
           ae20: _agentConfig.ae20LinkEnabled,
+          recpoint: _agentConfig.recpointLinkEnabled,
           pocket: _agentConfig.pocketLinkEnabled,
           limitless: _agentConfig.limitlessLinkEnabled,
         ),

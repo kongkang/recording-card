@@ -8,6 +8,7 @@ use reai_feishu_sdk::FeishuSdkDriver;
 use reai_iflytek_sdk::IflytekSdkDriver;
 use reai_limitless_sdk::LimitlessSdkDriver;
 use reai_omi_sdk::OmiSdkDriver;
+use reai_recpoint_sdk::RecpointDriver;
 use reai_pocket_sdk::PocketSdkDriver;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -32,6 +33,7 @@ pub enum DeviceKind {
     Ae20Card,
     /// Hey Pocket AI 录音卡（`PKT01`，`reai-pocket-sdk`）
     PocketPkt01,
+    RecpointNote,
     /// Limitless Pendant（`LSPT01`，`reai-limitless-sdk`）
     LimitlessPendant,
 }
@@ -46,6 +48,7 @@ impl DeviceKind {
             Self::FeishuD3200 => "feishu_d3200",
             Self::IflytekA1 => "iflytek_a1",
             Self::Ae20Card => "ae20_card",
+            Self::RecpointNote => "recpoint_note",
             Self::PocketPkt01 => "pocket_pkt01",
             Self::LimitlessPendant => "limitless_pendant",
         }
@@ -60,6 +63,7 @@ impl DeviceKind {
             Self::FeishuD3200 => "飞书录音豆",
             Self::IflytekA1 => "讯飞智能录音笔 A1",
             Self::Ae20Card => "公模录音卡",
+            Self::RecpointNote => "RECPOINT NOTE",
             Self::PocketPkt01 => "Pocket AI 录音卡",
             Self::LimitlessPendant => "Limitless Pendant",
         }
@@ -74,6 +78,7 @@ impl DeviceKind {
             Some("feishu_d3200") => return Some(Self::FeishuD3200),
             Some("iflytek_a1") => return Some(Self::IflytekA1),
             Some("ae20_card") => return Some(Self::Ae20Card),
+            Some("recpoint_note") => return Some(Self::RecpointNote),
             Some("pocket_pkt01") => return Some(Self::PocketPkt01),
             Some("limitless_pendant") => return Some(Self::LimitlessPendant),
             _ => {}
@@ -145,6 +150,7 @@ impl DeviceKind {
                 HardwareCapabilities::from_sdk(IflytekSdkDriver.default_capabilities())
             }
             Self::Ae20Card => HardwareCapabilities::from_sdk(Ae20SdkDriver.default_capabilities()),
+            Self::RecpointNote => HardwareCapabilities::from_sdk(RecpointDriver.default_capabilities()),
             Self::PocketPkt01 => {
                 HardwareCapabilities::from_sdk(PocketSdkDriver.default_capabilities())
             }
@@ -269,12 +275,13 @@ fn classify_proprietary_name(trimmed: &str) -> Option<(DeviceKind, HardwareCapab
     }
 }
 
-fn external_drivers() -> [&'static dyn RecorderSdkDriver; 6] {
+fn external_drivers() -> [&'static dyn RecorderSdkDriver; 7] {
     // PocketSdkDriver 必须排在 IflytekSdkDriver 之前，避免共享 001120a0 服务 UUID 时误判。
     [
         &OmiSdkDriver,
         &FeishuSdkDriver,
         &Ae20SdkDriver,
+        &RecpointDriver,
         &PocketSdkDriver,
         &IflytekSdkDriver,
         &LimitlessSdkDriver,

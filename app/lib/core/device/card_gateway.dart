@@ -34,6 +34,7 @@ enum DeviceKind {
   feishuD3200('feishu_d3200', '飞书录音豆'),
   iflytekA1('iflytek_a1', '讯飞智能录音笔 A1'),
   ae20Card('ae20_card', '公模录音卡'),
+  recpointNote('recpoint_note', 'RECPOINT NOTE'),
   pocketPkt01('pocket_pkt01', 'Pocket AI 录音卡'),
   limitlessPendant('limitless_pendant', 'Limitless Pendant'),
   appleWatch('apple_watch', 'Apple Watch');
@@ -96,6 +97,7 @@ enum DeviceKind {
         trimmed.startsWith('WB-RC100')) {
       return DeviceKind.ae20Card;
     }
+    if (trimmed == 'REC-NOTE9') return DeviceKind.recpointNote;
     if (trimmed.startsWith('PKT01')) {
       return DeviceKind.pocketPkt01;
     }
@@ -178,6 +180,8 @@ enum DeviceKind {
         return DeviceKind.iflytekA1;
       case 'ae20_card':
         return DeviceKind.ae20Card;
+      case 'recpoint_note':
+        return DeviceKind.recpointNote;
       case 'pocket_pkt01':
         return DeviceKind.pocketPkt01;
       case 'limitless_pendant':
@@ -340,6 +344,18 @@ class HardwareCapabilities {
     otaMode: 'none',
   );
 
+  static const recpointNote = HardwareCapabilities(
+    realtimeAudio: false,
+    hasOnboardStorage: true,
+    hasFileSync: false,
+    hasWifiConfig: false,
+    hasCameraMedia: false,
+    hasPhysicalRecordToggle: true,
+    hasRemoteRecordControl: false,
+    hasMarkButton: false,
+    otaMode: 'none',
+  );
+
   /// Hey Pocket AI 录音卡（PKT01：重置后一键接管，机身侧键控录，明文 16kHz MP3 拉取与实时流）。
   static const pocketPkt01 = HardwareCapabilities(
     realtimeAudio: true,
@@ -388,6 +404,7 @@ class HardwareCapabilities {
     DeviceKind.feishuD3200 => feishuD3200,
     DeviceKind.iflytekA1 => iflytekA1,
     DeviceKind.ae20Card => ae20Card,
+    DeviceKind.recpointNote => recpointNote,
     DeviceKind.pocketPkt01 => pocketPkt01,
     DeviceKind.limitlessPendant => limitlessPendant,
     DeviceKind.appleWatch => appleWatch,

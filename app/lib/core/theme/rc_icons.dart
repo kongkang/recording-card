@@ -373,7 +373,7 @@ class DeviceKindBadge extends StatelessWidget {
           const Color(0xFF524022),
           const Color(0xFFFFC56D),
         ),
-        DeviceKind.pocketPkt01 => (
+        DeviceKind.recpointNote || DeviceKind.pocketPkt01 => (
           const Color(0xFF1E2233),
           const Color(0xFF394366),
           const Color(0xFF9FB4FF),
@@ -426,7 +426,7 @@ class DeviceKindBadge extends StatelessWidget {
         const Color(0xFFFFD591),
         const Color(0xFFAD6800),
       ),
-      DeviceKind.pocketPkt01 => (
+      DeviceKind.recpointNote || DeviceKind.pocketPkt01 => (
         const Color(0xFFEEF2FF),
         const Color(0xFFC7D2FE),
         const Color(0xFF3730A3),

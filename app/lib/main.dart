@@ -676,6 +676,7 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
       feishu: _agentConfig.feishuLinkEnabled,
       iflytekA1: _agentConfig.iflytekA1LinkEnabled,
       ae20: _agentConfig.ae20LinkEnabled,
+      recpoint: _agentConfig.recpointLinkEnabled,
       pocket: _agentConfig.pocketLinkEnabled,
       limitless: _agentConfig.limitlessLinkEnabled,
     );

@@ -206,6 +206,10 @@ void main() {
     expect(find.byKey(const Key('ext-iflytek-switch')), findsOneWidget);
     expect(find.byKey(const Key('ext-ae20-card')), findsOneWidget);
     expect(find.byKey(const Key('ext-ae20-switch')), findsOneWidget);
+    expect(find.byKey(const Key('ext-recpoint-card')), findsOneWidget);
+    expect(find.byKey(const Key('ext-recpoint-switch')), findsOneWidget);
+    expect(find.byKey(const Key('ext-recpoint-nt')), findsOneWidget);
+    expect(env.agentConfig.recpointLinkEnabled, isFalse);
     expect(find.byKey(const Key('ext-pocket-card')), findsOneWidget);
     expect(find.byKey(const Key('ext-pocket-beta')), findsOneWidget);
     expect(find.byKey(const Key('ext-pocket-switch')), findsOneWidget);

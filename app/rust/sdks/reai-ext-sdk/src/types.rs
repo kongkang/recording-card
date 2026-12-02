@@ -228,6 +228,12 @@ pub trait RecorderDevice: Send + Sync {
 
     async fn snapshot(&self) -> Result<SdkSnapshot, SdkError>;
     async fn sync_time(&self) -> Result<Value, SdkError>;
+    async fn microphone_gain(&self, _db: Option<u8>) -> Result<Value, SdkError> {
+        Err(SdkError::Unsupported("麦克风增益".into()))
+    }
+    async fn request_hotspot(&self) -> Result<Value, SdkError> {
+        Err(SdkError::Unsupported("设备热点".into()))
+    }
 
     async fn start_record(&self, duration_secs: Option<u32>) -> Result<SdkRecordStatus, SdkError>;
     async fn stop_record(&self) -> Result<SdkRecordStatus, SdkError>;

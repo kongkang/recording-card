@@ -23,6 +23,7 @@ reai-omi-sdk = { path = "../sdks/reai-omi-sdk" }
 reai-feishu-sdk = { path = "../sdks/reai-feishu-sdk" }
 reai-iflytek-sdk = { path = "../sdks/reai-iflytek-sdk" }
 reai-ae20-sdk = { path = "../sdks/reai-ae20-sdk" }
+reai-recpoint-sdk = { path = "../sdks/reai-recpoint-sdk" }
 reai-pocket-sdk = { path = "../sdks/reai-pocket-sdk" }
 reai-limitless-sdk = { path = "../sdks/reai-limitless-sdk" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "io-util"] }
