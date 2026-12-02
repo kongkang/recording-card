@@ -347,7 +347,7 @@ class HardwareCapabilities {
   static const recpointNote = HardwareCapabilities(
     realtimeAudio: false,
     hasOnboardStorage: true,
-    hasFileSync: false,
+    hasFileSync: true,
     hasWifiConfig: false,
     hasCameraMedia: false,
     hasPhysicalRecordToggle: true,

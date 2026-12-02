@@ -21,6 +21,11 @@ impl Session {
     }
     pub(super) async fn directory(&self) -> Result<Vec<SdkFileEntry>, SdkError> {
         let _guard = self.requests.lock().await;
+        let status = self.exchange(3, &[]).await?;
+        let recording = status.get(3..5).ok_or_else(|| invalid("录音状态"))?;
+        if recording == [3, 16] {
+            return Err(SdkError::Protocol("RECPOINT 正在录音，请用机身按键停录并保存后再同步".into()));
+        }
         let id = REQUEST_ID.fetch_add(1, Ordering::Relaxed).to_le_bytes();
         let mut replies = self.frames.subscribe();
         let request = [&[1, 26, 0][..], &id, &2020u32.to_le_bytes(), &[0]].concat();
