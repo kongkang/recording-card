@@ -556,8 +556,9 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
     }
   });
   await p.click('[data-testid="crumb-back"]');
-  // 本地语音引擎与多设备兜底：NT·2 入口
-  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·2');
+  // 本地语音引擎与多设备兜底：NT·3 入口
+  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·3');
+  assert.equal(await p.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await p.click('[data-testid="nt-btn"]');
   assert(await p.$eval('#nt-pop', x => !x.hidden && x.innerText.includes('Android 多品牌端侧 ASR') && x.innerText.includes('多设备断连兜底')));
   assert(await p.$('[data-testid="nt-item-multi-device-failover"]'));
@@ -1290,7 +1291,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="sticky-select-bottom"]');
   assert(await pCur.$eval('#sel-count2', x => parseInt(x.innerText.replace(/\D/g, ''), 10) >= 3));
   await pCur.click('#sumbar .btn.ghost');
-  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·2');
+  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·3');
+  assert.equal(await pCur.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await pCur.click('[data-testid="nt-btn"]');
   assert(await pCur.$('[data-testid="nt-item-multi-device-failover"]'));
   await pCur.click('[data-testid="nt-btn"]');

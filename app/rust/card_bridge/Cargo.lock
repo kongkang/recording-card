@@ -297,6 +297,7 @@ dependencies = [
  "reai-limitless-sdk",
  "reai-omi-sdk",
  "reai-pocket-sdk",
+ "reai-recpoint-sdk",
  "serde",
  "serde_json",
  "tokio",
@@ -1825,6 +1826,19 @@ dependencies = [
  "chrono",
  "futures",
  "log",
+ "reai-ext-sdk",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "reai-recpoint-sdk"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "btleplug",
+ "futures",
  "reai-ext-sdk",
  "serde_json",
  "tokio",

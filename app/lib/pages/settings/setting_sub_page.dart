@@ -4819,6 +4819,15 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
     });
   }
 
+  Future<void> _toggleRecpoint(bool next) async {
+    await widget.config.setRecpointLinkEnabled(next);
+    await widget.device?.setExtHardwareEnabled(recpoint: next);
+    if (!mounted) return;
+    setState(() {
+      _hint = next ? '已开启 RECPOINT NOTE扫描联动' : '已关闭 RECPOINT NOTE联动';
+    });
+  }
+
   Future<void> _togglePocket(bool next) async {
     await widget.config.setPocketLinkEnabled(next);
     await widget.device?.setExtHardwareEnabled(pocket: next);
@@ -4851,6 +4860,7 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
         final feishuOn = widget.config.feishuLinkEnabled;
         final iflytekOn = widget.config.iflytekA1LinkEnabled;
         final ae20On = widget.config.ae20LinkEnabled;
+        final recpointOn = widget.config.recpointLinkEnabled;
         final pocketOn = widget.config.pocketLinkEnabled;
         final limitlessOn = widget.config.limitlessLinkEnabled;
         final omiConn =
@@ -4863,6 +4873,9 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
             dev?.activeKind == DeviceKind.iflytekA1;
         final ae20Conn =
             dev?.isConnected == true && dev?.activeKind == DeviceKind.ae20Card;
+        final recpointConn =
+            dev?.isConnected == true &&
+            dev?.activeKind == DeviceKind.recpointNote;
         final pocketConn =
             dev?.isConnected == true &&
             dev?.activeKind == DeviceKind.pocketPkt01;
@@ -4947,6 +4960,26 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
                     enabled: ae20On,
                     connected: ae20Conn,
                     onChanged: () => unawaited(_toggleAe20(!ae20On)),
+                  ),
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    indent: 16,
+                    endIndent: 16,
+                    color: c.sep,
+                  ),
+                  _extHardwareRow(
+                    context,
+                    cardKey: const Key('ext-recpoint-card'),
+                    switchKey: const Key('ext-recpoint-switch'),
+                    title: 'RECPOINT NOTE',
+                    modelTag: 'REC-NOTE9',
+                    statusTag: '待实测',
+                    statusKey: const Key('ext-recpoint-nt'),
+                    subtitle: '扫描已绑定的录音卡，使用机身按键录音',
+                    enabled: recpointOn,
+                    connected: recpointConn,
+                    onChanged: () => unawaited(_toggleRecpoint(!recpointOn)),
                   ),
                   Divider(
                     height: 1,

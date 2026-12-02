@@ -93,6 +93,7 @@ class DeviceStore extends ChangeNotifier {
     bool initialFeishuLinkEnabled = false,
     bool initialIflytekA1LinkEnabled = false,
     bool initialAe20LinkEnabled = false,
+    bool initialRecpointLinkEnabled = false,
     bool initialPocketLinkEnabled = false,
     bool initialLimitlessLinkEnabled = false,
     bool deferInitialRestore = false,
@@ -148,6 +149,7 @@ class DeviceStore extends ChangeNotifier {
     _feishuLinkEnabled = initialFeishuLinkEnabled;
     _iflytekA1LinkEnabled = initialIflytekA1LinkEnabled;
     _ae20LinkEnabled = initialAe20LinkEnabled;
+    _recpointLinkEnabled = initialRecpointLinkEnabled;
     _pocketLinkEnabled = initialPocketLinkEnabled;
     _limitlessLinkEnabled = initialLimitlessLinkEnabled;
     _lastSyncedLocalOnly = _agentConfig?.localOnlyMode;
@@ -648,6 +650,7 @@ class DeviceStore extends ChangeNotifier {
     DeviceKind.feishuD3200 => _feishuLinkEnabled,
     DeviceKind.iflytekA1 => _iflytekA1LinkEnabled,
     DeviceKind.ae20Card => _ae20LinkEnabled,
+    DeviceKind.recpointNote => _recpointLinkEnabled,
     DeviceKind.pocketPkt01 => _pocketLinkEnabled,
     DeviceKind.limitlessPendant => _limitlessLinkEnabled,
     DeviceKind.cardV2 || DeviceKind.dyjV1 || DeviceKind.boardV21 => true,
@@ -951,6 +954,7 @@ class DeviceStore extends ChangeNotifier {
   bool _feishuLinkEnabled = false;
   bool _iflytekA1LinkEnabled = false;
   bool _ae20LinkEnabled = false;
+  bool _recpointLinkEnabled = false;
   bool _pocketLinkEnabled = false;
   bool _limitlessLinkEnabled = false;
 
@@ -958,6 +962,7 @@ class DeviceStore extends ChangeNotifier {
   bool get feishuLinkEnabled => _feishuLinkEnabled;
   bool get iflytekA1LinkEnabled => _iflytekA1LinkEnabled;
   bool get ae20LinkEnabled => _ae20LinkEnabled;
+  bool get recpointLinkEnabled => _recpointLinkEnabled;
   bool get pocketLinkEnabled => _pocketLinkEnabled;
   bool get limitlessLinkEnabled => _limitlessLinkEnabled;
 
@@ -972,6 +977,7 @@ class DeviceStore extends ChangeNotifier {
     bool allowFeishu = false,
     bool allowIflytekA1 = false,
     bool allowAe20 = false,
+    bool allowRecpoint = false,
     bool allowPocket = false,
     bool allowLimitless = false,
     bool listAll = false,
@@ -986,6 +992,7 @@ class DeviceStore extends ChangeNotifier {
       DeviceKind.feishuD3200 => allowFeishu,
       DeviceKind.iflytekA1 => allowIflytekA1,
       DeviceKind.ae20Card => allowAe20,
+      DeviceKind.recpointNote => allowRecpoint,
       DeviceKind.pocketPkt01 => allowPocket,
       DeviceKind.limitlessPendant => allowLimitless,
     };
@@ -996,6 +1003,7 @@ class DeviceStore extends ChangeNotifier {
     bool? feishu,
     bool? iflytekA1,
     bool? ae20,
+    bool? recpoint,
     bool? pocket,
     bool? limitless,
   }) async {
@@ -1003,12 +1011,14 @@ class DeviceStore extends ChangeNotifier {
     final nextFeishu = feishu ?? _feishuLinkEnabled;
     final nextIflytekA1 = iflytekA1 ?? _iflytekA1LinkEnabled;
     final nextAe20 = ae20 ?? _ae20LinkEnabled;
+    final nextRecpoint = recpoint ?? _recpointLinkEnabled;
     final nextPocket = pocket ?? _pocketLinkEnabled;
     final nextLimitless = limitless ?? _limitlessLinkEnabled;
     if (nextOmi == _omiLinkEnabled &&
         nextFeishu == _feishuLinkEnabled &&
         nextIflytekA1 == _iflytekA1LinkEnabled &&
         nextAe20 == _ae20LinkEnabled &&
+        nextRecpoint == _recpointLinkEnabled &&
         nextPocket == _pocketLinkEnabled &&
         nextLimitless == _limitlessLinkEnabled) {
       return;
@@ -1017,12 +1027,14 @@ class DeviceStore extends ChangeNotifier {
     _feishuLinkEnabled = nextFeishu;
     _iflytekA1LinkEnabled = nextIflytekA1;
     _ae20LinkEnabled = nextAe20;
+    _recpointLinkEnabled = nextRecpoint;
     _pocketLinkEnabled = nextPocket;
     _limitlessLinkEnabled = nextLimitless;
     if ((!nextOmi && isConnected && activeKind == DeviceKind.omiCv1) ||
         (!nextFeishu && isConnected && activeKind == DeviceKind.feishuD3200) ||
         (!nextIflytekA1 && isConnected && activeKind == DeviceKind.iflytekA1) ||
         (!nextAe20 && isConnected && activeKind == DeviceKind.ae20Card) ||
+        (!nextRecpoint && isConnected && activeKind == DeviceKind.recpointNote) ||
         (!nextPocket && isConnected && activeKind == DeviceKind.pocketPkt01) ||
         (!nextLimitless &&
             isConnected &&
@@ -1041,6 +1053,9 @@ class DeviceStore extends ChangeNotifier {
     if (!nextAe20) {
       await _clearPersistedIfMatching(DeviceKind.ae20Card);
     }
+    if (!nextRecpoint) {
+      await _clearPersistedIfMatching(DeviceKind.recpointNote);
+    }
     if (!nextPocket) {
       await _clearPersistedIfMatching(DeviceKind.pocketPkt01);
     }
@@ -1057,6 +1072,7 @@ class DeviceStore extends ChangeNotifier {
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
               allowAe20: _ae20LinkEnabled,
+              allowRecpoint: _recpointLinkEnabled,
               allowPocket: _pocketLinkEnabled,
               allowLimitless: _limitlessLinkEnabled,
             ),
@@ -1264,6 +1280,7 @@ class DeviceStore extends ChangeNotifier {
               allowFeishu: _feishuLinkEnabled,
               allowIflytekA1: _iflytekA1LinkEnabled,
               allowAe20: _ae20LinkEnabled,
+              allowRecpoint: _recpointLinkEnabled,
               allowPocket: _pocketLinkEnabled,
               allowLimitless: _limitlessLinkEnabled,
             ))
