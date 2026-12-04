@@ -10,7 +10,9 @@ import '../../core/models/record.dart';
 import '../../core/models/recording.dart';
 import '../../core/models/segment_view.dart';
 import '../../core/models/summary.dart';
+import '../segment/audio_source_classifier.dart';
 import '../segment/fast_topic_segment_agent.dart';
+import '../segment/section_copy.dart';
 import '../transcribe/utterance_builder.dart';
 import 'multi_track_reconciler.dart';
 
@@ -721,15 +723,19 @@ class SegmentProjection {
                   u.speakerLabel != '未区分')
                 u.speakerLabel!,
         }.toList();
-        final briefSource = subTurns.isNotEmpty
-            ? subTurns.map((t) => t.text).take(2).join('；')
-            : subUtterances.map((u) => u.text).take(2).join('；');
-        final resolvedBrief = sec.brief.trim().isNotEmpty
-            ? sec.brief.trim()
-            : (sec.summary.trim().isNotEmpty ? sec.summary.trim() : briefSource);
-        final resolvedLong = sec.overview.trim().isNotEmpty
-            ? sec.overview.trim()
-            : (sec.summary.trim().isNotEmpty ? sec.summary.trim() : resolvedBrief);
+        final bodySeed = subTurns.isNotEmpty
+            ? subTurns.map((t) => t.text).join(' ')
+            : subUtterances.map((u) => u.text).join(' ');
+        final consistent = SectionCopy.resolveConsistent(
+          title: sec.title,
+          brief: sec.brief,
+          overview: sec.overview,
+          summary: sec.summary,
+          bodySeedText: bodySeed,
+          fallbackTitle: '阶段话题',
+          audioSource: sec.audioSource,
+          audioSourceReason: sec.audioSourceReason,
+        );
         final eventId = si == 0
             ? anchor.segment.id
             : '${anchor.segment.id}#t$si';
@@ -740,13 +746,9 @@ class SegmentProjection {
           index: anchor.segment.index + si,
           startAtMs: secStartMs,
           endAtMs: secEndMs,
-          title: sec.title.trim().isNotEmpty
-              ? sec.title.trim()
-              : (si == 0 && anchor.segment.title.trim().isNotEmpty
-                    ? anchor.segment.title
-                    : '话题 ${si + 1}'),
-          brief: resolvedBrief,
-          longText: resolvedLong,
+          title: consistent.title,
+          brief: consistent.brief,
+          longText: consistent.overview,
           speakerLabels: speakers,
           speakerCount: speakers.length,
           tags: sec.tags.isNotEmpty ? sec.tags : anchor.segment.tags,
@@ -758,10 +760,13 @@ class SegmentProjection {
             (c) => c.segment.polishStale || c.file.polishStale,
           ),
           fallback: effectiveChildren.any((c) => c.segment.fallback),
-          summary: sec.summary.trim().isNotEmpty ? sec.summary.trim() : resolvedBrief,
+          summary: consistent.summary,
           evidenceSliceIds: sec.evidenceSliceIds.isNotEmpty
               ? sec.evidenceSliceIds
               : sliceIds,
+          lowValue: sec.lowValue,
+          audioSource: consistent.audioSource,
+          audioSourceReason: consistent.audioSourceReason,
         );
         final secView = SegmentView(
           segment: secSeg,
@@ -839,40 +844,47 @@ class SegmentProjection {
       for (final c in group)
         if ((c.segment.mark ?? '').trim().isNotEmpty) c.segment.mark!.trim(),
     }.toList();
-    final resolvedTitle = singleTopic != null && singleTopic.title.trim().isNotEmpty
-        ? singleTopic.title.trim()
-        : _resolveCleanTitle(
-            group
-                .map((c) => c.segment.title.trim())
-                .firstWhere(
-                  (t) =>
-                      t.isNotEmpty &&
-                      !_legacyRawTitlePattern.hasMatch(t) &&
-                      isMeaningfulSpeechText(t),
-                  orElse: () => '',
-                ),
-            combinedTurns: combinedTurns,
-            combinedUtterances: combinedUtterances,
-          );
     final distinctBriefs = group
         .map((c) => c.segment.brief.trim())
         .where(
           (b) =>
               b.isNotEmpty &&
               isMeaningfulSpeechText(b) &&
-              !_legacyRawTitlePattern.hasMatch(b),
+              !_legacyRawTitlePattern.hasMatch(b) &&
+              !isNoiseOrFillerText(b),
         )
         .toSet()
         .toList();
-    final resolvedBrief =
-        singleTopic != null && singleTopic.brief.trim().isNotEmpty
+    final combinedSeedText = combinedTurns.isNotEmpty
+        ? combinedTurns.map((t) => t.text).join(' ')
+        : combinedUtterances.map((u) => u.text).join(' ');
+    final candidateTitle = singleTopic != null
+        ? singleTopic.title
+        : group
+              .map((c) => c.segment.title.trim())
+              .firstWhere(
+                (t) =>
+                    !isMeaninglessTitle(t) &&
+                    !_legacyRawTitlePattern.hasMatch(t),
+                orElse: () => '',
+              );
+    final candidateBrief = singleTopic != null && singleTopic.brief.trim().isNotEmpty
         ? singleTopic.brief.trim()
-        : (distinctBriefs.isEmpty
-              ? _fallbackBrief(combinedTurns, combinedUtterances)
-              : distinctBriefs.take(2).join('；'));
+        : distinctBriefs.take(2).join('；');
+    final consistent = SectionCopy.resolveConsistent(
+      title: candidateTitle,
+      brief: candidateBrief,
+      overview: singleTopic?.overview ?? '',
+      summary: singleTopic?.summary ?? '',
+      bodySeedText: combinedSeedText,
+      fallbackTitle: '录音片段',
+      audioSource: singleTopic?.audioSource ?? anchor.segment.audioSource,
+      audioSourceReason:
+          singleTopic?.audioSourceReason ?? anchor.segment.audioSourceReason,
+    );
     final distinctLongs = group
         .map((c) => c.segment.longText.trim())
-        .where((l) => l.isNotEmpty)
+        .where((l) => l.isNotEmpty && !isNoiseOrFillerText(l))
         .toSet()
         .toList();
     final mergedSeg = SegmentRecord(
@@ -881,9 +893,11 @@ class SegmentProjection {
       index: anchor.segment.index,
       startAtMs: startAtMs,
       endAtMs: endAtMs,
-      title: resolvedTitle,
-      brief: resolvedBrief,
-      longText: distinctLongs.join('\n'),
+      title: consistent.title,
+      brief: consistent.brief,
+      longText: distinctLongs.isNotEmpty
+          ? distinctLongs.join('\n')
+          : consistent.overview,
       speakerLabels: speakers,
       speakerCount: speakers.length,
       tags: singleTopic != null && singleTopic.tags.isNotEmpty
@@ -897,6 +911,10 @@ class SegmentProjection {
         (c) => c.segment.polishStale || c.file.polishStale,
       ),
       fallback: group.any((c) => c.segment.fallback),
+      summary: consistent.summary,
+      lowValue: singleTopic?.lowValue ?? group.every((c) => c.segment.lowValue),
+      audioSource: consistent.audioSource,
+      audioSourceReason: consistent.audioSourceReason,
     );
     final mergedView = SegmentView(
       segment: mergedSeg,
@@ -1042,6 +1060,8 @@ class SegmentProjection {
       String summary = '',
       List<String> evidenceSliceIds = const [],
       bool lowValue = false,
+      String audioSource = '',
+      String audioSourceReason = '',
       List<SegmentView>? extraChildren,
     }) {
       if (turns.isEmpty && utterances.isEmpty) return;
@@ -1074,30 +1094,20 @@ class SegmentProjection {
       final seedText = turns.isNotEmpty
           ? turns.map((t) => t.text).join(' ')
           : utterances.map((u) => u.text).join(' ');
-      final resolvedTitle =
-          (title.trim().isNotEmpty &&
-              !_legacyRawTitlePattern.hasMatch(title.trim()) &&
-              isMeaningfulSpeechText(title) &&
-              countMeaningfulChars(title) >= 2)
-          ? title.trim()
-          : buildReadableFallbackTitle(seedText, fallback: '阶段话题');
-      final preferredBrief = brief.trim().isNotEmpty ? brief.trim() : summary.trim();
-      final resolvedBrief =
-          (preferredBrief.isNotEmpty &&
-              isMeaningfulSpeechText(preferredBrief) &&
-              !_legacyRawTitlePattern.hasMatch(preferredBrief))
-          ? preferredBrief
-          : _truncateClean(seedText, 68);
-      final preferredOverview = overview.trim().isNotEmpty
-          ? overview.trim()
-          : (summary.trim().isNotEmpty ? summary.trim() : resolvedBrief);
-      final resolvedLong =
-          (preferredOverview.isNotEmpty && isMeaningfulSpeechText(preferredOverview))
-          ? preferredOverview
-          : resolvedBrief;
-      final resolvedSummary = summary.trim().isNotEmpty
-          ? summary.trim()
-          : resolvedBrief;
+      final consistent = SectionCopy.resolveConsistent(
+        title: title,
+        brief: brief,
+        overview: overview,
+        summary: summary,
+        bodySeedText: seedText,
+        fallbackTitle: '阶段话题',
+        audioSource: audioSource,
+        audioSourceReason: audioSourceReason,
+      );
+      final resolvedTitle = consistent.title;
+      final resolvedBrief = consistent.brief;
+      final resolvedLong = consistent.overview;
+      final resolvedSummary = consistent.summary;
 
       final eventId =
           explicitId ??
@@ -1139,6 +1149,8 @@ class SegmentProjection {
             ? evidenceSliceIds
             : {for (final u in utterances) u.sliceId}.toList(),
         lowValue: lowValue,
+        audioSource: consistent.audioSource,
+        audioSourceReason: consistent.audioSourceReason,
       );
       final secView = SegmentView(
         segment: secSeg,
@@ -1220,6 +1232,8 @@ class SegmentProjection {
         summary: sec.summary,
         evidenceSliceIds: sec.evidenceSliceIds,
         lowValue: sec.lowValue,
+        audioSource: sec.audioSource,
+        audioSourceReason: sec.audioSourceReason,
       );
     }
 
@@ -1385,33 +1399,6 @@ class SegmentProjection {
       }
     }
     return turns;
-  }
-
-  static String _resolveCleanTitle(
-    String candidate, {
-    required List<PolishedTurn> combinedTurns,
-    required List<RawUtterance> combinedUtterances,
-  }) {
-    final t = candidate.trim();
-    if (t.isNotEmpty &&
-        !_legacyRawTitlePattern.hasMatch(t) &&
-        isMeaningfulSpeechText(t)) {
-      return t;
-    }
-    final seed = combinedTurns.isNotEmpty
-        ? combinedTurns.map((e) => e.text).join(' ')
-        : combinedUtterances.map((e) => e.text).join(' ');
-    return buildReadableFallbackTitle(seed, fallback: '录音片段');
-  }
-
-  static String _fallbackBrief(
-    List<PolishedTurn> turns,
-    List<RawUtterance> utterances,
-  ) {
-    final seed = turns.isNotEmpty
-        ? turns.map((t) => t.text).join('；')
-        : utterances.map((u) => u.text).join('；');
-    return seed.trim().isEmpty ? '尚无摘要' : _truncateClean(seed, 68);
   }
 
   static String _truncateClean(String text, int maxLen) {
@@ -1587,39 +1574,40 @@ class SegmentProjection {
     final note = segment.status == SegmentStatus.live ? '正在整理这段录音' : null;
 
     final rawTitle = segment.title.trim();
-    final isSilentOrLegacyTitle =
-        isReadySilent &&
-        (rawTitle.isEmpty || _legacyRawTitlePattern.hasMatch(rawTitle));
-    final isNonSilentLegacyTitle =
-        !isReadySilent &&
-        (rawTitle.isEmpty ||
-            _legacyRawTitlePattern.hasMatch(rawTitle) ||
-            !isMeaningfulSpeechText(rawTitle));
-    final fallbackSeedText = dialog.isNotEmpty
-        ? dialog.map((t) => t.text).join(' ')
-        : raw.map((t) => t.text).join(' ');
-    final resolvedTitle = isSilentOrLegacyTitle
-        ? '未识别到语音'
-        : (isNonSilentLegacyTitle
-              ? buildReadableFallbackTitle(
-                  fallbackSeedText,
-                  fallback: '录音片段',
-                )
-              : rawTitle);
     final rawBrief = segment.brief.trim();
     final rawSummary = segment.summary.trim();
     final preferredBrief = rawBrief.isNotEmpty ? rawBrief : rawSummary;
+    final hasValidBrief =
+        preferredBrief.isNotEmpty &&
+        isMeaningfulSpeechText(preferredBrief) &&
+        !_legacyRawTitlePattern.hasMatch(preferredBrief) &&
+        !isNoiseOrFillerText(preferredBrief);
+    final isSilentOrLegacyTitle =
+        isReadySilent &&
+        (rawTitle.isEmpty || _legacyRawTitlePattern.hasMatch(rawTitle));
+    final isNonSilentInvalidTitle =
+        !isReadySilent &&
+        (isMeaninglessTitle(rawTitle) || _legacyRawTitlePattern.hasMatch(rawTitle));
+    final fallbackSeedText = dialog.isNotEmpty
+        ? dialog.map((t) => t.text).join(' ')
+        : raw.map((t) => t.text).join(' ');
     final brief = isReadySilent
         ? '这段时间没有识别到人声，原始录音仍保留在本机。'
-        : (preferredBrief.isNotEmpty &&
-                  isMeaningfulSpeechText(preferredBrief) &&
-                  !_legacyRawTitlePattern.hasMatch(preferredBrief))
+        : hasValidBrief
             ? preferredBrief
             : segment.status == SegmentStatus.live
                 ? '正在整理这段对话…'
                 : (fallbackSeedText.trim().isNotEmpty
                       ? _truncateClean(fallbackSeedText, 68)
                       : '尚无摘要');
+    final resolvedTitle = isSilentOrLegacyTitle
+        ? '未识别到语音'
+        : (isNonSilentInvalidTitle
+              ? buildReadableFallbackTitle(
+                  hasValidBrief ? preferredBrief : fallbackSeedText,
+                  fallback: '录音片段',
+                )
+              : rawTitle);
     final rawLong = segment.longText.trim();
     final longText = isReadySilent
         ? '这段时间没有识别到人声，原始录音仍保留在本机，可在详情「原始数据」回听。'
@@ -1628,6 +1616,23 @@ class SegmentProjection {
                   !_legacyRawTitlePattern.hasMatch(rawLong))
             ? rawLong
             : dialog.map((t) => t.text).join('\n');
+
+    var resolvedAudioSource = segment.audioSource.trim();
+    var resolvedAudioSourceReason = segment.audioSourceReason.trim();
+    if (resolvedAudioSource.isEmpty &&
+        !isReadySilent &&
+        !isExternal &&
+        fallbackSeedText.trim().isNotEmpty) {
+      final detected = AudioSourceClassifier.classify(
+        text: fallbackSeedText,
+        speakers: segment.speakerLabels,
+        turnCount: dialog.isNotEmpty ? dialog.length : raw.length,
+      );
+      resolvedAudioSource = detected.audioSource;
+      if (resolvedAudioSourceReason.isEmpty) {
+        resolvedAudioSourceReason = detected.reason;
+      }
+    }
 
     return RecordEvent(
       id: segment.id,
@@ -1655,6 +1660,12 @@ class SegmentProjection {
       sourceLane: file.resolvedSourceLane.code,
       sourceDeviceLabel: file.resolvedSourceDeviceLabel,
       forkGroupId: forkGroupId,
+      audioSource: resolvedAudioSource.isEmpty
+          ? AudioSourceKind.conversation
+          : AudioSourceKind.normalize(resolvedAudioSource),
+      audioSourceReason: resolvedAudioSourceReason.isEmpty
+          ? null
+          : resolvedAudioSourceReason,
     );
   }
 

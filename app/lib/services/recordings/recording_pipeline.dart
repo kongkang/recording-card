@@ -23,8 +23,10 @@ import '../../core/store/settings_store.dart';
 import '../../core/store/voiceprint_library_store.dart';
 import '../audio/live_audio_recorder.dart';
 import '../polish/slice_polish_service.dart';
+import '../segment/audio_source_classifier.dart';
 import '../segment/fast_topic_segment_agent.dart';
 import '../segment/rolling_clean_segment_service.dart';
+import '../segment/section_copy.dart';
 import '../segment/segment_build_service.dart';
 import '../transcribe/local_asr_service.dart';
 import '../transcribe/slice_planner.dart';
@@ -224,7 +226,7 @@ class RecordingPipeline {
         final hasSpeech = cleanUtterances.isNotEmpty || cleanTurns.isNotEmpty;
         final badTitle =
             legacyTitlePattern.hasMatch(seg.title.trim()) ||
-            !isMeaningfulSpeechText(seg.title);
+            isMeaninglessTitle(seg.title);
         final badBrief =
             !isMeaningfulSpeechText(seg.brief) ||
             legacyTitlePattern.hasMatch(seg.brief.trim());
@@ -263,15 +265,29 @@ class RecordingPipeline {
 
         if (hasSpeech && (badTitle || badBrief || badLong)) {
           changed = true;
-          final seedText = cleanTurns.isNotEmpty
-              ? cleanTurns.map((t) => t.text.trim()).join(' ')
-              : cleanUtterances.map((u) => u.text.trim()).join(' ');
-          final fallbackBrief = seedText.length <= 68
-              ? seedText
-              : '${seedText.substring(0, 68)}…';
-          final fallbackLong = seedText.length <= 120
-              ? seedText
-              : '${seedText.substring(0, 120)}…';
+          final substantiveTurns = cleanTurns
+              .where((t) => !isNoiseOrFillerText(t.text))
+              .toList();
+          final substantiveUts = cleanUtterances
+              .where((u) => !isNoiseOrFillerText(u.text))
+              .toList();
+          final seedText = substantiveTurns.isNotEmpty
+              ? substantiveTurns.map((t) => t.text.trim()).join(' ')
+              : (substantiveUts.isNotEmpty
+                    ? substantiveUts.map((u) => u.text.trim()).join(' ')
+                    : (cleanTurns.isNotEmpty
+                          ? cleanTurns.map((t) => t.text.trim()).join(' ')
+                          : cleanUtterances.map((u) => u.text.trim()).join(' ')));
+          final consistent = SectionCopy.resolveConsistent(
+            title: badTitle ? '' : seg.title,
+            brief: badBrief ? '' : seg.brief,
+            overview: badLong ? '' : seg.longText,
+            summary: seg.summary,
+            bodySeedText: seedText,
+            fallbackTitle: '语音片段',
+            audioSource: seg.audioSource,
+            audioSourceReason: seg.audioSourceReason,
+          );
           nextSegments.add(
             SegmentRecord(
               id: seg.id,
@@ -279,11 +295,9 @@ class RecordingPipeline {
               index: seg.index,
               startAtMs: seg.startAtMs,
               endAtMs: seg.endAtMs,
-              title: badTitle
-                  ? buildReadableFallbackTitle(seedText, fallback: '语音片段')
-                  : seg.title,
-              brief: badBrief ? fallbackBrief : seg.brief,
-              longText: badLong ? fallbackLong : seg.longText,
+              title: consistent.title,
+              brief: consistent.brief,
+              longText: consistent.overview,
               speakerLabels: seg.speakerLabels,
               speakerCount: seg.speakerCount,
               tags: seg.tags,
@@ -293,6 +307,11 @@ class RecordingPipeline {
               mark: seg.mark,
               polishStale: seg.polishStale,
               fallback: seg.fallback,
+              summary: consistent.summary,
+              evidenceSliceIds: seg.evidenceSliceIds,
+              lowValue: seg.lowValue,
+              audioSource: consistent.audioSource,
+              audioSourceReason: consistent.audioSourceReason,
             ),
           );
           continue;
@@ -978,24 +997,33 @@ class RecordingPipeline {
     final cleanTexts = <String>[];
     for (final u in utterances) {
       final clean = cleanSpokenFillers(u.text);
-      if (clean.isNotEmpty && isMeaningfulSpeechText(clean)) {
+      if (clean.isNotEmpty &&
+          isMeaningfulSpeechText(clean) &&
+          !isNoiseOrFillerText(clean)) {
         cleanTexts.add(clean);
       }
     }
     if (cleanTexts.isEmpty) {
-      return SegmentRecord(
-        id: 'seg-${file.id}-0',
-        sessionId: file.session,
-        index: slice.sliceIndex,
-        startAtMs: startAtMs,
-        endAtMs: endAtMs,
-        title: '未识别到语音',
-        brief: '本段未检测到有效人声，原始录音已保存在本机。',
-        longText: '本段未检测到有效人声，原始录音已保存在本机，可在详情「原始数据」回听。',
-        status: SegmentStatus.closed,
-        sliceIds: sliceIds,
-        mark: resolvedMark,
-      );
+      final fallbackRaw = [
+        for (final u in utterances)
+          if (cleanSpokenFillers(u.text).isNotEmpty) cleanSpokenFillers(u.text),
+      ];
+      if (fallbackRaw.isEmpty) {
+        return SegmentRecord(
+          id: 'seg-${file.id}-0',
+          sessionId: file.session,
+          index: slice.sliceIndex,
+          startAtMs: startAtMs,
+          endAtMs: endAtMs,
+          title: '未识别到语音',
+          brief: '本段未检测到有效人声，原始录音已保存在本机。',
+          longText: '本段未检测到有效人声，原始录音已保存在本机，可在详情「原始数据」回听。',
+          status: SegmentStatus.closed,
+          sliceIds: sliceIds,
+          mark: resolvedMark,
+        );
+      }
+      cleanTexts.addAll(fallbackRaw);
     }
 
     var mergedParagraph = '';
@@ -1004,16 +1032,21 @@ class RecordingPipeline {
           ? line
           : joinPolishedUtterances(mergedParagraph, line);
     }
-    final longText = mergedParagraph.length <= 120
-        ? mergedParagraph
-        : '${mergedParagraph.substring(0, 120)}…';
-    final title = buildReadableFallbackTitle(
-      mergedParagraph,
-      fallback: '语音片段',
+    final detectedMedia = AudioSourceClassifier.classify(
+      text: mergedParagraph,
+      speakers: speakers.toList(),
+      turnCount: utterances.length,
     );
-    final brief = mergedParagraph.length <= 68
-        ? mergedParagraph
-        : '${mergedParagraph.substring(0, 68)}…';
+    final consistent = SectionCopy.resolveConsistent(
+      title: '',
+      brief: '',
+      overview: '',
+      summary: '',
+      bodySeedText: mergedParagraph,
+      fallbackTitle: '语音片段',
+      audioSource: detectedMedia.audioSource,
+      audioSourceReason: detectedMedia.reason,
+    );
 
     return SegmentRecord(
       id: 'seg-${file.id}-0',
@@ -1021,14 +1054,18 @@ class RecordingPipeline {
       index: slice.sliceIndex,
       startAtMs: startAtMs,
       endAtMs: endAtMs,
-      title: title,
-      brief: brief,
-      longText: longText,
+      title: consistent.title,
+      brief: consistent.brief,
+      longText: consistent.overview,
       speakerLabels: speakers.toList()..sort(),
       speakerCount: speakers.length,
       status: SegmentStatus.closed,
       sliceIds: sliceIds,
       mark: resolvedMark,
+      summary: consistent.summary,
+      lowValue: isNoiseOrFillerText(mergedParagraph),
+      audioSource: consistent.audioSource,
+      audioSourceReason: consistent.audioSourceReason,
     );
   }
 
@@ -2143,12 +2180,21 @@ class RecordingPipeline {
           ? file.startAtMs +
                 (file.durationMs > 0 ? file.durationMs : group.last.endMs)
           : file.startAtMs + group.last.endMs;
-      final brief = mergedText.length <= 68
-          ? mergedText
-          : '${mergedText.substring(0, 68)}…';
-      final longText = mergedText.length <= 120
-          ? mergedText
-          : '${mergedText.substring(0, 120)}…';
+      final detectedMedia = AudioSourceClassifier.classify(
+        text: mergedText,
+        speakers: speakers,
+        turnCount: group.length,
+      );
+      final consistent = SectionCopy.resolveConsistent(
+        title: '',
+        brief: '',
+        overview: '',
+        summary: '',
+        bodySeedText: mergedText,
+        fallbackTitle: '语音片段',
+        audioSource: detectedMedia.audioSource,
+        audioSourceReason: detectedMedia.reason,
+      );
       out.add(
         SegmentRecord(
           id: 'seg-${file.id}-$gi',
@@ -2156,9 +2202,9 @@ class RecordingPipeline {
           index: gi,
           startAtMs: segStart,
           endAtMs: segEnd > segStart ? segEnd : segStart + 1000,
-          title: buildReadableFallbackTitle(mergedText, fallback: '语音片段'),
-          brief: brief,
-          longText: longText,
+          title: consistent.title,
+          brief: consistent.brief,
+          longText: consistent.overview,
           speakerLabels: speakers,
           speakerCount: speakers.length,
           status: SegmentStatus.closed,
@@ -2166,6 +2212,10 @@ class RecordingPipeline {
               ? sliceIds
               : [for (final s in file.slices) s.id],
           fallback: true,
+          summary: consistent.summary,
+          lowValue: isNoiseOrFillerText(mergedText),
+          audioSource: consistent.audioSource,
+          audioSourceReason: consistent.audioSourceReason,
         ),
       );
     }

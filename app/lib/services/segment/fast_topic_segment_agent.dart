@@ -13,6 +13,7 @@ import 'dart:io';
 
 import '../../core/models/recording.dart';
 import '../analysis/chat_completion.dart';
+import 'audio_source_classifier.dart';
 import 'section_copy.dart';
 
 class TopicParagraph {
@@ -76,6 +77,8 @@ class TopicSectionOverride {
     this.endAtMs = 0,
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.audioSource = '',
+    this.audioSourceReason = '',
   });
 
   final String title;
@@ -91,6 +94,8 @@ class TopicSectionOverride {
   final int endAtMs;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final String audioSource;
+  final String audioSourceReason;
 
   TopicSectionOverride copyWith({
     String? title,
@@ -106,6 +111,8 @@ class TopicSectionOverride {
     int? endAtMs,
     List<String>? evidenceSliceIds,
     bool? lowValue,
+    String? audioSource,
+    String? audioSourceReason,
   }) => TopicSectionOverride(
     title: title ?? this.title,
     brief: brief ?? this.brief,
@@ -120,6 +127,8 @@ class TopicSectionOverride {
     endAtMs: endAtMs ?? this.endAtMs,
     evidenceSliceIds: evidenceSliceIds ?? this.evidenceSliceIds,
     lowValue: lowValue ?? this.lowValue,
+    audioSource: audioSource ?? this.audioSource,
+    audioSourceReason: audioSourceReason ?? this.audioSourceReason,
   );
 
   Map<String, dynamic> toJson() => {
@@ -136,6 +145,10 @@ class TopicSectionOverride {
     if (endAtMs > 0) 'ea': endAtMs,
     if (evidenceSliceIds.isNotEmpty) 'ev': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (audioSource.trim().isNotEmpty &&
+        AudioSourceKind.normalize(audioSource) != AudioSourceKind.conversation)
+      'as': AudioSourceKind.normalize(audioSource),
+    if (audioSourceReason.trim().isNotEmpty) 'asr': audioSourceReason.trim(),
   };
 
   factory TopicSectionOverride.fromJson(Map<String, dynamic> j) =>
@@ -158,6 +171,10 @@ class TopicSectionOverride {
           for (final s in (j['ev'] as List? ?? const [])) '$s',
         ],
         lowValue: j['lv'] == true,
+        audioSource: '${j['as'] ?? ''}'.trim().isEmpty
+            ? ''
+            : AudioSourceKind.normalize('${j['as'] ?? ''}'),
+        audioSourceReason: '${j['asr'] ?? ''}'.trim(),
       );
 }
 
@@ -827,10 +844,11 @@ class FastTopicSegmentAgent {
           role: 'system',
           content:
               '你是录音话题分段助手。给定一段按时间编号 [0..N-1] 的连续对话，'
-              '按语义话题切分成 1 到多个连续不重叠的话题段。'
-              '按内容或时间事件切段，不要按逐词逐句或原始短切片切碎。'
-              '严格输出 JSON：{"sections":[{"title":"简短标题","brief":"一两句概述",'
-              '"summary":"卡片摘要","startTurn":0,"endTurn":2,"tags":["关键词"]}]}。'
+              '按语义话题、场景切换与音源类型切分成 1 到多个连续不重叠的话题段。'
+              '同一议题内部连续表达不要按逐词逐句或短切片切碎；但当发生明显项目/任务切换、接挂电话，或真实对话与短视频/抖音/视频号外放切换时，必须拆分为独立段落，并在媒体外放段标注 "audioSource":"media" 与简短 "audioSourceReason"（否则为 "conversation"，不确定标 "uncertain"）。'
+              '严格输出 JSON：{"sections":[{"title":"6-18字明确标题","brief":"一两句概述",'
+              '"summary":"卡片摘要","audioSource":"conversation","audioSourceReason":"","startTurn":0,"endTurn":2,"tags":["关键词"]}]}。'
+              '严禁使用「嗯，好的」「好的」「可以」「行」「Yeah」「Okay」等口水/应答作 title，title 必须与 brief/summary 严格描述同一核心内容；'
               'summary 可与 brief 相同；若只给 summary，将用作 brief。'
               '所有下标必须连续覆盖 0 到最后一条，不遗漏也不越界，不编造对话中不存在的事实。',
         ),
@@ -843,10 +861,14 @@ class FastTopicSegmentAgent {
       temperature: 0.1,
       maxTokens: 1024,
     );
-    return _parseSections(raw, run.turns.length);
+    return _parseSections(raw, run.turns);
   }
 
-  static List<TopicSectionOverride> _parseSections(String raw, int turnCount) {
+  static List<TopicSectionOverride> _parseSections(
+    String raw,
+    List<_TurnItem> turns,
+  ) {
+    final turnCount = turns.length;
     if (turnCount <= 0) return const [];
     final jsonText = _extractJsonObject(raw);
     if (jsonText == null) return const [];
@@ -855,12 +877,17 @@ class FastTopicSegmentAgent {
     final list = decoded['sections'];
     if (list is! List || list.isEmpty) return const [];
 
-    final parsed = <TopicSectionOverride>[];
+    final rawItems = <({
+      SectionCopy copy,
+      int start,
+      int end,
+      List<String> tags,
+      List<String> evidenceSliceIds,
+      bool lowValue,
+    })>[];
     for (final item in list) {
       if (item is! Map<String, dynamic>) continue;
       final copy = SectionCopy.fromModel(item);
-      final title = copy.title;
-      final brief = copy.brief;
       final s = ((item['startTurn'] as num?)?.toInt() ?? 0).clamp(
         0,
         turnCount - 1,
@@ -873,42 +900,69 @@ class FastTopicSegmentAgent {
         for (final tg in (item['tags'] as List? ?? const []))
           if ('$tg'.trim().isNotEmpty) '$tg'.trim(),
       ];
-      parsed.add(
-        TopicSectionOverride(
-          title: title.isEmpty ? '话题 ${parsed.length + 1}' : title,
-          brief: brief,
-          overview: copy.overview,
-          summary: copy.summary,
-          startTurnIndex: s,
-          endTurnIndex: e,
-          tags: tags,
-        ),
-      );
+      rawItems.add((
+        copy: copy,
+        start: s,
+        end: e,
+        tags: tags,
+        evidenceSliceIds: SectionCopy.evidenceSliceIds(item),
+        lowValue: item['lv'] == true || item['lowValue'] == true,
+      ));
     }
-    if (parsed.isEmpty) return const [];
-    parsed.sort((a, b) => a.startTurnIndex.compareTo(b.startTurnIndex));
+    if (rawItems.isEmpty) return const [];
+    rawItems.sort((a, b) => a.start.compareTo(b.start));
 
-    // 规范化为严格连续覆盖 [0 .. turnCount - 1]
+    // 规范化为严格连续覆盖 [0 .. turnCount - 1]，再基于对应区间原文统一修复标题与摘要一致性
     final normalized = <TopicSectionOverride>[];
     var cursor = 0;
-    for (var i = 0; i < parsed.length; i++) {
+    for (var i = 0; i < rawItems.length; i++) {
       if (cursor >= turnCount) break;
-      final cur = parsed[i];
+      final cur = rawItems[i];
       final start = cursor;
-      final isLast = i == parsed.length - 1;
-      var end = isLast ? turnCount - 1 : cur.endTurnIndex;
+      final isLast = i == rawItems.length - 1;
+      var end = isLast ? turnCount - 1 : cur.end;
       if (end < start) end = start;
       if (end >= turnCount) end = turnCount - 1;
+
+      final spanTurns = turns.sublist(start, end + 1);
+      final bodySeed = spanTurns
+          .map((t) => t.text.trim())
+          .where((t) => t.isNotEmpty)
+          .join(' ');
+      final consistent = SectionCopy.resolveConsistent(
+        title: cur.copy.title,
+        brief: cur.copy.brief,
+        overview: cur.copy.overview,
+        summary: cur.copy.summary,
+        bodySeedText: bodySeed,
+        fallbackTitle: '阶段话题',
+        audioSource: cur.copy.audioSource,
+        audioSourceReason: cur.copy.audioSourceReason,
+      );
+      final detectedMedia = consistent.audioSource.isNotEmpty
+          ? (
+              audioSource: consistent.audioSource,
+              reason: consistent.audioSourceReason,
+            )
+          : AudioSourceClassifier.classify(
+              text: bodySeed,
+              speakers: [for (final t in spanTurns) t.speaker],
+              turnCount: spanTurns.length,
+            );
+
       normalized.add(
         TopicSectionOverride(
-          title: cur.title,
-          brief: cur.brief,
-          overview: cur.overview,
-          summary: cur.summary,
+          title: consistent.title,
+          brief: consistent.brief,
+          overview: consistent.overview,
+          summary: consistent.summary,
           startTurnIndex: start,
           endTurnIndex: end,
           tags: cur.tags,
           evidenceSliceIds: cur.evidenceSliceIds,
+          lowValue: cur.lowValue,
+          audioSource: detectedMedia.audioSource,
+          audioSourceReason: detectedMedia.reason,
         ),
       );
       cursor = end + 1;

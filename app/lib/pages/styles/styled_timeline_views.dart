@@ -1083,6 +1083,7 @@ class _BraunFieldHome extends StatelessWidget {
                             color: Color(0xFFB83200),
                           ),
                         ),
+                      if (ev.isSuspectedMedia) _MediaSourcePill(eventId: ev.id),
                     ],
                   ),
                 ],
@@ -1689,6 +1690,10 @@ class _ChronosHome extends StatelessWidget {
                                       ),
                                     ),
                                   ],
+                                  if (ev.isSuspectedMedia) ...[
+                                    const SizedBox(height: 5),
+                                    _MediaSourcePill(eventId: ev.id),
+                                  ],
                                 ],
                               ),
                             ),
@@ -2146,6 +2151,7 @@ class _FolioHome extends StatelessWidget {
                             color: Color(0xFFA62B21),
                           ),
                         ),
+                      if (ev.isSuspectedMedia) _MediaSourcePill(eventId: ev.id),
                     ],
                   ),
                 ],
@@ -2549,6 +2555,8 @@ class _NocturneHome extends StatelessWidget {
                                 color: Color(0xFFFBBF24),
                               ),
                             ),
+                          if (ev.isSuspectedMedia)
+                            _MediaSourcePill(eventId: ev.id, dark: true),
                         ],
                       ),
                     ],
@@ -2987,6 +2995,8 @@ class _AirHome extends StatelessWidget {
                                 color: Color(0xFFC9412C),
                               ),
                             ),
+                          if (ev.isSuspectedMedia)
+                            _MediaSourcePill(eventId: ev.id),
                         ],
                       ),
                     ],
@@ -3005,6 +3015,44 @@ class _AirHome extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _MediaSourcePill extends StatelessWidget {
+  const _MediaSourcePill({required this.eventId, this.dark = false});
+
+  final String eventId;
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = dark ? const Color(0xFFC4B5FD) : const Color(0xFF5B4DA8);
+    return Container(
+      key: Key('ev-source-badge-$eventId'),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF252438) : const Color(0xFFF3F1FB),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: dark ? const Color(0xFF3E3B61) : const Color(0xFFDAD5F2),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.smart_display_outlined, size: 11, color: fg),
+          const SizedBox(width: 3),
+          Text(
+            '疑似视频/媒体',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+        ],
       ),
     );
   }

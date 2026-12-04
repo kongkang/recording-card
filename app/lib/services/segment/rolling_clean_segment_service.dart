@@ -23,6 +23,7 @@ import '../recordings/segment_projection.dart';
 import '../recordings/speaker_profile_store.dart';
 import '../transcribe/utterance_builder.dart';
 import '../voiceprint/joint_speaker_resolver.dart';
+import 'audio_source_classifier.dart';
 import 'fast_topic_segment_agent.dart';
 import 'section_copy.dart';
 
@@ -76,6 +77,8 @@ class _ParsedRollingSection {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.audioSource = '',
+    this.audioSourceReason = '',
   });
 
   final bool continuesPrevious;
@@ -88,6 +91,8 @@ class _ParsedRollingSection {
   final List<_ParsedParagraph> paragraphs;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final String audioSource;
+  final String audioSourceReason;
 }
 
 class _ParsedParagraph {
@@ -545,11 +550,17 @@ class RollingCleanSegmentService {
     final labels = <String>{for (final u in units) u.speaker}.toList()..sort();
     final pairwiseSimilarities = <Map<String, Object?>>[];
     final weakHints = <Map<String, String>>[];
+    final clusterVectors = <String, List<double>>{};
 
     try {
       final root = await _resolveRoot();
       final profileSet = await SpeakerProfileStore(root: root).load(sessionId);
       final profiles = profileSet.profiles;
+      for (final p in profiles) {
+        if (p.centroid.isNotEmpty) {
+          clusterVectors['说话人 ${p.index + 1}'] = p.centroid;
+        }
+      }
       for (var i = 0; i < profiles.length; i++) {
         for (var j = i + 1; j < profiles.length; j++) {
           final a = profiles[i];
@@ -573,18 +584,83 @@ class RollingCleanSegmentService {
 
     final vp = _voiceprintStore;
     var rosterNames = const <String>[];
+    final selfSlots = <String>{};
+    final knownSlots = <String>{};
+    final selfNames = <String>{
+      VoiceprintLibraryStore.selfDefaultName,
+      if ((vp?.selfProfile?.name ?? '').trim().isNotEmpty)
+        vp!.selfProfile!.name.trim(),
+    };
+
     if (vp != null) {
+      rosterNames = vp.preferredRosterNames(limit: 12);
+      final knownSet = rosterNames.toSet();
+      final selfSamples = vp.selfProfile?.samples ?? const <VoiceSampleRecord>[];
       for (final slot in labels) {
         final hint = vp.fuzzyHintFor(session: sessionId, speakerSlot: slot);
         if (hint != null && hint.trim().isNotEmpty) {
-          weakHints.add({'slot': slot, 'candidateName': hint.trim()});
+          final cleanHint = hint.trim();
+          weakHints.add({'slot': slot, 'candidateName': cleanHint});
+          knownSlots.add(slot);
+          if (selfNames.contains(cleanHint)) selfSlots.add(slot);
+        }
+        if (selfNames.contains(slot)) {
+          selfSlots.add(slot);
+          knownSlots.add(slot);
+        }
+        if (knownSet.contains(slot)) {
+          knownSlots.add(slot);
+        }
+        final vec = clusterVectors[slot];
+        if (vec != null && vec.isNotEmpty && selfSamples.isNotEmpty) {
+          for (final sample in selfSamples) {
+            if (sample.embedding.isEmpty) continue;
+            final sim = VoiceprintLibraryStore.cosineSimilarity(
+              vec,
+              sample.embedding,
+            );
+            if (sim >= 0.72) {
+              selfSlots.add(slot);
+              knownSlots.add(slot);
+              break;
+            }
+          }
         }
       }
-      rosterNames = vp.preferredRosterNames(limit: 12);
+    }
+
+    // 按说话人汇总纯标量统计（绝不上传任何原始浮点声纹向量）
+    final speakerStats = <Map<String, Object?>>[];
+    for (final label in labels) {
+      final spkUnits = [
+        for (final u in units)
+          if (u.speaker == label) u,
+      ];
+      if (spkUnits.isEmpty) continue;
+      var totalDurMs = 0;
+      var totalChars = 0;
+      for (final u in spkUnits) {
+        final d = (u.absEndMs - u.absStartMs).clamp(200, 3600000);
+        totalDurMs += d;
+        totalChars += countMeaningfulChars(u.utterance.text);
+      }
+      final totalSec = totalDurMs / 1000.0;
+      final avgSec = totalSec / spkUnits.length;
+      final cps = totalSec > 0 ? totalChars / totalSec : 0.0;
+      speakerStats.add({
+        'speaker': label,
+        'utteranceCount': spkUnits.length,
+        'totalDurationSec': double.parse(totalSec.toStringAsFixed(1)),
+        'avgDurationSec': double.parse(avgSec.toStringAsFixed(1)),
+        'charsPerSec': double.parse(cps.toStringAsFixed(1)),
+        'isUserSelf': selfSlots.contains(label),
+        'isKnownRoster': knownSlots.contains(label),
+      });
     }
 
     return {
       'observed_speakers': labels,
+      if (speakerStats.isNotEmpty) 'speaker_stats': speakerStats,
       if (pairwiseSimilarities.isNotEmpty)
         'cluster_similarities': pairwiseSimilarities,
       if (weakHints.isNotEmpty) 'voiceprint_weak_hints': weakHints,
@@ -683,6 +759,9 @@ class RollingCleanSegmentService {
         'brief': lastSec.brief,
         'overview': lastSec.overview,
         'summary': lastSec.summary.isNotEmpty ? lastSec.summary : lastSec.brief,
+        'audioSource': lastSec.audioSource.isEmpty
+            ? AudioSourceKind.conversation
+            : lastSec.audioSource,
       },
       'overlapMode': _overlapMode,
       'tailParagraphs': [
@@ -698,46 +777,48 @@ class RollingCleanSegmentService {
     final skills = _agentConfig?.enabledSkillRules ?? const <String>[];
     final buf = StringBuffer()
       ..writeln(
-        '你是录音语义清洗与主题整理专家。输入是一段连续语音识别原文列表 utterances（按时间顺序编号 u=0..N-1），'
-        '以及上一轮已整理尾部上下文 previous_organized_context 和声纹聚类辅助信息 speaker_voiceprint_context。',
+        '你是录音语义清洗、话题拆分与音源判别专家。输入是一段按时间顺序编号 [u=0..N-1] 的连续语音识别原文 utterances，'
+        '以及上一轮已整理尾部上下文 previous_organized_context 和标量声纹辅助信息 speaker_voiceprint_context。',
       )
       ..writeln()
       ..writeln('核心任务：')
       ..writeln(
-        '1. **无内容和短内容不要成卡**：没有识别出语音、只有标点，或去掉「嗯啊呃哎哦」后不足 5 个字且没有独立事实的片段，不要输出 section。'
-        '能并进前后相邻、已经有完整内容的话题就并进去，只保留新增事实；并不进去就整段省略。'
-        '禁止用「未识别到语音」「现在」「哎」「好」「我」这类碎片当标题或单独卡片。',
+        '1. **彻底过滤噪音与无实质口水**：音频中常见的静音幻觉（如孤立的 `.` / `。` / `Yeah.` / `I.` / `The.` / `Okay.` / `그.` / `응.` / `아.`）'
+        '以及去掉语气词后不足 5 字且无独立事实的纯应答碎语（如「嗯，好的」「好的」「可以」「行」「对对对」「拜拜」「喂你好」「我看看」），'
+        '能顺滑并入相邻主话题时只保留必要语义、禁止单独成卡；无法并入则设 `lowValue: true` 或省略段落。'
+        '【硬性红线】严禁将「嗯，好的」「好的」「可以」「行」「Yeah」「Okay」「喂」「未识别到语音」「实时切片 #1」或任何单字当作卡片标题！',
       )
       ..writeln(
-        '2. **语义 + 声纹联合说话人分析**：结合 `speaker`、置信度 `spkConf`、`cluster_similarities`（簇间声纹相似度）以及上下文语义连贯性判断。'
-        '当某句标签为「未区分」或 `spkConf < 0.65`、或簇间相似度较高而该句语义明显属于同一人接续表达（或明确一问一答轮换）时，请主动纠正为最合理的说话人标签；无法确定则保留「未区分」，严禁凭空捏造陌生人名。',
+        '2. **声纹 + 上下文联合分析（说话人与音源类型 `audioSource`）**：\n'
+        '   - **说话人纠偏**：结合 `speaker`、`spkConf`、`cluster_similarities`、`speaker_stats` 及一问一答上下文纠偏低置信度或「未区分」标签；无法确定保持「未区分」，严禁捏造陌生人名。\n'
+        '   - **音源类型判定 (`audioSource`: `"conversation"` | `"media"` | `"uncertain"`)**：结合 `speaker_voiceprint_context`（如 `isUserSelf` 是否本人、`isKnownRoster` 是否熟人、是否突然出现陌生连续单口高语速 `charsPerSec`）与上下文内容综合推理：\n'
+        '     * 满足以下特征时判为 `"media"`，并用 8~16 字给出 `"audioSourceReason"`（如 `"短视频解说与关注引导"`）：① 出现短视频/抖音/视频号/播客常见开场钩子、频道自报或互动引导词（如「关注我」「点赞收藏」「一键三连」「评论区」「点击下方」「小黄车」「本期视频」「下期见」「据视频介绍」「这里是XX情报局」「给大家介绍这款」「家人们」「看完我的解读」「没想到有人直接把…」）；② 持续第三人称科普/资讯/带货/剧情旁白且无本人（`isUserSelf=true`）应答与现场问答交互；③ 短时间（15~60 秒）内无过渡连续跳跃多个毫不相干的科普/广告/剧情段（典型刷视频滑动）。\n'
+        '     * 【反例保护】若内容明显是现场对话或口述指令（即使谈及「视频」二字，如“我想做一个视频演示”“开放订阅里有视频生成”“喂老板你好”“咱俩沟通脱节”），一律判为 `"conversation"`！无法判断时标 `"uncertain"`，绝不武断断言。',
       )
       ..writeln(
-        '3. **按说话人与语义合并成完整自然段**：同一说话人连续发表的完整意思必须合并润色为通顺的书面/口语自然段（`paragraphs`），去掉「嗯啊呃」口水词与卡顿重复，修正明显同音错字，不要按短切片时间戳切碎。',
+        '3. **精准话题拆分与沉浸式大时段活动归拢（严禁把短视频并入工作卡）**：\n'
+        '   - **沉浸式大时段归拢（应当合并）**：同一议题/同一通电话/同一次持续开发或会议内部的短暂思考停顿、同人连续发言跨切片续说（跨批设 `continuesPrevious=true`），或在主议题中间穿插仅 1 句顺口生活插话后立刻回到原议题。\n'
+        '   - **必须拆分为不同 section 的边界**：\n'
+        '     a) **主题/项目切换**：即使说话人相同、停顿只有 10~40 秒，只要明显结束上一项需求并转入另一独立产品/任务（例如从“蓝牙断连本机兜底需求”转向“输入法胶囊窗口提示需求”，或从“网站版权修改”转向“接电话谈 RPA+Computer Use 架构”），必须拆为独立卡片；\n'
+        '     b) **通话/会议起止**：接听来电、挂断告别转入独白总结、宣布开会等状态转换点必须拆分；\n'
+        '     c) **音源切换（真实对话 ↔ 短视频/媒体外放）**：**绝对禁止**将刷抖音/视频号听到的声音吸纳合并进相邻的真实对话或工作卡！必须单独拆分成 `audioSource: "media"` 卡片（连续刷多条短视频且中间没有真实对话，可归为一张媒体播放记录）。',
       )
       ..writeln(
-        '4. **沉浸式大时段活动归拢（严禁按 1~2 分钟切碎）**：识别用户持续专注的生活/工作/学习状态'
-        '（例如长时间开发写代码、写提示词、开会、系统调研）。即使中间有数分钟敲代码静默（`gapSincePrevSec` 较大），'
-        '或中间短暂分心 1~2 分钟（刷个短视频、随口自言自语），只要前后仍处同一活动/工作主线，必须合并归拢为同一张沉浸记录卡'
-        '（跨批通过 `continuesPrevious=true` 续接并更新标题与阶段概述），完整交代这段时间开发或聊了什么，绝不能切成一两分钟的碎片卡！'
-        '只有明显切换为完全不同的独立事件或大时段休息后，才另起新卡。每个话题必须具备：\n'
-        '   - `title`: 6-20字准确有信息量的标题（严禁使用"实时切片 #1"等编号标题，严禁生成“我”“嗯”等单字标题）；\n'
-        '   - `summary`: 2-3句生活化卡片摘要，只写和这件事有关的内容；\n'
-        '   - `brief`: 1-2句干练摘要，可与 summary 相同；若只返回 summary，将同时用作 brief；\n'
-        '   - `overview`: 2-4句完整「阶段概述」，交代背景、核心讨论/工作内容与结论；若只返回 summary，将同时用作 overview；\n'
-        '   - `lowValue`: 仅当该独立片段只有 1~2 句且完全没有实质信息价值（例如“我正在说话”、试麦测试、单字、纯口水/寒暄“喂/嗯/好/我看看”）时设为 true，供时间轴折叠收纳；正常专注工作/讨论一律为 false；\n'
-        '   - `continuesPrevious`: 若本批开头话题紧接 `previousSection` 为同一持续活动/话题的延续则为 true（可提供更新后的完整 title/summary/brief/overview），新话题则为 false；\n'
-        '   - `mergesPreviousParagraph`: 仅当 `continuesPrevious=true` 且首段与 `tailParagraphs` 末段实为同一人同一句话被打断续说时为 true（只输出新增续接内容，勿重复上文）；\n'
-        '   - `paragraphs`: 每项 `{"uStart":起始u,"uEnd":结束u,"speaker":"说话人标签","text":"合并润色后的整段文本"}`。同一人连续完整意思合并为自然段，不要因分片边界拆开。',
+        '4. **按说话人与语义润色自然段，且保证标题与描述严格一致**：\n'
+        '   - `paragraphs`: `{"uStart":起始u,"uEnd":结束u,"speaker":"说话人标签","text":"合并去口水后的自然段"}`（同人连续完整意思合并，不按分片切碎）；\n'
+        '   - `title`: 6-18字高度凝练且信息完整的具体标题，必须准确概括本段 `paragraphs` 的核心议题（媒体外放可如 `短视频：Rust重写轻量3D建模`）；严禁单字或口水应答标题；\n'
+        '   - `summary` / `brief` / `overview`: 必须与 `title` 及 `paragraphs` 描述同一对象和范围。`brief` 为 1-2 句干练摘要，`summary` 可与 `brief` 一致，`overview` 为 2-4 句阶段概述；\n'
+        '   - `continuesPrevious`: 若紧接 `previousSection` 且属于同一对话/同一主题且 `audioSource` 一致则为 `true`，并**必须重新生成涵盖「前文 + 本批新增」全貌的 `title` / `summary` / `brief` / `overview`**（绝不可只写一半）；若新切换话题或 `audioSource` 变化（如从对话切到刷视频），必须为 `false`；\n'
+        '   - `mergesPreviousParagraph`: 仅当 `continuesPrevious=true` 且首段确系上批末句打断续说时为 `true`（只输出新增续接部分）；\n'
+        '   - `lowValue`: 仅当独立片段纯属试麦、单字、寒暄口水（如“嗯，好的”“喂喂试一下”）且无法并入相邻话题时设为 `true`。',
       )
       ..writeln(
-        '5. **情绪仅供理解**：输入里的 `emotion`、说话人置信度与声纹上下文只帮助你理解语气和说话人，'
-        '禁止把情绪标签、模型名、切片编号、「已合并 N 段」、「（推测）」等工程标记写进 title / summary / brief / overview / paragraphs。',
+        '5. **情绪仅供理解**：输入中的 `emotion` 与声纹元信息只辅助理解语气和说话人，禁止把 `emotion`、切片编号、「已合并 N 段」、「（推测）」等工程标记写进文本输出。',
       )
       ..writeln(
         '6. **忠实不编造**：严格忠于输入事实，只输出合法 JSON：'
-        '{"sections":[{"continuesPrevious":false,"mergesPreviousParagraph":false,"lowValue":false,"title":"...","summary":"...","brief":"...","overview":"...","tags":["关键词"],"paragraphs":[{"uStart":0,"uEnd":2,"speaker":"说话人 1","text":"..."}]}],"speakerClues":[{"slot":"说话人 1","name":"真实姓名","confidence":0.86,"kind":"vocative","evidence":"原文依据"}]}。'
-        '其中 `speakerClues` 为可选字段：仅当对话中出现自报家门、直接呼语-应答对，且结合 `known_speaker_roster` 能确切对应到某位在场说话人时才填写；严禁把仅仅被提及但未在场发言的第三人（如“让老陈去办”）误标为说话人；不确定请省略或返回 `[]`。'
+        '{"sections":[{"continuesPrevious":false,"mergesPreviousParagraph":false,"lowValue":false,"audioSource":"conversation","audioSourceReason":"","title":"...","summary":"...","brief":"...","overview":"...","tags":["关键词"],"paragraphs":[{"uStart":0,"uEnd":2,"speaker":"说话人 1","text":"..."}]}],"speakerClues":[{"slot":"说话人 1","name":"真实姓名","confidence":0.86,"kind":"vocative","evidence":"原文依据"}]}。'
+        '其中 `speakerClues` 为可选字段：仅当对话中出现自报家门或直接呼语-应答对时填写；不确定请省略或返回 `[]`。'
         '不要输出 Markdown 代码块之外的多余说明。',
       );
     if (customStyle.isNotEmpty) {
@@ -853,13 +934,15 @@ class RollingCleanSegmentService {
           paragraphs: paras,
           evidenceSliceIds: evIds,
           lowValue: s['lowValue'] == true,
+          audioSource: copy.audioSource,
+          audioSourceReason: copy.audioSourceReason,
         ),
       );
     }
     return (sections: parsed, clues: clues);
   }
 
-  /// 确保 `[0 .. batch.length - 1]` 全部原始句都有落脚点，无遗漏也无越界。
+  /// 确保 `[0 .. batch.length - 1]` 全部有效语音都有落脚点，噪音/纯口水不污染有效卡片。
   List<_ParsedRollingSection> _normalizeAndFillCoverage(
     List<_ParsedRollingSection> parsed,
     List<_TimedUnit> batch,
@@ -878,7 +961,7 @@ class RollingCleanSegmentService {
     }
 
     final normalized = [...parsed];
-    // 检查遗漏区间并在本地合并补齐
+    // 检查遗漏区间：纯噪音/幻觉不污染有效卡片；含实质内容时生成独立自洽卡片（不强塞进无关标题/摘要的卡片）
     var i = 0;
     while (i < batch.length) {
       if (covered[i]) {
@@ -889,42 +972,25 @@ class RollingCleanSegmentService {
       while (j + 1 < batch.length && !covered[j + 1]) {
         j++;
       }
-      final fallbackParas = _buildLocalParagraphs(batch, i, j);
-      if (fallbackParas.isNotEmpty) {
-        if (i == 0 && normalized.isNotEmpty) {
-          final first = normalized.first;
-          normalized[0] = _ParsedRollingSection(
-            continuesPrevious: first.continuesPrevious,
-            mergesPreviousParagraph: false,
-            title: first.title,
-            brief: first.brief,
-            overview: first.overview,
-            summary: first.summary,
-            tags: first.tags,
-            paragraphs: [...fallbackParas, ...first.paragraphs],
-            evidenceSliceIds: first.evidenceSliceIds,
-            lowValue: first.lowValue,
-          );
-        } else {
-          final last = normalized.last;
-          normalized[normalized.length - 1] = _ParsedRollingSection(
-            continuesPrevious: last.continuesPrevious,
-            mergesPreviousParagraph: last.mergesPreviousParagraph,
-            title: last.title,
-            brief: last.brief,
-            overview: last.overview,
-            summary: last.summary,
-            tags: last.tags,
-            paragraphs: [...last.paragraphs, ...fallbackParas],
-            evidenceSliceIds: last.evidenceSliceIds,
-            lowValue: last.lowValue,
-          );
+      final hasSubstantiveSpeech = [
+        for (var k = i; k <= j; k++) batch[k].utterance.text,
+      ].any((t) => isMeaningfulSpeechText(t) && !isNoiseOrFillerText(t));
+      if (hasSubstantiveSpeech) {
+        final fallbackSec = _localFallbackSection(batch, i, j);
+        if (fallbackSec.paragraphs.isNotEmpty) {
+          normalized.add(fallbackSec);
         }
       }
       i = j + 1;
     }
 
-    // 二次合并同一 section 内连续相同说话人的相邻段落
+    normalized.sort((a, b) {
+      final aStart = a.paragraphs.isEmpty ? 0 : a.paragraphs.first.uStart;
+      final bStart = b.paragraphs.isEmpty ? 0 : b.paragraphs.first.uStart;
+      return aStart.compareTo(bStart);
+    });
+
+    // 二次合并同一 section 内连续相同说话人的相邻段落，并做标题/描述一致性收口
     return [
       for (var sIdx = 0; sIdx < normalized.length; sIdx++)
         _compactSection(normalized[sIdx], batch, isFirstBatchSection: sIdx == 0),
@@ -954,29 +1020,29 @@ class RollingCleanSegmentService {
       merged.add(p);
     }
     final seedText = merged.map((p) => p.text).join(' ');
-    final safeTitle = isMeaningfulSpeechText(sec.title)
-        ? sec.title.trim()
-        : buildReadableFallbackTitle(seedText, fallback: '阶段整理');
-    final safeBrief = isMeaningfulSpeechText(sec.brief)
-        ? sec.brief.trim()
-        : (isMeaningfulSpeechText(sec.summary) ? sec.summary.trim() : _truncate(seedText, 68));
-    final safeOverview = isMeaningfulSpeechText(sec.overview)
-        ? sec.overview.trim()
-        : safeBrief;
-    final safeSummary = isMeaningfulSpeechText(sec.summary)
-        ? sec.summary.trim()
-        : safeBrief;
+    final consistent = SectionCopy.resolveConsistent(
+      title: sec.title,
+      brief: sec.brief,
+      overview: sec.overview,
+      summary: sec.summary,
+      bodySeedText: seedText,
+      fallbackTitle: '阶段整理',
+      audioSource: sec.audioSource,
+      audioSourceReason: sec.audioSourceReason,
+    );
     return _ParsedRollingSection(
       continuesPrevious: isFirstBatchSection && sec.continuesPrevious,
       mergesPreviousParagraph: isFirstBatchSection && sec.mergesPreviousParagraph,
-      title: safeTitle,
-      brief: safeBrief,
-      overview: safeOverview,
-      summary: safeSummary,
+      title: consistent.title,
+      brief: consistent.brief,
+      overview: consistent.overview,
+      summary: consistent.summary,
       tags: sec.tags,
       paragraphs: merged,
       evidenceSliceIds: sec.evidenceSliceIds,
       lowValue: sec.lowValue,
+      audioSource: consistent.audioSource,
+      audioSourceReason: consistent.audioSourceReason,
     );
   }
 
@@ -1002,8 +1068,16 @@ class RollingCleanSegmentService {
 
       final secStart = topicParagraphs.first.startAtMs;
       final secEnd = topicParagraphs.last.endAtMs;
+      final incomingMedia = AudioSourceKind.isMedia(sec.audioSource);
+      final prevMedia =
+          accumulated.isNotEmpty &&
+          AudioSourceKind.isMedia(accumulated.last.audioSource);
+      final canContinuePrevious =
+          accumulated.isNotEmpty &&
+          sec.continuesPrevious &&
+          incomingMedia == prevMedia;
 
-      if (accumulated.isNotEmpty && sec.continuesPrevious) {
+      if (canContinuePrevious) {
         final prev = accumulated.last;
         final mergedParas = [...prev.paragraphs];
         var startIdx = 0;
@@ -1028,13 +1102,36 @@ class RollingCleanSegmentService {
           startIdx = 1;
         }
         mergedParas.addAll(topicParagraphs.skip(startIdx));
+
+        final incomingTitleValid = !isMeaninglessTitle(sec.title);
+        final nextBrief = sec.brief.trim().isNotEmpty ? sec.brief : prev.brief;
+        final nextSummary = sec.summary.trim().isNotEmpty
+            ? sec.summary
+            : (sec.brief.trim().isNotEmpty ? sec.brief : prev.summary);
+        final nextOverview = sec.overview.trim().isNotEmpty
+            ? sec.overview
+            : prev.overview;
+        final mergedSeed = mergedParas.map((p) => p.text).join(' ');
+        final consistent = SectionCopy.resolveConsistent(
+          title: incomingTitleValid ? sec.title : prev.title,
+          brief: nextBrief,
+          overview: nextOverview,
+          summary: nextSummary,
+          bodySeedText: mergedSeed,
+          fallbackTitle: '阶段整理',
+          audioSource: sec.audioSource.isNotEmpty
+              ? sec.audioSource
+              : prev.audioSource,
+          audioSourceReason: sec.audioSourceReason.isNotEmpty
+              ? sec.audioSourceReason
+              : prev.audioSourceReason,
+        );
+
         accumulated[accumulated.length - 1] = prev.copyWith(
-          title: sec.title.isNotEmpty ? sec.title : prev.title,
-          brief: sec.brief.isNotEmpty ? sec.brief : prev.brief,
-          overview: sec.overview.isNotEmpty ? sec.overview : prev.overview,
-          summary: sec.summary.isNotEmpty
-              ? sec.summary
-              : (sec.brief.isNotEmpty ? sec.brief : prev.summary),
+          title: consistent.title,
+          brief: consistent.brief,
+          overview: consistent.overview,
+          summary: consistent.summary,
           tags: {...prev.tags, ...sec.tags}.toList(),
           paragraphs: mergedParas,
           cleanedByCloud: true,
@@ -1045,6 +1142,8 @@ class RollingCleanSegmentService {
             ...sec.evidenceSliceIds,
           }.toList(),
           lowValue: prev.lowValue && sec.lowValue,
+          audioSource: consistent.audioSource,
+          audioSourceReason: consistent.audioSourceReason,
         );
       } else {
         accumulated.add(
@@ -1062,6 +1161,8 @@ class RollingCleanSegmentService {
             endAtMs: secEnd,
             evidenceSliceIds: sec.evidenceSliceIds,
             lowValue: sec.lowValue,
+            audioSource: sec.audioSource,
+            audioSourceReason: sec.audioSourceReason,
           ),
         );
       }
@@ -1104,15 +1205,37 @@ class RollingCleanSegmentService {
   ) {
     final paras = _buildLocalParagraphs(batch, startIdx, endIdx);
     final seed = paras.map((p) => p.text).join(' ');
+    final detected = AudioSourceClassifier.classify(
+      text: seed,
+      speakers: [for (final p in paras) p.speaker],
+      turnCount: paras.length,
+    );
+    final consistent = SectionCopy.resolveConsistent(
+      title: '',
+      brief: '',
+      overview: '',
+      summary: '',
+      bodySeedText: seed,
+      fallbackTitle: '录音整理',
+      audioSource: detected.audioSource,
+      audioSourceReason: detected.reason,
+    );
     return _ParsedRollingSection(
       continuesPrevious: false,
       mergesPreviousParagraph: false,
-      title: buildReadableFallbackTitle(seed, fallback: '录音整理'),
-      brief: _truncate(seed, 68),
-      overview: _truncate(seed, 120),
-      summary: _truncate(seed, 68),
+      title: consistent.title,
+      brief: consistent.brief,
+      overview: consistent.overview,
+      summary: consistent.summary,
       tags: const [],
       paragraphs: paras,
+      evidenceSliceIds: {
+        for (var k = startIdx; k <= endIdx && k < batch.length; k++)
+          if (batch[k].utterance.sliceId.trim().isNotEmpty)
+            batch[k].utterance.sliceId,
+      }.toList(),
+      audioSource: consistent.audioSource,
+      audioSourceReason: consistent.audioSourceReason,
     );
   }
 
@@ -1157,11 +1280,5 @@ class RollingCleanSegmentService {
     final end = trimmed.lastIndexOf('}');
     if (start < 0 || end <= start) return null;
     return trimmed.substring(start, end + 1);
-  }
-
-  static String _truncate(String text, int maxLen) {
-    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (clean.length <= maxLen) return clean;
-    return '${clean.substring(0, maxLen)}…';
   }
 }
