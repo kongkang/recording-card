@@ -26,6 +26,37 @@ final RegExp _specialToken = RegExp(r'^<.*>$');
 final RegExp _inlineSpecialTag = RegExp(r'<[^>]*>');
 final RegExp _meaningfulChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
+final RegExp _legacyPlaceholderTitlePattern = RegExp(
+  r'^(?:实时切片\s*#?\d*(?:（未识别到人声）)?|话题\s*\d+)$',
+);
+
+/// ASR 静音幻觉与纯口水/应答词（整句仅由这些词及标点构成时，绝不能当作卡片标题或有效内容）。
+const Set<String> _noiseAndFillerTokens = {
+  // 高频 ASR 静音幻觉（中/英/韩）
+  'yeah', 'yea', 'yes', 'i', 'the', 'okay', 'ok', 'o', 'and', 'that', 'it',
+  'uh', 'um', 'ah', 'oh', 'hm', 'hmm', 'mm', 'bye', 'hi', 'hey',
+  '그', '응', '아', '어', '음', '예', '네',
+  // 中文纯口水/应答/寒暄/试麦
+  '嗯', '嗯嗯', '嗯哼', '啊', '啊啊', '呃', '哦', '噢', '唉', '哎', '诶', '喂', '喂喂',
+  '好', '好的', '好吧', '好嘞', '好啊', '行', '行吧', '行的', '可以', '对', '对对', '对对对',
+  '是', '是的', '对的', '没错', '收到', '明白', '了解', '没问题', '没关系', '没事',
+  '谢谢', '多谢', '拜拜', '再见', '那个', '这个', '就是', '就是说', '然后', '然后呢',
+  '我看看', '等一下', '稍等', '稍等一下', '试一下', '测试', '测试一下', '测试录音',
+  '我正在说话', '能听到吗', '试音', '说话中', '在说话', '我', '你', '他', '她',
+};
+
+const List<String> _fillerCompoundParts = [
+  '我正在说话', '测试一下', '测试录音', '能听到吗', '稍等一下', '我看看', '等一下', '没问题',
+  '没关系', '就是说', '然后呢', '好的', '好吧', '好嘞', '好啊', '行吧', '行的', '可以',
+  '是的', '对的', '没错', '收到', '明白', '了解', '没事', '谢谢', '多谢', '拜拜', '再见',
+  '那个', '这个', '就是', '然后', '试一下', '测试', '试音', '喂喂', '对对对', '对对',
+  '嗯嗯', '嗯哼', '啊啊',
+  'yeah', 'okay', 'that', 'the', 'and', 'bye', 'yes', 'ok',
+  '嗯', '啊', '呃', '哦', '噢', '唉', '哎', '诶', '喂', '好', '行', '对', '是',
+  '我', '你', '吧', '呢', '呀', '嘛', '哈', '的', '了', '嘛',
+  '그', '응', '아', '어', '음', '예', '네', 'i', 'o',
+];
+
 const int _maxCharsPerUtterance = 80;
 
 /// 判断一段 ASR 文本是否包含真实语音文字（过滤掉静音触发的孤立 `"。"`、`"."`、`"，。"` 等纯标点幻觉）。
@@ -42,30 +73,71 @@ int countMeaningfulChars(String text) {
   return _meaningfulChar.allMatches(cleaned).length;
 }
 
-/// 从有效语音中提取干净可读的短标题（彻底杜绝纯标点、单字标题如「我」与「实时切片 #N」）。
+/// 判断一段文本是否全部由标点、ASR 静音幻觉或纯口水应答（如 `"嗯，好的"`、`"Yeah."`、`"그."`）组成。
+bool isNoiseOrFillerText(String text) {
+  final stripped = text.replaceAll(_inlineSpecialTag, '').trim();
+  if (!isMeaningfulSpeechText(stripped)) return true;
+
+  final clauses = stripped
+      .split(RegExp(r'[\n。！？!?，,；;、.\s]+'))
+      .map((s) => s.trim().toLowerCase())
+      .where((s) => s.isNotEmpty)
+      .toList();
+  if (clauses.isEmpty) return true;
+
+  for (final clause in clauses) {
+    final norm = clause.replaceAll(RegExp(r'[^\p{L}\p{N}]', unicode: true), '');
+    if (norm.isEmpty) continue;
+    if (_noiseAndFillerTokens.contains(norm)) continue;
+    var rest = norm;
+    for (final part in _fillerCompoundParts) {
+      rest = rest.replaceAll(part, '');
+    }
+    if (rest.isNotEmpty) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// 判断一个标题是否属于应拦截的无意义标题（空、旧切片编号、单字、纯口水如「嗯，好的」或 ASR 幻觉）。
+bool isMeaninglessTitle(String title) {
+  final t = title.replaceAll(_inlineSpecialTag, '').trim();
+  if (t.isEmpty || !isMeaningfulSpeechText(t)) return true;
+  if (_legacyPlaceholderTitlePattern.hasMatch(t)) return true;
+  if (countMeaningfulChars(t) < 2) return true;
+  if (isNoiseOrFillerText(t)) return true;
+  return false;
+}
+
+/// 从有效语音中提取干净可读的短标题（彻底杜绝纯标点、单字标题、以及「嗯，好的」等纯口水标题）。
 String buildReadableFallbackTitle(
   String text, {
   String fallback = '简短语音',
 }) {
   final stripped = text.replaceAll(_inlineSpecialTag, '').trim();
-  if (!isMeaningfulSpeechText(stripped)) return fallback;
+  if (!isMeaningfulSpeechText(stripped) || isNoiseOrFillerText(stripped)) {
+    return fallback;
+  }
   final clauses = stripped
       .split(RegExp(r'[\n。！？!?，,；;]+'))
       .map((s) => s.trim())
-      .where(isMeaningfulSpeechText)
+      .where((s) => isMeaningfulSpeechText(s) && !isNoiseOrFillerText(s))
       .toList();
   if (clauses.isEmpty) {
-    return countMeaningfulChars(stripped) < 3 ? fallback : stripped;
+    return fallback;
   }
   final totalMeaningful = countMeaningfulChars(clauses.join());
   if (totalMeaningful < 3) return fallback;
   var candidate = clauses.first;
   var idx = 1;
-  while (countMeaningfulChars(candidate) < 2 && idx < clauses.length) {
+  while (countMeaningfulChars(candidate) < 4 && idx < clauses.length) {
     candidate = '$candidate，${clauses[idx]}';
     idx++;
   }
-  if (countMeaningfulChars(candidate) < 2) return fallback;
+  if (countMeaningfulChars(candidate) < 2 || isNoiseOrFillerText(candidate)) {
+    return fallback;
+  }
   return candidate.length <= 18 ? candidate : '${candidate.substring(0, 18)}…';
 }
 

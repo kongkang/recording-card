@@ -9,6 +9,7 @@ import 'dart:math' as math;
 
 import '../analysis/chat_completion.dart';
 import '../recordings/cleaned_dialogue.dart';
+import '../segment/audio_source_classifier.dart';
 import '../segment/fast_topic_segment_agent.dart';
 import '../segment/section_copy.dart';
 
@@ -69,6 +70,8 @@ class OrganizedSection {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.audioSource = '',
+    this.audioSourceReason = '',
   });
 
   final String anchorId;
@@ -82,6 +85,8 @@ class OrganizedSection {
   final String summary;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final String audioSource;
+  final String audioSourceReason;
 
   Map<String, dynamic> toJson() => {
     'anchorId': anchorId,
@@ -95,10 +100,15 @@ class OrganizedSection {
     if (summary.isNotEmpty) 'summary': summary,
     if (evidenceSliceIds.isNotEmpty) 'evidenceSliceIds': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (audioSource.trim().isNotEmpty &&
+        AudioSourceKind.normalize(audioSource) != AudioSourceKind.conversation)
+      'as': AudioSourceKind.normalize(audioSource),
+    if (audioSourceReason.trim().isNotEmpty) 'asr': audioSourceReason.trim(),
   };
 
   factory OrganizedSection.fromJson(Map<String, dynamic> json) {
     final copy = SectionCopy.fromModel(json);
+    final rawAs = '${json['as'] ?? json['audioSource'] ?? ''}'.trim();
     return OrganizedSection(
       anchorId: '${json['anchorId'] ?? ''}',
       title: copy.title.isNotEmpty ? copy.title : '${json['title'] ?? ''}',
@@ -117,6 +127,9 @@ class OrganizedSection {
       summary: copy.summary,
       evidenceSliceIds: SectionCopy.evidenceSliceIds(json),
       lowValue: json['lv'] == true || json['lowValue'] == true,
+      audioSource: rawAs.isEmpty ? '' : AudioSourceKind.normalize(rawAs),
+      audioSourceReason:
+          '${json['asr'] ?? json['audioSourceReason'] ?? ''}'.trim(),
     );
   }
 
@@ -134,6 +147,8 @@ class OrganizedSection {
     endAtMs: endAtMs,
     evidenceSliceIds: evidenceSliceIds,
     lowValue: lowValue,
+    audioSource: audioSource,
+    audioSourceReason: audioSourceReason,
   );
 }
 
@@ -211,6 +226,8 @@ class OrganizedPayload {
           summary: section.summary.isNotEmpty ? section.summary : section.brief,
           evidenceSliceIds: section.evidenceSliceIds,
           lowValue: section.lowValue,
+          audioSource: section.audioSource,
+          audioSourceReason: section.audioSourceReason,
         ),
     ];
   }
@@ -353,16 +370,20 @@ class OrganizePassService {
 
   String _systemPrompt(String prompt) {
     final style = prompt.trim().isEmpty
-        ? '把同一活动或专注状态的相邻阶段归拢成更连贯的沉浸式记录。'
+        ? '把同一议题或连续沟通状态的相邻阶段归拢成连贯记录，同时保持不同独立话题与媒体外放隔离。'
         : prompt.trim();
     return '''
 $style
 
 你收到的是上一轮已经整理好的阶段，不是原始逐句转写。只依据这些阶段里的事实，不要编造新的事件、人名或结论。
 overlapContext 只用来衔接，不要原样重复输出。
-把同处于一段连续工作/开发/学习/讨论状态的相邻阶段归拢合并为一条时间维度的沉浸记录；中间一两分钟的零碎分心插话若属同一工作时段可顺滑并入主记录；脱离主活动且无实质价值的 1~2 句碎语标为 "lowValue": true。严禁生成单字标题。
+核心规则：
+1. 严禁合并不同音频来源：`audioSource` 为 `"media"`（疑似短视频/抖音/视频号/播客外放）的阶段只能同类归拢，绝不能与 `"conversation"`（真实对话/口述）合并进同一张卡片。
+2. 独立话题不强合：同一工作状态下的相邻片段若探讨同一项目/议题可归拢；一旦明显切换为另一个独立项目、另一通电话或另一件事，应保持拆开，不强行拼成一张大卡。
+3. 标题与描述强一致：每次合并多个 `sourceIndexes` 时，必须基于全部被合并阶段的内容重新撰写概括全局的 `title`、`brief`、`summary`、`overview`，绝不能只拿第一段的标题或只描述某一半；严禁生成单字标题或「嗯，好的」「好的」「可以」「行」「Yeah」「Okay」等纯口水应答标题。
+4. 脱离主活动且无实质价值的 1~2 句碎语标为 `"lowValue": true`。
 只输出一个 JSON 对象，不要 Markdown：
-{"sections":[{"title":"","brief":"","summary":"","overview":"","lowValue":false,"sourceIndexes":[0],"paragraphs":[{"speaker":"","text":""}]}]}
+{"sections":[{"title":"","brief":"","summary":"","overview":"","audioSource":"conversation","audioSourceReason":"","lowValue":false,"sourceIndexes":[0],"paragraphs":[{"speaker":"","text":""}]}]}
 sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进同一个 sourceIndexes。
 若只返回 summary，将同时用作 brief 与 overview。不要把情绪或其他工程标记写进标题、摘要或段落。
 '''
@@ -375,6 +396,10 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
     'brief': section.brief,
     'overview': section.overview,
     if (section.summary.isNotEmpty) 'summary': section.summary,
+    if (section.audioSource.trim().isNotEmpty)
+      'audioSource': AudioSourceKind.normalize(section.audioSource),
+    if (section.audioSourceReason.trim().isNotEmpty)
+      'audioSourceReason': section.audioSourceReason.trim(),
     'paragraphs': [
       for (final paragraph in section.paragraphs)
         {'speaker': paragraph.speaker, 'text': paragraph.text},
@@ -442,71 +467,142 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
         for (final n in (map['sourceIndexes'] as List? ?? const []))
           if (n is num) n.toInt(),
       ].where((i) => i >= 0 && i < fresh.length).toList();
-      final sources = indexes.isEmpty
+      final rawSources = indexes.isEmpty
           ? fresh
           : [for (final i in indexes) fresh[i]];
-      final startAt = sources
-          .map((s) => s.startAtMs)
-          .reduce((a, b) => a < b ? a : b);
-      final endAt = sources
-          .map((s) => s.endAtMs)
-          .reduce((a, b) => a > b ? a : b);
-      final sourceParagraphs = <OrganizedParagraph>[
-        for (final source in sources)
-          for (final paragraph in source.paragraphs)
-            if (paragraph.text.trim().isNotEmpty) paragraph,
-      ];
-      final rawParagraphs = map['paragraphs'];
-      final paragraphs = rawParagraphs is List
-          ? _alignOutputParagraphs(
-              rawParagraphs: rawParagraphs,
-              sourceParagraphs: sourceParagraphs,
-              fallbackStartAtMs: startAt,
-              fallbackEndAtMs: endAt,
-            )
-          : const <OrganizedParagraph>[];
-      final fallbackParagraphs = paragraphs.isEmpty
-          ? [
-              for (final source in sources)
-                for (final paragraph in source.paragraphs)
-                  if (paragraph.text.trim().isNotEmpty) paragraph,
-            ]
-          : paragraphs;
-      final copy = SectionCopy.fromModel(map);
-      final title = copy.title;
-      final brief = copy.brief;
-      final overview = copy.overview;
-      final summary = copy.summary;
-      if (title.isEmpty && fallbackParagraphs.isEmpty) continue;
-      final inheritedEvidence = <String>[
-        for (final source in sources) ...source.evidenceSliceIds,
-      ];
-      final resolvedAnchor = sources.first.anchorId.trim().isNotEmpty
-          ? sources.first.anchorId.trim()
-          : anchorId;
-      final isLowValue =
-          map['lowValue'] == true ||
-          (map['lowValue'] == null && sources.every((s) => s.lowValue));
-      parsed.add(
-        OrganizedSection(
-          anchorId: resolvedAnchor,
-          title: title.isEmpty ? sources.first.title : title,
-          brief: brief.isEmpty ? sources.first.brief : brief,
-          overview: overview.isEmpty ? sources.first.overview : overview,
-          tags: [for (final source in sources) ...source.tags],
-          startAtMs: startAt,
-          endAtMs: endAt,
-          paragraphs: fallbackParagraphs,
-          summary: summary.isEmpty
-              ? (brief.isEmpty ? sources.first.summary : brief)
-              : summary,
-          evidenceSliceIds: SectionCopy.evidenceSliceIds(
-            map,
-            fallback: inheritedEvidence,
+
+      // 防跨音源污染：若模型误把 media 与 conversation 源段合并进同一个 section，拆回同音源组独立保留
+      final hasMixedMedia =
+          rawSources.any((s) => AudioSourceKind.isMedia(s.audioSource)) &&
+          rawSources.any((s) => !AudioSourceKind.isMedia(s.audioSource));
+      final sourceGroups = hasMixedMedia
+          ? [for (final s in rawSources) [s]]
+          : [rawSources];
+
+      for (final sources in sourceGroups) {
+        final splitMode = sourceGroups.length > 1;
+        final startAt = sources
+            .map((s) => s.startAtMs)
+            .reduce((a, b) => a < b ? a : b);
+        final endAt = sources
+            .map((s) => s.endAtMs)
+            .reduce((a, b) => a > b ? a : b);
+        final sourceParagraphs = <OrganizedParagraph>[
+          for (final source in sources)
+            for (final paragraph in source.paragraphs)
+              if (paragraph.text.trim().isNotEmpty) paragraph,
+        ];
+        final rawParagraphs = map['paragraphs'];
+        final paragraphs = (!splitMode && rawParagraphs is List)
+            ? _alignOutputParagraphs(
+                rawParagraphs: rawParagraphs,
+                sourceParagraphs: sourceParagraphs,
+                fallbackStartAtMs: startAt,
+                fallbackEndAtMs: endAt,
+              )
+            : const <OrganizedParagraph>[];
+        final fallbackParagraphs = paragraphs.isEmpty
+            ? sourceParagraphs
+            : paragraphs;
+        final copy = SectionCopy.fromModel(map);
+        if (copy.title.isEmpty && fallbackParagraphs.isEmpty && sources.isEmpty) {
+          continue;
+        }
+        final inheritedEvidence = <String>[
+          for (final source in sources) ...source.evidenceSliceIds,
+        ];
+        final resolvedAnchor = sources.first.anchorId.trim().isNotEmpty
+            ? sources.first.anchorId.trim()
+            : anchorId;
+        final isLowValue =
+            (!splitMode && map['lowValue'] == true) ||
+            (sources.every((s) => s.lowValue) &&
+                (splitMode || map['lowValue'] == null));
+
+        final sourceHasMedia = sources.any(
+          (s) => AudioSourceKind.isMedia(s.audioSource),
+        );
+        final resolvedSourceKind = splitMode
+            ? (sources.first.audioSource.isNotEmpty
+                  ? sources.first.audioSource
+                  : AudioSourceKind.conversation)
+            : (copy.audioSource.isNotEmpty
+                  ? copy.audioSource
+                  : (sourceHasMedia
+                        ? AudioSourceKind.media
+                        : sources.first.audioSource));
+        final resolvedSourceReason = splitMode
+            ? sources.first.audioSourceReason
+            : (copy.audioSourceReason.isNotEmpty
+                  ? copy.audioSourceReason
+                  : sources
+                        .map((s) => s.audioSourceReason.trim())
+                        .firstWhere((r) => r.isNotEmpty, orElse: () => ''));
+
+        final mergedBodySeed = fallbackParagraphs
+            .map((p) => p.text.trim())
+            .where((t) => t.isNotEmpty)
+            .join(' ');
+        final mergedBriefSeed = {
+          for (final s in sources)
+            if (s.brief.trim().isNotEmpty) s.brief.trim(),
+        }.join('；');
+        final mergedOverviewSeed = {
+          for (final s in sources)
+            if (s.overview.trim().isNotEmpty) s.overview.trim(),
+        }.join('；');
+
+        final rawTitleInput = splitMode
+            ? sources.first.title
+            : (sources.length > 1 &&
+                      copy.title.isEmpty &&
+                      copy.brief.isNotEmpty
+                  ? ''
+                  : (copy.title.isNotEmpty
+                        ? copy.title
+                        : (sources.length == 1 ? sources.first.title : '')));
+        final consistent = SectionCopy.resolveConsistent(
+          title: rawTitleInput,
+          brief: splitMode
+              ? sources.first.brief
+              : (copy.brief.isNotEmpty ? copy.brief : mergedBriefSeed),
+          overview: splitMode
+              ? sources.first.overview
+              : (copy.overview.isNotEmpty
+                    ? copy.overview
+                    : mergedOverviewSeed),
+          summary: splitMode
+              ? sources.first.summary
+              : (copy.summary.isNotEmpty ? copy.summary : mergedBriefSeed),
+          bodySeedText: mergedBodySeed,
+          fallbackTitle: '阶段整理',
+          audioSource: resolvedSourceKind,
+          audioSourceReason: resolvedSourceReason,
+        );
+
+        parsed.add(
+          OrganizedSection(
+            anchorId: resolvedAnchor,
+            title: consistent.title,
+            brief: consistent.brief,
+            overview: consistent.overview,
+            tags: {for (final source in sources) ...source.tags}.toList(),
+            startAtMs: startAt,
+            endAtMs: endAt,
+            paragraphs: fallbackParagraphs,
+            summary: consistent.summary,
+            evidenceSliceIds: splitMode
+                ? inheritedEvidence
+                : SectionCopy.evidenceSliceIds(
+                    map,
+                    fallback: inheritedEvidence,
+                  ),
+            lowValue: isLowValue,
+            audioSource: consistent.audioSource,
+            audioSourceReason: consistent.audioSourceReason,
           ),
-          lowValue: isLowValue,
-        ),
-      );
+        );
+      }
     }
     return parsed.isEmpty ? null : parsed;
   }

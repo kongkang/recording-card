@@ -2,6 +2,8 @@
 /// `dayOffset` 为相对今天的天数偏移（0=今天），运行期动态推导日期标签。
 library;
 
+import '../../services/segment/audio_source_classifier.dart';
+
 class TurnLine {
   final String spk; // 说话人（推测归类：A / B）
   final String text;
@@ -149,6 +151,14 @@ class RecordEvent {
   /// 若该事件处于多路并行语义分叉对中，记录其所属分叉组 ID。
   final String? forkGroupId;
 
+  /// 音频来源推断（`'conversation'` | `'media'` | `'uncertain'`）。
+  final String? audioSource;
+
+  /// 音频来源推断依据（简短原因）。
+  final String? audioSourceReason;
+
+  bool get isSuspectedMedia => AudioSourceKind.isMedia(audioSource);
+
   const RecordEvent({
     required this.id,
     required this.dayOffset,
@@ -170,6 +180,8 @@ class RecordEvent {
     this.sourceLane,
     this.sourceDeviceLabel,
     this.forkGroupId,
+    this.audioSource,
+    this.audioSourceReason,
   });
 }
 
@@ -201,6 +213,13 @@ extension RecordEventJson on RecordEvent {
         if (sourceDeviceLabel != null && sourceDeviceLabel!.isNotEmpty)
           'sdev': sourceDeviceLabel,
         if (forkGroupId != null && forkGroupId!.isNotEmpty) 'fork': forkGroupId,
+        if (audioSource != null &&
+            audioSource!.isNotEmpty &&
+            AudioSourceKind.normalize(audioSource) !=
+                AudioSourceKind.conversation)
+          'as': AudioSourceKind.normalize(audioSource),
+        if (audioSourceReason != null && audioSourceReason!.isNotEmpty)
+          'asr': audioSourceReason,
       };
 }
 
@@ -235,5 +254,7 @@ RecordEvent recordEventFromJson(Map<String, dynamic> j) {
     sourceLane: j['slane'] as String?,
     sourceDeviceLabel: j['sdev'] as String?,
     forkGroupId: j['fork'] as String?,
+    audioSource: j['as'] as String?,
+    audioSourceReason: j['asr'] as String?,
   );
 }

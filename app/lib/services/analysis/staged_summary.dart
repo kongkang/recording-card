@@ -5,6 +5,7 @@ library;
 
 import 'dart:convert';
 
+import '../transcribe/utterance_builder.dart';
 import 'chat_completion.dart';
 import 'incremental_refine.dart' show AnalysisException;
 
@@ -172,22 +173,28 @@ class StagedSummaryCoordinator {
     EventSummary summary,
     List<SummarySegmentInput> batch,
   ) {
+    final badTitle = isMeaninglessTitle(summary.title);
     final needsRepair = summary.segmentIds.isEmpty ||
-        summary.title.trim().isEmpty ||
+        badTitle ||
         summary.overview.trim().isEmpty;
     if (!needsRepair) return summary;
     final texts = _texts(batch);
+    final safeOverview =
+        summary.overview.trim().isEmpty ? texts.join(' / ') : summary.overview;
+    final resolvedTitle = !badTitle
+        ? summary.title
+        : buildReadableFallbackTitle(
+            summary.overview.trim().isNotEmpty ? safeOverview : texts.join('。'),
+            fallback: '录音片段',
+          );
     return EventSummary(
       id: summary.id.trim().isEmpty
           ? 'event-${batch.first.id}-${batch.last.id}'
           : summary.id,
       startMs: summary.startMs,
       endMs: summary.endMs,
-      title: summary.title.trim().isEmpty
-          ? _fallbackTitle(texts)
-          : summary.title,
-      overview:
-          summary.overview.trim().isEmpty ? texts.join(' / ') : summary.overview,
+      title: resolvedTitle,
+      overview: safeOverview,
       segmentIds: summary.segmentIds.isEmpty
           ? List.unmodifiable([for (final s in batch) s.id])
           : summary.segmentIds,
@@ -215,9 +222,7 @@ class StagedSummaryCoordinator {
 
   String _fallbackTitle(List<String> texts) {
     if (texts.isEmpty) return '录音片段';
-    final flat = texts.first.replaceAll(RegExp(r'\s+'), ' ').trim();
-    if (flat.length <= 20) return flat;
-    return '${flat.substring(0, 20)}…';
+    return buildReadableFallbackTitle(texts.join('。'), fallback: '录音片段');
   }
 }
 
@@ -243,7 +248,7 @@ class CloudEventSummarizer implements EventSummarizer {
 
   static const _systemPrompt = '''
 你是录音整理助手。输入是 JSON：segments 是同一事件的连续转录分段（含 id、时间、说话人、文本），previousEvent 是上一个事件的总结，可用于保持上下文连贯。
-请把 segments 归纳为一个事件：title 是简短事件标题（不超过 20 字，不含日期），overview 是 2~4 句中文概述；只依据输入内容，不编造身份或事实。
+请把 segments 归纳为一个事件：title 是简短事件标题（6~20 字，不含日期，严禁使用「嗯，好的」「好的」「可以」「行」「Yeah」等纯口水应答），overview 是 2~4 句中文概述；title 与 overview 必须严格描述同一事件全貌，只依据输入内容，不编造身份或事实。
 输出必须是 JSON 对象，形如 {"title": "...", "overview": "..."}；不要输出 Markdown、代码块或解释。''';
 
   @override

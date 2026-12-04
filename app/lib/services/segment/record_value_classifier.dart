@@ -45,6 +45,8 @@ class RecordValueClassifier {
     '是不是',
     '对不对',
     '差不多',
+    '没问题',
+    '好嘞',
     '那个',
     '这个',
     '就是',
@@ -52,9 +54,18 @@ class RecordValueClassifier {
     '好的',
     '可以',
     '是的',
+    '对的',
     '没有',
     '没事',
     '稍等',
+    '拜拜',
+    '再见',
+    '谢谢',
+    'yeah',
+    'okay',
+    'that',
+    'the',
+    'and',
     '嗯',
     '啊',
     '呃',
@@ -70,6 +81,11 @@ class RecordValueClassifier {
     '呀',
     '嘛',
     '哈',
+    '그',
+    '응',
+    '아',
+    '어',
+    '음',
   ];
 
   static final RegExp _fallbackTitles = RegExp(
@@ -163,6 +179,9 @@ class RecordValueClassifier {
     final cleanedRaw = _stripToMeaningful(speechText);
     final rawLen = cleanedRaw.length;
     if (rawLen == 0) return true;
+
+    // 疑似短视频/媒体外放（且具备足够内容长度、非显式 lowValue）：保留在时间轴呈现区分徽标，不默吞进碎碎念胶囊
+    if (e.isSuspectedMedia && rawLen >= 12) return false;
 
     final titleMeaningful = _stripToMeaningful(e.title);
     if (titleMeaningful.isNotEmpty &&

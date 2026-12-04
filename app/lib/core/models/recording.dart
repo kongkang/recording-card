@@ -247,6 +247,8 @@ class SegmentRecord {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.audioSource = '',
+    this.audioSourceReason = '',
   });
 
   final String id;
@@ -284,6 +286,12 @@ class SegmentRecord {
   /// 是否为低价值碎碎念/无实质语义片段。
   bool lowValue;
 
+  /// 音频来源推断（`'conversation'` | `'media'` | `'uncertain'`，空表示按 `'conversation'` 处理）。
+  String audioSource;
+
+  /// 音频来源推断依据（简短原因，如 `"短视频旁白/引导词"`）。
+  String audioSourceReason;
+
   bool get closed => status == SegmentStatus.closed;
   int? get durationMs => endAtMs == null ? null : endAtMs! - startAtMs;
 
@@ -309,6 +317,9 @@ class SegmentRecord {
     if (summary.isNotEmpty) 'su': summary,
     if (evidenceSliceIds.isNotEmpty) 'ev': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (audioSource.trim().isNotEmpty && audioSource.trim() != 'conversation')
+      'as': audioSource.trim(),
+    if (audioSourceReason.trim().isNotEmpty) 'asr': audioSourceReason.trim(),
   };
 
   factory SegmentRecord.fromJson(Map<String, dynamic> j) => SegmentRecord(
@@ -340,6 +351,8 @@ class SegmentRecord {
       for (final s in (j['ev'] as List? ?? const [])) '$s',
     ],
     lowValue: j['lv'] == true,
+    audioSource: '${j['as'] ?? ''}'.trim(),
+    audioSourceReason: '${j['asr'] ?? ''}'.trim(),
   );
 }
 

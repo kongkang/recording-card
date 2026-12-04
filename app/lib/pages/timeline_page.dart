@@ -991,6 +991,50 @@ class _EventCardView extends StatelessWidget {
                                             ),
                                           ),
                                         ),
+                                      if (event.isSuspectedMedia)
+                                        Container(
+                                          key: Key('ev-source-badge-${event.id}'),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 1.5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: c.isDark
+                                                ? const Color(0xFF252438)
+                                                : const Color(0xFFF3F1FB),
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                            border: Border.all(
+                                              color: c.isDark
+                                                  ? const Color(0xFF3E3B61)
+                                                  : const Color(0xFFDAD5F2),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.smart_display_outlined,
+                                                size: 11,
+                                                color: c.isDark
+                                                    ? const Color(0xFFC4B5FD)
+                                                    : const Color(0xFF5B4DA8),
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                '疑似视频/媒体',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: c.isDark
+                                                      ? const Color(0xFFC4B5FD)
+                                                      : const Color(0xFF5B4DA8),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       if (isAnchor)
                                         Container(
                                           key: Key('sel-anchor-badge-${event.id}'),

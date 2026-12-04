@@ -467,6 +467,50 @@ class _DetailPageState extends State<DetailPage> {
                           ),
                         ),
                       ),
+                    if (e.isSuspectedMedia)
+                      Container(
+                        key: Key('detail-source-badge-${e.id}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.isDark
+                              ? const Color(0xFF252438)
+                              : const Color(0xFFF3F1FB),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: c.isDark
+                                ? const Color(0xFF3E3B61)
+                                : const Color(0xFFDAD5F2),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.smart_display_outlined,
+                              size: 12,
+                              color: c.isDark
+                                  ? const Color(0xFFC4B5FD)
+                                  : const Color(0xFF5B4DA8),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              (e.audioSourceReason ?? '').trim().isNotEmpty
+                                  ? '疑似视频/媒体外放 · ${e.audioSourceReason!.trim()}'
+                                  : '疑似视频/媒体外放',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: c.isDark
+                                    ? const Color(0xFFC4B5FD)
+                                    : const Color(0xFF5B4DA8),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     if (hasAnyTurns)
                       InkWell(
                         key: const Key('mark-speaker-btn'),
