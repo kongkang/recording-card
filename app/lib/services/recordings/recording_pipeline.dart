@@ -342,9 +342,10 @@ class RecordingPipeline {
     );
   }
 
-  /// 执行滚动语意+声纹联合清洗与话题分段（按配置周期或停顿/停录/手动强制重洗）。
+  /// 执行滚动语意+声纹联合清洗与话题分段（按配置周期或停顿/停录/手动强制重洗，可限定单日重洗）。
   Future<RollingCleanResult?> runRollingClean({
     bool forceRecleanAll = false,
+    DateTime? targetDay,
     bool sessionJustEnded = false,
     int? wallClockNowMs,
     void Function(String status)? onProgress,
@@ -357,6 +358,7 @@ class RecordingPipeline {
       all,
       topicStore: topicStore,
       forceRecleanAll: forceRecleanAll,
+      targetDay: targetDay,
       sessionJustEnded: sessionJustEnded,
       wallClockNowMs: wallClockNowMs,
       onProgress: onProgress,

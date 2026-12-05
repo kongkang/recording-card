@@ -335,6 +335,63 @@ class TopicSegmentationState {
 
   TopicSegmentationState withoutRollingRuns() => const TopicSegmentationState();
 
+  static bool _isSameLocalDay(int epochMs, DateTime day) {
+    if (epochMs <= 0) return false;
+    final dt = DateTime.fromMillisecondsSinceEpoch(epochMs).toLocal();
+    return dt.year == day.year && dt.month == day.month && dt.day == day.day;
+  }
+
+  /// 仅清理指定本地自然日的清洗与分段缓存，其余日期完整保留不动。
+  TopicSegmentationState withoutRollingRunsForDay(DateTime day) {
+    final removedRunKeys = <String>{};
+    final nextRuns = <String, TopicRunSegmentation>{};
+    var nextWatermark = 0;
+    for (final entry in runsByKey.entries) {
+      if (_isSameLocalDay(entry.value.startAtMs, day)) {
+        removedRunKeys.add(entry.key);
+      } else {
+        nextRuns[entry.key] = entry.value;
+        if (entry.value.endAtMs > nextWatermark) {
+          nextWatermark = entry.value.endAtMs;
+        }
+      }
+    }
+    final nextRolling = <String, TopicRunSegmentation>{};
+    for (final entry in rollingByAnchor.entries) {
+      if (_isSameLocalDay(entry.value.startAtMs, day)) {
+        removedRunKeys.add(entry.key);
+      } else {
+        nextRolling[entry.key] = entry.value;
+      }
+    }
+    final nextStages = <String, Map<String, TopicRunSegmentation>>{};
+    for (final taskEntry in stageByTask.entries) {
+      final kept = <String, TopicRunSegmentation>{};
+      for (final runEntry in taskEntry.value.entries) {
+        if (_isSameLocalDay(runEntry.value.startAtMs, day)) {
+          removedRunKeys.add(runEntry.key);
+        } else {
+          kept[runEntry.key] = runEntry.value;
+        }
+      }
+      if (kept.isNotEmpty) {
+        nextStages[taskEntry.key] = kept;
+      }
+    }
+    final nextLocked = <String>{
+      for (final k in lockedRunKeys)
+        if (!removedRunKeys.contains(k)) k,
+    };
+    return TopicSegmentationState(
+      watermarkEndAtMs: nextWatermark,
+      lockedRunKeys: nextLocked,
+      runsByKey: nextRuns,
+      rollingByAnchor: nextRolling,
+      stageByTask: nextStages,
+      organizerVersion: organizerVersion,
+    );
+  }
+
   Map<String, dynamic> toJson() => {
     'v': 2,
     'wm': watermarkEndAtMs,

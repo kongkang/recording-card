@@ -206,6 +206,7 @@ class RollingCleanSegmentService {
     List<RecordingFile> files, {
     required TopicSegmentationStore topicStore,
     bool forceRecleanAll = false,
+    DateTime? targetDay,
     bool sessionJustEnded = false,
     int? wallClockNowMs,
     void Function(String status)? onProgress,
@@ -214,7 +215,11 @@ class RollingCleanSegmentService {
         ? await topicStore.readModifyWrite(
             (current) => current.withoutRollingRuns(),
           )
-        : await topicStore.load();
+        : (targetDay != null
+              ? await topicStore.readModifyWrite(
+                  (current) => current.withoutRollingRunsForDay(targetDay),
+                )
+              : await topicStore.load());
     if (!isReady || files.isEmpty) {
       return RollingCleanResult(state: state);
     }
@@ -242,11 +247,30 @@ class RollingCleanSegmentService {
     final resolvedSpeakerAliasesBySession = <String, Map<String, String>>{};
     final emittedSuggestions = <SpeakerCandidateSuggestion>[];
 
+    bool isGroupInTargetDay(ProjectedSpeechGroup g, List<_TimedUnit> u) {
+      if (targetDay == null) return true;
+      bool matchMs(int ms) {
+        if (ms <= 0) return false;
+        final dt = DateTime.fromMillisecondsSinceEpoch(ms).toLocal();
+        return dt.year == targetDay.year &&
+            dt.month == targetDay.month &&
+            dt.day == targetDay.day;
+      }
+
+      if (matchMs(g.startAtMs)) return true;
+      return u.any((item) => matchMs(item.absStartMs));
+    }
+
     for (var i = 0; i < validGroups.length; i++) {
       final group = validGroups[i].group;
       final units = validGroups[i].units;
+      if (!isGroupInTargetDay(group, units)) {
+        skippedRuns++;
+        continue;
+      }
 
-      final existingRun = forceRecleanAll
+      final forceGroup = forceRecleanAll || targetDay != null;
+      final existingRun = forceGroup
           ? null
           : state.rollingByAnchor[group.anchorSegmentId];
       final uncovered = _uncoveredUnits(units, existingRun);
@@ -265,7 +289,7 @@ class RollingCleanSegmentService {
         uncovered: uncovered,
         isLastGroup: isLastGroup,
         hasLaterGroup: hasLaterGroup,
-        forceRecleanAll: forceRecleanAll,
+        forceRecleanAll: forceGroup,
         sessionJustEnded: sessionJustEnded,
         nowMs: nowMs,
       )) {
@@ -309,12 +333,28 @@ class RollingCleanSegmentService {
         }
       }
 
-      if (groupEvaluatedBatches > 0 && accumulatedSections.isNotEmpty) {
+      if (groupEvaluatedBatches > 0) {
+        final sectionsToSave = accumulatedSections.isNotEmpty
+            ? accumulatedSections
+            : [
+                TopicSectionOverride(
+                  title: '简短语音',
+                  brief: '仅含语气词或零碎短语',
+                  overview: '仅含语气词或零碎短语',
+                  summary: '仅含语气词或零碎短语',
+                  startTurnIndex: 0,
+                  endTurnIndex: 0,
+                  startAtMs: group.startAtMs,
+                  endAtMs: group.endAtMs,
+                  lowValue: true,
+                  cleanedByCloud: true,
+                ),
+              ];
         final updatedRun = TopicRunSegmentation(
           runKey: group.anchorSegmentId,
           startAtMs: group.startAtMs,
           endAtMs: group.endAtMs,
-          sections: accumulatedSections,
+          sections: sectionsToSave,
           evaluatedAtMs: nowMs,
           coveredUtteranceEndMs: coveredEndMs,
           coveredUtteranceIds: coveredIds,
@@ -323,18 +363,21 @@ class RollingCleanSegmentService {
           (latest) => latest.withRollingRun(updatedRun).withOrganizerVersion(2),
         );
         evaluatedRuns++;
-        await _reconcileGroupVoiceprints(
-          sessionId: sessionId,
-          group: group,
-          sections: accumulatedSections,
-          cloudClues: groupCloudClues,
-          resolvedAliasesOut: resolvedSpeakerAliasesBySession,
-          suggestionsOut: emittedSuggestions,
-        );
+        if (accumulatedSections.isNotEmpty) {
+          await _reconcileGroupVoiceprints(
+            sessionId: sessionId,
+            group: group,
+            sections: accumulatedSections,
+            cloudClues: groupCloudClues,
+            resolvedAliasesOut: resolvedSpeakerAliasesBySession,
+            suggestionsOut: emittedSuggestions,
+          );
+        }
       }
     }
 
-    if (evaluatedRuns > 0 || (forceRecleanAll && lastError == null)) {
+    if (evaluatedRuns > 0 ||
+        ((forceRecleanAll || targetDay != null) && lastError == null)) {
       if (state.organizerVersion < 2) {
         state = state.withOrganizerVersion(2);
         await topicStore.save(state);
@@ -834,19 +877,24 @@ class RollingCleanSegmentService {
     return buf.toString();
   }
 
-  ({List<_ParsedRollingSection> sections, List<SemanticSpeakerClue> clues})
+  ({List<_ParsedRollingSection>? sections, List<SemanticSpeakerClue> clues})
   _parseResponse(
     String raw,
     List<_TimedUnit> batch,
   ) {
     final jsonText = _extractJsonObject(raw);
-    if (jsonText == null) return (sections: const [], clues: const []);
-    final decoded = jsonDecode(jsonText);
+    if (jsonText == null) return (sections: null, clues: const []);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(jsonText);
+    } on Object {
+      return (sections: null, clues: const []);
+    }
     if (decoded is! Map<String, dynamic>) {
-      return (sections: const [], clues: const []);
+      return (sections: null, clues: const []);
     }
     final rawSections = decoded['sections'];
-    if (rawSections is! List) return (sections: const [], clues: const []);
+    if (rawSections is! List) return (sections: null, clues: const []);
     final clues = SemanticSpeakerClueExtractor.parseCloudClues(
       decoded['speakerClues'],
       knownNames: _voiceprintStore?.preferredRosterNames(limit: 40).toSet() ??
@@ -944,10 +992,20 @@ class RollingCleanSegmentService {
 
   /// 确保 `[0 .. batch.length - 1]` 全部有效语音都有落脚点，噪音/纯口水不污染有效卡片。
   List<_ParsedRollingSection> _normalizeAndFillCoverage(
-    List<_ParsedRollingSection> parsed,
+    List<_ParsedRollingSection>? parsed,
     List<_TimedUnit> batch,
   ) {
+    if (parsed == null) {
+      return [_localFallbackSection(batch, 0, batch.length - 1)];
+    }
     if (parsed.isEmpty) {
+      final meaningfulChars = [
+        for (final u in batch)
+          if (!isNoiseOrFillerText(u.utterance.text))
+            countMeaningfulChars(u.utterance.text),
+      ].fold<int>(0, (a, b) => a + b);
+      // 模型按规则 1 明确返回 {"sections": []} 跳过纯碎片/口水批时，不强造「录音整理」卡片
+      if (meaningfulChars <= 8) return const [];
       return [_localFallbackSection(batch, 0, batch.length - 1)];
     }
 
@@ -1220,6 +1278,8 @@ class RollingCleanSegmentService {
       audioSource: detected.audioSource,
       audioSourceReason: detected.reason,
     );
+    final isLowVal =
+        isNoiseOrFillerText(seed) || countMeaningfulChars(seed) <= 6;
     return _ParsedRollingSection(
       continuesPrevious: false,
       mergesPreviousParagraph: false,
@@ -1234,6 +1294,7 @@ class RollingCleanSegmentService {
           if (batch[k].utterance.sliceId.trim().isNotEmpty)
             batch[k].utterance.sliceId,
       }.toList(),
+      lowValue: isLowVal,
       audioSource: consistent.audioSource,
       audioSourceReason: consistent.audioSourceReason,
     );

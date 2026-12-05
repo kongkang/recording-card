@@ -971,6 +971,83 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// 列出本地录音库覆盖的自然日（倒序去重，过滤明显异常的未来 RTC 时间戳）。
+  List<DateTime> availableLocalRecordingDays({int limit = 14}) {
+    final now = DateTime.now();
+    final maxYear = now.year + 1;
+    final days = <String, DateTime>{};
+    void addDate(DateTime dt) {
+      if (dt.year < 2020 || dt.year > maxYear) return;
+      final norm = DateTime(dt.year, dt.month, dt.day);
+      final key =
+          '${norm.year}-${norm.month.toString().padLeft(2, '0')}-${norm.day.toString().padLeft(2, '0')}';
+      days.putIfAbsent(key, () => norm);
+    }
+
+    for (final v in segmentViews.values) {
+      if (v.file.isExternalImported) continue;
+      if (v.segment.startAtMs <= 0) continue;
+      addDate(DateTime.fromMillisecondsSinceEpoch(v.segment.startAtMs).toLocal());
+    }
+    if (days.isEmpty) {
+      final today = DateTime(now.year, now.month, now.day);
+      for (final e in _events) {
+        if (e.id.startsWith('getnote-') || e.id.startsWith('ext-')) continue;
+        addDate(today.subtract(Duration(days: e.dayOffset)));
+      }
+    }
+    final list = days.values.toList()..sort((a, b) => b.compareTo(a));
+    if (list.length > limit) return list.sublist(0, limit);
+    return list;
+  }
+
+  /// 仅重洗指定自然日的录音分段（不动其他日期的既有整理结果）。
+  Future<int> recleanDay(
+    DateTime day, {
+    void Function(String status)? onProgress,
+  }) async {
+    final p = _pipeline;
+    if (p == null) return 0;
+    if (_rollingCleanInFlight) return 0;
+    final dayLabel = '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+    _rollingCleanInFlight = true;
+    isRecleaning = true;
+    recleanStatus = '正在清理 $dayLabel 的历史异常切片…';
+    notifyListeners();
+    try {
+      void forward(String msg) {
+        recleanStatus = msg;
+        onProgress?.call(msg);
+        notifyListeners();
+      }
+
+      final sanitized = await p.sanitizeLegacyDirtyRecordings();
+      final res = await p.runRollingClean(
+        targetDay: day,
+        onProgress: forward,
+      );
+      await refreshFromStore();
+      final runs = res?.evaluatedRuns ?? 0;
+      if (res != null && res.error != null && runs == 0) {
+        recleanStatus = '$dayLabel 清洗未完成（请检查登录与云端模型配置）：${res.error}';
+      } else if (p.rollingCleaner?.isReady != true) {
+        recleanStatus = '$dayLabel 已清理 $sanitized 条异常（云端模型未就绪，暂未执行语义重排）';
+      } else if (runs == 0) {
+        recleanStatus = '$dayLabel 未找到需要重洗的本地语音组';
+      } else {
+        recleanStatus = '已完成 $dayLabel 共 $runs 组录音清洗整理（其余日期保持不变）';
+      }
+      return runs;
+    } on Object catch (e) {
+      recleanStatus = '按日重洗失败：$e';
+      return 0;
+    } finally {
+      _rollingCleanInFlight = false;
+      isRecleaning = false;
+      notifyListeners();
+    }
+  }
+
   /// 开发者设置手动触发：清理旧版垃圾标点/占位并按当前周期与重叠配置重洗本地全部有声记录。
   Future<int> recleanAllRecordings({
     void Function(String status)? onProgress,

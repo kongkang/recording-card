@@ -902,4 +902,290 @@ void main() {
       expect(find.textContaining('疑似视频/媒体外放 · 科技短视频解说句式'), findsOneWidget);
     });
   });
+
+  group('空 sections 碎片屏蔽与按日期单独重洗', () {
+    test('模型返回 {"sections": []} 跳过纯碎片批时，不造假「录音整理」普通卡片且锁定已覆盖防死循环', () async {
+      final tmp = await Directory.systemTemp.createTemp('rc-empty-sec-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final store = RecordingStore(
+        root: tmp,
+        jsonStore: JsonStore(store: InMemoryStore()),
+      );
+      final topicStore = TopicSegmentationStore(resolveRoot: store.root);
+      final start = DateTime(2026, 12, 2, 15, 25).millisecondsSinceEpoch;
+      final file = RecordingFile(
+        deviceName: 'FRAG.WAV',
+        session: 'SES_FRAG',
+        seq: 1,
+        startAtMs: start,
+        apmPath: '${tmp.path}/frag.apm',
+        createdAtMs: start,
+        durationMs: 60000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '01', index: 0, startMs: 0, endMs: 60000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(id: 'u0', sliceId: '01', startMs: 1000, endMs: 2500, text: '就', speakerLabel: '说话人 1'),
+          RawUtterance(id: 'u1', sliceId: '01', startMs: 5000, endMs: 7000, text: '开你', speakerLabel: '说话人 1'),
+          RawUtterance(id: 'u2', sliceId: '01', startMs: 9000, endMs: 12000, text: '嗯 是 五', speakerLabel: '说话人 1'),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-frag-0',
+            sessionId: 'SES_FRAG',
+            index: 0,
+            startAtMs: start,
+            endAtMs: start + 60000,
+            title: '实时切片 #1',
+            brief: '',
+            status: SegmentStatus.closed,
+            sliceIds: const ['01'],
+          ),
+        ],
+      );
+
+      final chat = _CapturingChat((_, _, _) => jsonEncode({'sections': []}));
+      final cleaner = RollingCleanSegmentService(
+        chat: chat,
+        modelResolver: () => 'qwen-plus',
+        ready: () => true,
+        resolveRoot: store.root,
+      );
+
+      final res1 = await cleaner.run([file], topicStore: topicStore);
+      expect(chat.calls, hasLength(1));
+      final run = res1.state.rollingByAnchor['seg-frag-0'];
+      expect(run, isNotNull);
+      expect(run!.coveredUtteranceIds, hasLength(3));
+      expect(run.sections.single.lowValue, isTrue);
+      expect(run.sections.single.title, isNot('录音整理'));
+
+      // 投影后应被判定为低价值碎碎念，绝不以普通「录音整理」卡现身
+      final proj = SegmentProjection.build([file], topicState: res1.state);
+      expect(
+        RecordValueClassifier.isLowValueForTimeline(
+          proj.events.single,
+          hasActivePhotos: false,
+        ),
+        isTrue,
+      );
+
+      // 再次触发不应重复调用模型（已幂等锁定）
+      await cleaner.run([file], topicStore: topicStore);
+      expect(chat.calls, hasLength(1));
+    });
+
+    test('JSON 解析失败回退 _localFallbackSection 时，<=6 字碎片自动标为 lowValue=true', () async {
+      final tmp = await Directory.systemTemp.createTemp('rc-bad-json-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final store = RecordingStore(
+        root: tmp,
+        jsonStore: JsonStore(store: InMemoryStore()),
+      );
+      final topicStore = TopicSegmentationStore(resolveRoot: store.root);
+      final start = DateTime(2026, 12, 2, 16, 15).millisecondsSinceEpoch;
+      final file = RecordingFile(
+        deviceName: 'BADJSON.WAV',
+        session: 'SES_BJ',
+        seq: 1,
+        startAtMs: start,
+        apmPath: '${tmp.path}/bj.apm',
+        createdAtMs: start,
+        durationMs: 30000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '01', index: 0, startMs: 0, endMs: 30000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(id: 'u0', sliceId: '01', startMs: 1000, endMs: 3000, text: '以吗可', speakerLabel: '说话人 1'),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-bj-0',
+            sessionId: 'SES_BJ',
+            index: 0,
+            startAtMs: start,
+            endAtMs: start + 30000,
+            title: '实时切片 #1',
+            brief: '',
+            status: SegmentStatus.closed,
+            sliceIds: const ['01'],
+          ),
+        ],
+      );
+
+      final cleaner = RollingCleanSegmentService(
+        chat: _CapturingChat((_, _, _) => 'NOT_JSON'),
+        modelResolver: () => 'qwen-plus',
+        ready: () => true,
+        resolveRoot: store.root,
+      );
+      final res = await cleaner.run([file], topicStore: topicStore);
+      final sec = res.state.rollingByAnchor['seg-bj-0']!.sections.single;
+      expect(sec.lowValue, isTrue);
+    });
+
+    test('targetDay 仅清理并重跑指定日期（2026-12-02），其余日期既有清洗结果完整保留不动', () async {
+      final tmp = await Directory.systemTemp.createTemp('rc-day-reclean-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final store = RecordingStore(
+        root: tmp,
+        jsonStore: JsonStore(store: InMemoryStore()),
+      );
+      final topicStore = TopicSegmentationStore(resolveRoot: store.root);
+
+      final dec1Start = DateTime(2026, 12, 1, 10, 0).millisecondsSinceEpoch;
+      final dec2Start = DateTime(2026, 12, 2, 14, 0).millisecondsSinceEpoch;
+
+      final dec1File = RecordingFile(
+        deviceName: 'DEC1.WAV',
+        session: 'SES_D1',
+        seq: 1,
+        startAtMs: dec1Start,
+        apmPath: '${tmp.path}/d1.apm',
+        createdAtMs: dec1Start,
+        durationMs: 60000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '01', index: 0, startMs: 0, endMs: 60000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(id: 'u1', sliceId: '01', startMs: 1000, endMs: 20000, text: '12月1日的原始讨论保留。', speakerLabel: '说话人 1'),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-dec1',
+            sessionId: 'SES_D1',
+            index: 0,
+            startAtMs: dec1Start,
+            endAtMs: dec1Start + 60000,
+            title: '12月1日旧标题',
+            brief: '',
+            status: SegmentStatus.closed,
+            sliceIds: const ['01'],
+          ),
+        ],
+      );
+
+      final dec2File = RecordingFile(
+        deviceName: 'DEC2.WAV',
+        session: 'SES_D2',
+        seq: 1,
+        startAtMs: dec2Start,
+        apmPath: '${tmp.path}/d2.apm',
+        createdAtMs: dec2Start,
+        durationMs: 60000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '01', index: 0, startMs: 0, endMs: 60000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(id: 'u2', sliceId: '01', startMs: 1000, endMs: 25000, text: '12月2日需要按新规则重新拆分的业务会议内容。', speakerLabel: '说话人 1'),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-dec2',
+            sessionId: 'SES_D2',
+            index: 0,
+            startAtMs: dec2Start,
+            endAtMs: dec2Start + 60000,
+            title: '录音整理',
+            brief: '',
+            status: SegmentStatus.closed,
+            sliceIds: const ['01'],
+          ),
+        ],
+      );
+
+      // 预置两天已有的清洗状态
+      await topicStore.save(
+        TopicSegmentationState(
+          watermarkEndAtMs: dec2Start + 60000,
+          lockedRunKeys: const {'seg-dec1', 'seg-dec2'},
+          rollingByAnchor: {
+            'seg-dec1': TopicRunSegmentation(
+              runKey: 'seg-dec1',
+              startAtMs: dec1Start,
+              endAtMs: dec1Start + 60000,
+              evaluatedAtMs: dec1Start + 70000,
+              coveredUtteranceEndMs: dec1Start + 20000,
+              coveredUtteranceIds: {'${dec1File.id}::u1'},
+              sections: const [
+                TopicSectionOverride(
+                  title: '12月1日已定稿标题',
+                  brief: '12月1日摘要必须原样保留。',
+                  startTurnIndex: 0,
+                  endTurnIndex: 0,
+                ),
+              ],
+            ),
+            'seg-dec2': TopicRunSegmentation(
+              runKey: 'seg-dec2',
+              startAtMs: dec2Start,
+              endAtMs: dec2Start + 60000,
+              evaluatedAtMs: dec2Start + 70000,
+              coveredUtteranceEndMs: dec2Start + 25000,
+              coveredUtteranceIds: {'${dec2File.id}::u2'},
+              sections: const [
+                TopicSectionOverride(
+                  title: '录音整理',
+                  brief: '旧碎片',
+                  startTurnIndex: 0,
+                  endTurnIndex: 0,
+                ),
+              ],
+            ),
+          },
+        ),
+      );
+
+      final chat = _CapturingChat(
+        (_, _, _) => jsonEncode({
+          'sections': [
+            {
+              'continuesPrevious': false,
+              'audioSource': 'conversation',
+              'title': '12月2日新逻辑拆分会议',
+              'brief': '按新提示词与防口水规则重新整理 12月2日业务会议内容。',
+              'paragraphs': [
+                {
+                  'uStart': 0,
+                  'uEnd': 0,
+                  'speaker': '说话人 1',
+                  'text': '12月2日需要按新规则重新拆分的业务会议内容。',
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      final cleaner = RollingCleanSegmentService(
+        chat: chat,
+        modelResolver: () => 'qwen-plus',
+        ready: () => true,
+        resolveRoot: store.root,
+      );
+
+      final res = await cleaner.run(
+        [dec1File, dec2File],
+        topicStore: topicStore,
+        targetDay: DateTime(2026, 12, 2),
+      );
+
+      expect(res.evaluatedRuns, 1);
+      expect(chat.calls, hasLength(1));
+      // 验证只重洗了 12-02，12-01 原封不动
+      expect(
+        res.state.rollingByAnchor['seg-dec1']?.sections.single.title,
+        '12月1日已定稿标题',
+      );
+      expect(
+        res.state.rollingByAnchor['seg-dec2']?.sections.single.title,
+        '12月2日新逻辑拆分会议',
+      );
+      expect(res.state.lockedRunKeys.contains('seg-dec2'), isFalse);
+      expect(res.state.lockedRunKeys.contains('seg-dec1'), isTrue);
+    });
+  });
 }

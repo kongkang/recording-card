@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../../core/config/remote/model_gateway_config.dart';
 import '../../core/device/card_gateway.dart';
 import '../../core/store/agent_config_store.dart';
+import '../../core/store/app_store.dart';
 import '../../core/store/device_store.dart';
 import '../../core/store/membership_store.dart';
 import '../../core/store/ui_style_store.dart';
@@ -5550,6 +5551,7 @@ class _DeveloperCleanBody extends StatelessWidget {
                   builder: (context, _) => Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      _RecleanByDayControls(store: store),
                       FilledButton.icon(
                         key: const Key('dev-reclean-btn'),
                         onPressed: store.isRecleaning
@@ -6235,6 +6237,69 @@ class _ICloudSyncSubBodyState extends State<_ICloudSyncSubBody> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _RecleanByDayControls extends StatefulWidget {
+  const _RecleanByDayControls({required this.store});
+
+  final AppStore store;
+
+  @override
+  State<_RecleanByDayControls> createState() => _RecleanByDayControlsState();
+}
+
+class _RecleanByDayControlsState extends State<_RecleanByDayControls> {
+  DateTime? _selectedDay;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.rc;
+    final days = widget.store.availableLocalRecordingDays(limit: 7);
+    if (days.isEmpty) return const SizedBox.shrink();
+    final active = (_selectedDay != null && days.contains(_selectedDay))
+        ? _selectedDay!
+        : days.first;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '按日期单独重洗（不动其他日期）',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+            color: c.sec,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final d in days)
+              ChoiceChip(
+                key: Key('dev-reclean-day-chip-${d.year}-${d.month}-${d.day}'),
+                label: Text('${d.month}月${d.day}日'),
+                selected: d == active,
+                onSelected: widget.store.isRecleaning
+                    ? null
+                    : (_) => setState(() => _selectedDay = d),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const Key('dev-reclean-day-btn'),
+          onPressed: widget.store.isRecleaning
+              ? null
+              : () => unawaited(widget.store.recleanDay(active)),
+          icon: const Icon(Icons.calendar_today_outlined, size: 16),
+          label: Text('仅重洗 ${active.month}月${active.day}日'),
+        ),
+        const SizedBox(height: 10),
+      ],
     );
   }
 }
