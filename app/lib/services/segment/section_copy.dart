@@ -14,6 +14,7 @@ class SectionCopy {
     required this.brief,
     required this.overview,
     required this.summary,
+    this.conclusions = const [],
     this.audioSource = '',
     this.audioSourceReason = '',
   });
@@ -22,8 +23,27 @@ class SectionCopy {
   final String brief;
   final String overview;
   final String summary;
+  final List<String> conclusions;
   final String audioSource;
   final String audioSourceReason;
+
+  /// 清洗并裁剪结论/要点列表：去除空串、纯口水/噪音、小于 4 字的无信息条目，大小写去重并最多保留 3 条。
+  static List<String> sanitizeConclusions(Iterable<Object?> raw) {
+    final out = <String>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item == null) continue;
+      final text = '$item'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (text.isEmpty) continue;
+      if (!isMeaningfulSpeechText(text) || isNoiseOrFillerText(text)) continue;
+      if (countMeaningfulChars(text) < 4) continue;
+      final norm = text.toLowerCase();
+      if (!seen.add(norm)) continue;
+      out.add(text);
+      if (out.length >= 3) break;
+    }
+    return List<String>.unmodifiable(out);
+  }
 
   factory SectionCopy.fromModel(Map<dynamic, dynamic> map) {
     String read(String key) => '${map[key] ?? ''}'.trim();
@@ -36,6 +56,11 @@ class SectionCopy {
         ? overviewRaw
         : (summary.isNotEmpty ? summary : brief);
     final resolvedSummary = summary.isNotEmpty ? summary : brief;
+    final rawConclusions =
+        map['conclusions'] ?? map['keyPoints'] ?? map['key_points'];
+    final conclusions = rawConclusions is Iterable
+        ? sanitizeConclusions(rawConclusions)
+        : const <String>[];
     final rawSource = read('audioSource').isNotEmpty
         ? read('audioSource')
         : read('audio_source');
@@ -48,6 +73,7 @@ class SectionCopy {
       brief: brief,
       overview: overview,
       summary: resolvedSummary,
+      conclusions: conclusions,
       audioSource: source,
       audioSourceReason: reason,
     );
@@ -83,6 +109,7 @@ class SectionCopy {
     required String summary,
     required String bodySeedText,
     String fallbackTitle = '语音片段',
+    List<String> conclusions = const [],
     String audioSource = '',
     String audioSourceReason = '',
   }) {
@@ -132,6 +159,7 @@ class SectionCopy {
       brief: resolvedBrief,
       overview: resolvedOverview,
       summary: resolvedSummary,
+      conclusions: sanitizeConclusions(conclusions),
       audioSource: audioSource.trim(),
       audioSourceReason: audioSourceReason.trim(),
     );

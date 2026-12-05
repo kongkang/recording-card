@@ -77,6 +77,7 @@ class _ParsedRollingSection {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.conclusions = const [],
     this.audioSource = '',
     this.audioSourceReason = '',
   });
@@ -91,6 +92,7 @@ class _ParsedRollingSection {
   final List<_ParsedParagraph> paragraphs;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final List<String> conclusions;
   final String audioSource;
   final String audioSourceReason;
 }
@@ -876,7 +878,8 @@ class RollingCleanSegmentService {
         '4. **按说话人与语义润色自然段，且保证标题与描述严格一致**：\n'
         '   - `paragraphs`: `{"uStart":起始u,"uEnd":结束u,"speaker":"说话人标签","text":"合并去口水后的自然段"}`（同人连续完整意思合并，不按分片切碎）；\n'
         '   - `title`: 6-18字高度凝练且信息完整的具体标题，必须准确概括本段 `paragraphs` 的核心议题（媒体外放可如 `短视频：Rust重写轻量3D建模`）；严禁单字或口水应答标题；\n'
-        '   - `summary` / `brief` / `overview`: 必须与 `title` 及 `paragraphs` 描述同一对象和范围。`brief` 为 1-2 句干练摘要，`summary` 可与 `brief` 一致，`overview` 为 2-4 句阶段概述；\n'
+        '   - `summary` / `brief` / `overview`: 必须与 `title` 及 `paragraphs` 描述同一对象和范围。`brief`（1~2 句，35~90 字）优先采用「核心主题 + 明确结论/决定/下一步」结构，让用户不点总结就能在首屏看懂讲了什么、定了什么；无明确结论时客观简述主题，严禁编造。`summary` 可与 `brief` 一致，`overview` 为 2-4 句阶段概述；\n'
+        '   - `conclusions`: 可选数组，仅当原文有明确共识、决定或待办时输出 1~3 条单句（例如 `["周五前完成接口联调", "周四对齐客户试用名单"]`）；闲聊或无明确结论时必须返回 `[]`，严禁凑数或编造；\n'
         '   - `continuesPrevious`: 若紧接 `previousSection` 且属于同一对话/同一主题且 `audioSource` 一致则为 `true`，并**必须重新生成涵盖「前文 + 本批新增」全貌的 `title` / `summary` / `brief` / `overview`**（绝不可只写一半）；若新切换话题或 `audioSource` 变化（如从对话切到刷视频），必须为 `false`；\n'
         '   - `mergesPreviousParagraph`: 仅当 `continuesPrevious=true` 且首段确系上批末句打断续说时为 `true`（只输出新增续接部分）；\n'
         '   - `lowValue`: 仅当独立片段纯属试麦、单字、寒暄口水（如“嗯，好的”“喂喂试一下”）且无法并入相邻话题时设为 `true`。',
@@ -886,7 +889,7 @@ class RollingCleanSegmentService {
       )
       ..writeln(
         '6. **忠实不编造**：严格忠于输入事实，只输出合法 JSON：'
-        '{"sections":[{"continuesPrevious":false,"mergesPreviousParagraph":false,"lowValue":false,"audioSource":"conversation","audioSourceReason":"","title":"...","summary":"...","brief":"...","overview":"...","tags":["关键词"],"paragraphs":[{"uStart":0,"uEnd":2,"speaker":"说话人 1","text":"..."}]}],"speakerClues":[{"slot":"说话人 1","name":"真实姓名","confidence":0.86,"kind":"vocative","evidence":"原文依据"}]}。'
+        '{"sections":[{"continuesPrevious":false,"mergesPreviousParagraph":false,"lowValue":false,"audioSource":"conversation","audioSourceReason":"","title":"...","summary":"...","brief":"...","overview":"...","conclusions":[],"tags":["关键词"],"paragraphs":[{"uStart":0,"uEnd":2,"speaker":"说话人 1","text":"..."}]}],"speakerClues":[{"slot":"说话人 1","name":"真实姓名","confidence":0.86,"kind":"vocative","evidence":"原文依据"}]}。'
         '其中 `speakerClues` 为可选字段：仅当对话中出现自报家门或直接呼语-应答对时填写；不确定请省略或返回 `[]`。'
         '不要输出 Markdown 代码块之外的多余说明。',
       );
@@ -1008,6 +1011,7 @@ class RollingCleanSegmentService {
           paragraphs: paras,
           evidenceSliceIds: evIds,
           lowValue: s['lowValue'] == true,
+          conclusions: copy.conclusions,
           audioSource: copy.audioSource,
           audioSourceReason: copy.audioSourceReason,
         ),
@@ -1055,6 +1059,7 @@ class RollingCleanSegmentService {
             paragraphs: sortedParas,
             evidenceSliceIds: sec.evidenceSliceIds,
             lowValue: sec.lowValue,
+            conclusions: sec.conclusions,
             audioSource: sec.audioSource,
             audioSourceReason: sec.audioSourceReason,
           );
@@ -1143,6 +1148,7 @@ class RollingCleanSegmentService {
           paragraphs: paras,
           evidenceSliceIds: sec.evidenceSliceIds,
           lowValue: sec.lowValue,
+          conclusions: sec.conclusions,
           audioSource: sec.audioSource,
           audioSourceReason: sec.audioSourceReason,
         ),
@@ -1253,6 +1259,7 @@ class RollingCleanSegmentService {
       summary: sec.summary,
       bodySeedText: seedText,
       fallbackTitle: '阶段整理',
+      conclusions: sec.conclusions,
       audioSource: sec.audioSource,
       audioSourceReason: sec.audioSourceReason,
     );
@@ -1267,6 +1274,7 @@ class RollingCleanSegmentService {
       paragraphs: merged,
       evidenceSliceIds: sec.evidenceSliceIds,
       lowValue: sec.lowValue,
+      conclusions: consistent.conclusions,
       audioSource: consistent.audioSource,
       audioSourceReason: consistent.audioSourceReason,
     );
@@ -1338,6 +1346,9 @@ class RollingCleanSegmentService {
             ? sec.overview
             : prev.overview;
         final mergedSeed = mergedParas.map((p) => p.text).join(' ');
+        final mergedConclusions = sec.conclusions.isNotEmpty
+            ? sec.conclusions
+            : prev.conclusions;
         final consistent = SectionCopy.resolveConsistent(
           title: incomingTitleValid ? sec.title : prev.title,
           brief: nextBrief,
@@ -1345,6 +1356,7 @@ class RollingCleanSegmentService {
           summary: nextSummary,
           bodySeedText: mergedSeed,
           fallbackTitle: '阶段整理',
+          conclusions: mergedConclusions,
           audioSource: sec.audioSource.isNotEmpty
               ? sec.audioSource
               : prev.audioSource,
@@ -1368,6 +1380,7 @@ class RollingCleanSegmentService {
             ...sec.evidenceSliceIds,
           }.toList(),
           lowValue: prev.lowValue && sec.lowValue,
+          conclusions: consistent.conclusions,
           audioSource: consistent.audioSource,
           audioSourceReason: consistent.audioSourceReason,
         );
@@ -1387,6 +1400,7 @@ class RollingCleanSegmentService {
             endAtMs: secEnd,
             evidenceSliceIds: sec.evidenceSliceIds,
             lowValue: sec.lowValue,
+            conclusions: sec.conclusions,
             audioSource: sec.audioSource,
             audioSourceReason: sec.audioSourceReason,
           ),

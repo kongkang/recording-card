@@ -77,6 +77,7 @@ class TopicSectionOverride {
     this.endAtMs = 0,
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.conclusions = const [],
     this.audioSource = '',
     this.audioSourceReason = '',
   });
@@ -94,6 +95,7 @@ class TopicSectionOverride {
   final int endAtMs;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final List<String> conclusions;
   final String audioSource;
   final String audioSourceReason;
 
@@ -111,6 +113,7 @@ class TopicSectionOverride {
     int? endAtMs,
     List<String>? evidenceSliceIds,
     bool? lowValue,
+    List<String>? conclusions,
     String? audioSource,
     String? audioSourceReason,
   }) => TopicSectionOverride(
@@ -127,6 +130,7 @@ class TopicSectionOverride {
     endAtMs: endAtMs ?? this.endAtMs,
     evidenceSliceIds: evidenceSliceIds ?? this.evidenceSliceIds,
     lowValue: lowValue ?? this.lowValue,
+    conclusions: conclusions ?? this.conclusions,
     audioSource: audioSource ?? this.audioSource,
     audioSourceReason: audioSourceReason ?? this.audioSourceReason,
   );
@@ -145,6 +149,7 @@ class TopicSectionOverride {
     if (endAtMs > 0) 'ea': endAtMs,
     if (evidenceSliceIds.isNotEmpty) 'ev': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (conclusions.isNotEmpty) 'co': conclusions,
     if (audioSource.trim().isNotEmpty &&
         AudioSourceKind.normalize(audioSource) != AudioSourceKind.conversation)
       'as': AudioSourceKind.normalize(audioSource),
@@ -171,6 +176,10 @@ class TopicSectionOverride {
           for (final s in (j['ev'] as List? ?? const [])) '$s',
         ],
         lowValue: j['lv'] == true,
+        conclusions: [
+          for (final c in ((j['co'] ?? j['conclusions']) as List? ?? const []))
+            if ('$c'.trim().isNotEmpty) '$c'.trim(),
+        ],
         audioSource: '${j['as'] ?? ''}'.trim().isEmpty
             ? ''
             : AudioSourceKind.normalize('${j['as'] ?? ''}'),

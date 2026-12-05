@@ -157,6 +157,9 @@ class RecordEvent {
   /// 音频来源推断依据（简短原因）。
   final String? audioSourceReason;
 
+  /// 有原文依据的 1~3 条明确结论/决定/行动项（无明确结论时为空）。
+  final List<String> conclusions;
+
   bool get isSuspectedMedia => AudioSourceKind.isMedia(audioSource);
 
   const RecordEvent({
@@ -182,6 +185,7 @@ class RecordEvent {
     this.forkGroupId,
     this.audioSource,
     this.audioSourceReason,
+    this.conclusions = const [],
   });
 }
 
@@ -220,6 +224,7 @@ extension RecordEventJson on RecordEvent {
           'as': AudioSourceKind.normalize(audioSource),
         if (audioSourceReason != null && audioSourceReason!.isNotEmpty)
           'asr': audioSourceReason,
+        if (conclusions.isNotEmpty) 'co': conclusions,
       };
 }
 
@@ -256,5 +261,9 @@ RecordEvent recordEventFromJson(Map<String, dynamic> j) {
     forkGroupId: j['fork'] as String?,
     audioSource: j['as'] as String?,
     audioSourceReason: j['asr'] as String?,
+    conclusions: [
+      for (final c in ((j['co'] ?? j['conclusions']) as List? ?? const []))
+        if ('$c'.trim().isNotEmpty) '$c'.trim(),
+    ],
   );
 }
