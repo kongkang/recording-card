@@ -70,6 +70,7 @@ class OrganizedSection {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.conclusions = const [],
     this.audioSource = '',
     this.audioSourceReason = '',
   });
@@ -85,6 +86,7 @@ class OrganizedSection {
   final String summary;
   final List<String> evidenceSliceIds;
   final bool lowValue;
+  final List<String> conclusions;
   final String audioSource;
   final String audioSourceReason;
 
@@ -100,6 +102,7 @@ class OrganizedSection {
     if (summary.isNotEmpty) 'summary': summary,
     if (evidenceSliceIds.isNotEmpty) 'evidenceSliceIds': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (conclusions.isNotEmpty) 'conclusions': conclusions,
     if (audioSource.trim().isNotEmpty &&
         AudioSourceKind.normalize(audioSource) != AudioSourceKind.conversation)
       'as': AudioSourceKind.normalize(audioSource),
@@ -127,6 +130,7 @@ class OrganizedSection {
       summary: copy.summary,
       evidenceSliceIds: SectionCopy.evidenceSliceIds(json),
       lowValue: json['lv'] == true || json['lowValue'] == true,
+      conclusions: copy.conclusions,
       audioSource: rawAs.isEmpty ? '' : AudioSourceKind.normalize(rawAs),
       audioSourceReason:
           '${json['asr'] ?? json['audioSourceReason'] ?? ''}'.trim(),
@@ -147,6 +151,7 @@ class OrganizedSection {
     endAtMs: endAtMs,
     evidenceSliceIds: evidenceSliceIds,
     lowValue: lowValue,
+    conclusions: conclusions,
     audioSource: audioSource,
     audioSourceReason: audioSourceReason,
   );
@@ -226,6 +231,7 @@ class OrganizedPayload {
           summary: section.summary.isNotEmpty ? section.summary : section.brief,
           evidenceSliceIds: section.evidenceSliceIds,
           lowValue: section.lowValue,
+          conclusions: section.conclusions,
           audioSource: section.audioSource,
           audioSourceReason: section.audioSourceReason,
         ),
@@ -380,10 +386,10 @@ overlapContext 只用来衔接，不要原样重复输出。
 核心规则：
 1. 严禁合并不同音频来源：`audioSource` 为 `"media"`（疑似短视频/抖音/视频号/播客外放）的阶段只能同类归拢，绝不能与 `"conversation"`（真实对话/口述）合并进同一张卡片。
 2. 独立话题不强合：同一工作状态下的相邻片段若探讨同一项目/议题可归拢；一旦明显切换为另一个独立项目、另一通电话或另一件事，应保持拆开，不强行拼成一张大卡。
-3. 标题与描述强一致：每次合并多个 `sourceIndexes` 时，必须基于全部被合并阶段的内容重新撰写概括全局的 `title`、`brief`、`summary`、`overview`，绝不能只拿第一段的标题或只描述某一半；严禁生成单字标题或「嗯，好的」「好的」「可以」「行」「Yeah」「Okay」等纯口水应答标题。
-4. 脱离主活动且无实质价值的 1~2 句碎语标为 `"lowValue": true`。
+3. 标题与描述强一致：每次合并多个 `sourceIndexes` 时，必须基于全部被合并阶段的内容重新撰写概括全局的 `title`、`brief`、`summary`、`overview`，绝不能只拿第一段的标题或只描述某一半；`brief` 优先采用「核心主题 + 明确结论/决定/下一步」结构，让用户在首屏不用手动总结就能看懂结果；严禁生成单字标题或「嗯，好的」「好的」「可以」「行」「Yeah」「Okay」等纯口水应答标题。
+4. 可选 `conclusions`：若被合并阶段中存在有原文依据的明确结论、决定或待办，可提取 1~3 条单句写入 `conclusions`；闲聊或无明确结论时返回 `[]`，严禁凑数或编造。脱离主活动且无实质价值的 1~2 句碎语标为 `"lowValue": true`。
 只输出一个 JSON 对象，不要 Markdown：
-{"sections":[{"title":"","brief":"","summary":"","overview":"","audioSource":"conversation","audioSourceReason":"","lowValue":false,"sourceIndexes":[0],"paragraphs":[{"speaker":"","text":""}]}]}
+{"sections":[{"title":"","brief":"","summary":"","overview":"","conclusions":[],"audioSource":"conversation","audioSourceReason":"","lowValue":false,"sourceIndexes":[0],"paragraphs":[{"speaker":"","text":""}]}]}
 sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进同一个 sourceIndexes。
 若只返回 summary，将同时用作 brief 与 overview。不要把情绪或其他工程标记写进标题、摘要或段落。
 '''
@@ -396,6 +402,7 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
     'brief': section.brief,
     'overview': section.overview,
     if (section.summary.isNotEmpty) 'summary': section.summary,
+    if (section.conclusions.isNotEmpty) 'conclusions': section.conclusions,
     if (section.audioSource.trim().isNotEmpty)
       'audioSource': AudioSourceKind.normalize(section.audioSource),
     if (section.audioSourceReason.trim().isNotEmpty)
@@ -561,6 +568,13 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
                   : (copy.title.isNotEmpty
                         ? copy.title
                         : (sources.length == 1 ? sources.first.title : '')));
+        final mergedConclusions = splitMode
+            ? sources.first.conclusions
+            : (copy.conclusions.isNotEmpty
+                  ? copy.conclusions
+                  : SectionCopy.sanitizeConclusions([
+                      for (final s in sources) ...s.conclusions,
+                    ]));
         final consistent = SectionCopy.resolveConsistent(
           title: rawTitleInput,
           brief: splitMode
@@ -576,6 +590,7 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
               : (copy.summary.isNotEmpty ? copy.summary : mergedBriefSeed),
           bodySeedText: mergedBodySeed,
           fallbackTitle: '阶段整理',
+          conclusions: mergedConclusions,
           audioSource: resolvedSourceKind,
           audioSourceReason: resolvedSourceReason,
         );
@@ -598,6 +613,7 @@ sourceIndexes 指向本次 sections 数组的下标。能合并的阶段放进�
                     fallback: inheritedEvidence,
                   ),
             lowValue: isLowValue,
+            conclusions: consistent.conclusions,
             audioSource: consistent.audioSource,
             audioSourceReason: consistent.audioSourceReason,
           ),

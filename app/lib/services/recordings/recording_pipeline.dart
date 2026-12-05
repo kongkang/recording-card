@@ -312,6 +312,7 @@ class RecordingPipeline {
               summary: consistent.summary,
               evidenceSliceIds: seg.evidenceSliceIds,
               lowValue: seg.lowValue,
+              conclusions: seg.conclusions,
               audioSource: consistent.audioSource,
               audioSourceReason: consistent.audioSourceReason,
               explicitSessionEnd: seg.explicitSessionEnd,

@@ -60,8 +60,13 @@ class _DetailSilentEmptyEntry extends _DetailListEntry {
 }
 
 class _DetailOverviewEntry extends _DetailListEntry {
-  const _DetailOverviewEntry(this.text);
+  const _DetailOverviewEntry({
+    required this.text,
+    required this.conclusions,
+  });
+
   final String text;
+  final List<String> conclusions;
 }
 
 class _DetailSpeakerSuggestBannerEntry extends _DetailListEntry {
@@ -190,6 +195,7 @@ class _DetailPageState extends State<DetailPage> {
   int _selectedMergedSliceIdx = 0;
   int _nocturneScrubIdx = 4;
   bool _showForkCompare = false;
+  bool _takeawaysExpanded = true;
   _DetailHeaderMemo? _headerMemo;
   _DetailEntriesMemo? _entriesMemo;
 
@@ -207,6 +213,7 @@ class _DetailPageState extends State<DetailPage> {
       _selectedMergedSliceIdx = 0;
       _nocturneScrubIdx = 4;
       _showForkCompare = false;
+      _takeawaysExpanded = true;
       _headerMemo = null;
       _entriesMemo = null;
     }
@@ -910,39 +917,124 @@ class _DetailPageState extends State<DetailPage> {
           eventIds: [eventId],
           margin: const EdgeInsets.only(bottom: 14),
         );
-      case _DetailOverviewEntry(:final text):
+      case _DetailOverviewEntry(:final text, :final conclusions):
+        final hasConclusions = conclusions.isNotEmpty;
         return Padding(
           padding: const EdgeInsets.only(bottom: 14),
-          child: Container(
-            key: const Key('detail-overview-card'),
-            width: double.infinity,
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: c.bg,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: c.sep),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '阶段概述',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: c.sec,
+          child: KeyedSubtree(
+            key: const Key('detail-takeaways-card'),
+            child: Container(
+              key: const Key('detail-overview-card'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: c.bg,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.sep),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          hasConclusions ? '主题与结论' : '阶段概述',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: c.label,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        key: const Key('detail-takeaways-toggle'),
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () => setState(
+                          () => _takeawaysExpanded = !_takeawaysExpanded,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _takeawaysExpanded ? '收起' : '展开',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.sec,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                _takeawaysExpanded
+                                    ? Icons.keyboard_arrow_up_rounded
+                                    : Icons.keyboard_arrow_down_rounded,
+                                size: 15,
+                                color: c.sec,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  text,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.55,
-                    color: c.ink,
-                  ),
-                ),
-              ],
+                  if (_takeawaysExpanded) ...[
+                    if (text.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        text,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.55,
+                          color: c.ink,
+                        ),
+                      ),
+                    ],
+                    if (hasConclusions) ...[
+                      SizedBox(height: text.isNotEmpty ? 8 : 6),
+                      for (var i = 0; i < conclusions.length; i++)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            bottom: i == conclusions.length - 1 ? 0 : 4,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6, right: 6),
+                                child: Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: context.rcStyle.accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  conclusions[i],
+                                  key: Key('detail-conclusion-$i'),
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    height: 1.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: c.label,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                ],
+              ),
             ),
           ),
         );
@@ -1471,20 +1563,40 @@ class _DetailPageState extends State<DetailPage> {
       return cmp != 0 ? cmp : a.order.compareTo(b.order);
     });
 
-    final overviewText = e.longText.trim();
     final joinedFirst =
         groups.isNotEmpty ? groups.first.paragraphs.join('\n') : '';
-    final showOverviewCard =
+    bool isReadableBody(String candidate) {
+      final t = candidate.trim();
+      if (t.isEmpty) return false;
+      if (!isMeaningfulSpeechText(t) || isNoiseOrFillerText(t)) return false;
+      if (t == '尚无摘要' || t == e.title.trim()) return false;
+      if (t.contains('未检测到有效人声') ||
+          t.contains('没有识别到人声') ||
+          t.startsWith('已保存本地原始转写')) {
+        return false;
+      }
+      if (groups.length == 1 && t == joinedFirst.trim()) return false;
+      return true;
+    }
+
+    final overviewText = e.longText.trim();
+    final briefText = e.brief.trim();
+    final readableSummary = isReadableBody(overviewText)
+        ? overviewText
+        : (isReadableBody(briefText) ? briefText : '');
+    final showTakeawaysCard =
+        !e.live &&
+        !e.lowValue &&
         groups.isNotEmpty &&
-        isMeaningfulSpeechText(overviewText) &&
-        !overviewText.contains('未检测到有效人声') &&
-        !overviewText.contains('没有识别到人声') &&
-        !overviewText.startsWith('已保存本地原始转写') &&
-        !(groups.length == 1 && overviewText == joinedFirst.trim());
+        (e.conclusions.isNotEmpty || readableSummary.isNotEmpty);
 
     return [
       if (groups.isEmpty) const _DetailSilentEmptyEntry(),
-      if (showOverviewCard) _DetailOverviewEntry(overviewText),
+      if (showTakeawaysCard)
+        _DetailOverviewEntry(
+          text: readableSummary,
+          conclusions: e.conclusions,
+        ),
       if (groups.isNotEmpty &&
           store.pendingSpeakerSuggestionsFor([e.id]).isNotEmpty)
         _DetailSpeakerSuggestBannerEntry(e.id),

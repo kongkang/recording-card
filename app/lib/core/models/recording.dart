@@ -247,6 +247,7 @@ class SegmentRecord {
     this.summary = '',
     this.evidenceSliceIds = const [],
     this.lowValue = false,
+    this.conclusions = const [],
     this.audioSource = '',
     this.audioSourceReason = '',
     this.explicitSessionEnd = false,
@@ -287,6 +288,9 @@ class SegmentRecord {
   /// 是否为低价值碎碎念/无实质语义片段。
   bool lowValue;
 
+  /// 有原文依据的 1~3 条明确结论/决定/行动项（首屏展示用，无结论时为空）。
+  List<String> conclusions;
+
   /// 音频来源推断（`'conversation'` | `'media'` | `'uncertain'`，空表示按 `'conversation'` 处理）。
   String audioSource;
 
@@ -321,6 +325,7 @@ class SegmentRecord {
     if (summary.isNotEmpty) 'su': summary,
     if (evidenceSliceIds.isNotEmpty) 'ev': evidenceSliceIds,
     if (lowValue) 'lv': true,
+    if (conclusions.isNotEmpty) 'co': conclusions,
     if (audioSource.trim().isNotEmpty && audioSource.trim() != 'conversation')
       'as': audioSource.trim(),
     if (audioSourceReason.trim().isNotEmpty) 'asr': audioSourceReason.trim(),
@@ -356,6 +361,10 @@ class SegmentRecord {
       for (final s in (j['ev'] as List? ?? const [])) '$s',
     ],
     lowValue: j['lv'] == true,
+    conclusions: [
+      for (final c in ((j['co'] ?? j['conclusions']) as List? ?? const []))
+        if ('$c'.trim().isNotEmpty) '$c'.trim(),
+    ],
     audioSource: '${j['as'] ?? ''}'.trim(),
     audioSourceReason: '${j['asr'] ?? ''}'.trim(),
     explicitSessionEnd: j['ese'] == true,

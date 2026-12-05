@@ -751,6 +751,7 @@ class SegmentProjection {
           summary: sec.summary,
           bodySeedText: bodySeed,
           fallbackTitle: '阶段话题',
+          conclusions: sec.conclusions,
           audioSource: sec.audioSource,
           audioSourceReason: sec.audioSourceReason,
         );
@@ -783,6 +784,7 @@ class SegmentProjection {
               ? sec.evidenceSliceIds
               : sliceIds,
           lowValue: sec.lowValue,
+          conclusions: consistent.conclusions,
           audioSource: consistent.audioSource,
           audioSourceReason: consistent.audioSourceReason,
         );
@@ -889,6 +891,11 @@ class SegmentProjection {
     final candidateBrief = singleTopic != null && singleTopic.brief.trim().isNotEmpty
         ? singleTopic.brief.trim()
         : distinctBriefs.take(2).join('；');
+    final mergedConclusions = singleTopic != null && singleTopic.conclusions.isNotEmpty
+        ? singleTopic.conclusions
+        : SectionCopy.sanitizeConclusions([
+            for (final c in group) ...c.segment.conclusions,
+          ]);
     final consistent = SectionCopy.resolveConsistent(
       title: candidateTitle,
       brief: candidateBrief,
@@ -896,6 +903,7 @@ class SegmentProjection {
       summary: singleTopic?.summary ?? '',
       bodySeedText: combinedSeedText,
       fallbackTitle: '录音片段',
+      conclusions: mergedConclusions,
       audioSource: singleTopic?.audioSource ?? anchor.segment.audioSource,
       audioSourceReason:
           singleTopic?.audioSourceReason ?? anchor.segment.audioSourceReason,
@@ -931,6 +939,7 @@ class SegmentProjection {
       fallback: group.any((c) => c.segment.fallback),
       summary: consistent.summary,
       lowValue: singleTopic?.lowValue ?? group.every((c) => c.segment.lowValue),
+      conclusions: consistent.conclusions,
       audioSource: consistent.audioSource,
       audioSourceReason: consistent.audioSourceReason,
     );
@@ -1079,6 +1088,7 @@ class SegmentProjection {
       String summary = '',
       List<String> evidenceSliceIds = const [],
       bool lowValue = false,
+      List<String> conclusions = const [],
       String audioSource = '',
       String audioSourceReason = '',
       List<SegmentView>? extraChildren,
@@ -1120,6 +1130,7 @@ class SegmentProjection {
         summary: summary,
         bodySeedText: seedText,
         fallbackTitle: '阶段话题',
+        conclusions: conclusions,
         audioSource: audioSource,
         audioSourceReason: audioSourceReason,
       );
@@ -1168,6 +1179,7 @@ class SegmentProjection {
             ? evidenceSliceIds
             : {for (final u in utterances) u.sliceId}.toList(),
         lowValue: lowValue,
+        conclusions: consistent.conclusions,
         audioSource: consistent.audioSource,
         audioSourceReason: consistent.audioSourceReason,
       );
@@ -1252,6 +1264,7 @@ class SegmentProjection {
         summary: sec.summary,
         evidenceSliceIds: sec.evidenceSliceIds,
         lowValue: sec.lowValue,
+        conclusions: sec.conclusions,
         audioSource: sec.audioSource,
         audioSourceReason: sec.audioSourceReason,
       );
@@ -1772,6 +1785,9 @@ class SegmentProjection {
       audioSourceReason: resolvedAudioSourceReason.isEmpty
           ? null
           : resolvedAudioSourceReason,
+      conclusions: isReadySilent
+          ? const []
+          : SectionCopy.sanitizeConclusions(segment.conclusions),
     );
   }
 
