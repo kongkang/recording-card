@@ -12,6 +12,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 
 /**
@@ -38,6 +39,7 @@ class RecordingForegroundService : Service() {
 
         private const val SOURCE_MIC = "mic"
         private const val SOURCE_BLE = "ble"
+        private const val SOURCE_SYNC = "sync"
 
         private val stateLock = Any()
 
@@ -46,6 +48,9 @@ class RecordingForegroundService : Service() {
 
         @Volatile
         private var bleActive: Boolean = false
+
+        @Volatile
+        private var syncActive: Boolean = false
 
         @Volatile
         private var isServiceRunning: Boolean = false
@@ -58,6 +63,9 @@ class RecordingForegroundService : Service() {
 
         @Volatile
         private var lastAuthorizedFgTypes: Int = 0
+
+        @Volatile
+        private var syncWakeLock: PowerManager.WakeLock? = null
 
         fun setMicrophoneActive(
             context: Context,
@@ -77,12 +85,48 @@ class RecordingForegroundService : Service() {
             dispatchUpdate(context, SOURCE_BLE, active, title, subtitle)
         }
 
+        fun setTranscriptionActive(
+            context: Context,
+            active: Boolean,
+            title: String? = null,
+            subtitle: String? = null,
+        ) {
+            dispatchUpdate(context, SOURCE_SYNC, active, title, subtitle)
+        }
+
+        private fun updateSyncWakeLockLocked(context: Context, enable: Boolean) {
+            try {
+                if (enable) {
+                    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                    val existing = syncWakeLock
+                    val wl = if (existing != null) {
+                        existing
+                    } else {
+                        pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "recordingcard:transcription").apply {
+                            setReferenceCounted(false)
+                        }.also { syncWakeLock = it }
+                    }
+                    wl.acquire(60L * 60L * 1000L)
+                } else {
+                    val wl = syncWakeLock
+                    syncWakeLock = null
+                    if (wl != null && wl.isHeld) {
+                        wl.release()
+                    }
+                }
+            } catch (_: Throwable) {
+                // 忽略部分系统限制导致的 WakeLock 异常
+            }
+        }
+
         fun stopAll(context: Context) {
             val appCtx = context.applicationContext
             var canStopDirectly = false
             synchronized(stateLock) {
                 micActive = false
                 bleActive = false
+                syncActive = false
+                updateSyncWakeLockLocked(appCtx, enable = false)
                 if (isServiceRunning && isPromoted && !pendingForegroundStart) {
                     canStopDirectly = true
                 }
@@ -120,6 +164,7 @@ class RecordingForegroundService : Service() {
             context: Context,
             useMic: Boolean,
             useBle: Boolean,
+            useSync: Boolean = false,
         ): Int {
             var types = 0
             if (useMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && hasMicPermission(context)) {
@@ -128,6 +173,9 @@ class RecordingForegroundService : Service() {
             if (useBle && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && hasConnectedDevicePermission(context)) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
             }
+            if (useSync && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            }
             return types
         }
 
@@ -135,6 +183,7 @@ class RecordingForegroundService : Service() {
             context: Context,
             useMic: Boolean,
             useBle: Boolean,
+            useSync: Boolean,
             allowedTypes: Int,
         ): Boolean {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -142,7 +191,8 @@ class RecordingForegroundService : Service() {
             }
             // API <= 29: FOREGROUND_SERVICE_TYPE_MICROPHONE 尚未引入，2 参数 startForeground 合法可用
             return (useMic && hasMicPermission(context)) ||
-                (useBle && hasConnectedDevicePermission(context))
+                (useBle && hasConnectedDevicePermission(context)) ||
+                useSync
         }
 
         private fun dispatchUpdate(
@@ -157,16 +207,26 @@ class RecordingForegroundService : Service() {
             var shouldStopNow = false
 
             synchronized(stateLock) {
-                if (source == SOURCE_MIC) {
-                    micActive = active
-                } else {
-                    bleActive = active
+                when (source) {
+                    SOURCE_MIC -> micActive = active
+                    SOURCE_BLE -> bleActive = active
+                    else -> {
+                        syncActive = active
+                        updateSyncWakeLockLocked(appCtx, enable = active)
+                    }
                 }
-                val nowAnyActive = micActive || bleActive
+                val nowAnyActive = micActive || bleActive || syncActive
                 if (nowAnyActive) {
-                    val allowedTypes = resolveAllowedForegroundTypes(appCtx, micActive, bleActive)
-                    if (!canPromoteOnCurrentApi(appCtx, micActive, bleActive, allowedTypes)) {
-                        if (source == SOURCE_MIC) micActive = false else bleActive = false
+                    val allowedTypes = resolveAllowedForegroundTypes(appCtx, micActive, bleActive, syncActive)
+                    if (!canPromoteOnCurrentApi(appCtx, micActive, bleActive, syncActive, allowedTypes)) {
+                        when (source) {
+                            SOURCE_MIC -> micActive = false
+                            SOURCE_BLE -> bleActive = false
+                            else -> {
+                                syncActive = false
+                                updateSyncWakeLockLocked(appCtx, enable = false)
+                            }
+                        }
                         return
                     }
                     if (allowedTypes != 0) {
@@ -228,6 +288,7 @@ class RecordingForegroundService : Service() {
     private var lastTitle: String = "录音卡"
     private var lastBleSubtitle: String = "蓝牙录音运行中"
     private var lastMicSubtitle: String = "本机录音运行中"
+    private var lastSyncSubtitle: String = "正在本地转写录音…"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -238,15 +299,15 @@ class RecordingForegroundService : Service() {
             lastTitle = it
         }
         intent?.getStringExtra(EXTRA_SUBTITLE)?.takeIf { it.isNotBlank() }?.let { sub ->
-            if (source == SOURCE_MIC) {
-                lastMicSubtitle = sub
-            } else {
-                lastBleSubtitle = sub
+            when (source) {
+                SOURCE_MIC -> lastMicSubtitle = sub
+                SOURCE_BLE -> lastBleSubtitle = sub
+                SOURCE_SYNC -> lastSyncSubtitle = sub
             }
         }
 
         val (currentlyActive, mustPromoteBeforeStop, fallbackTypes) = synchronized(stateLock) {
-            val activeNow = action != ACTION_STOP_ALL && (micActive || bleActive)
+            val activeNow = action != ACTION_STOP_ALL && (micActive || bleActive || syncActive)
             val mustPromote = !activeNow &&
                 (pendingForegroundStart || !isPromoted) &&
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -257,6 +318,7 @@ class RecordingForegroundService : Service() {
         val resolvedSubtitle = when {
             micActive -> lastMicSubtitle
             bleActive -> lastBleSubtitle
+            syncActive -> lastSyncSubtitle
             else -> "录音运行中"
         }
         val notification = buildNotification(lastTitle, resolvedSubtitle)
@@ -277,7 +339,7 @@ class RecordingForegroundService : Service() {
         val stillActiveAfterPromote = synchronized(stateLock) {
             isPromoted = true
             pendingForegroundStart = false
-            micActive || bleActive
+            micActive || bleActive || syncActive
         }
         if (!stillActiveAfterPromote) {
             stopForegroundAndSelf()
@@ -291,6 +353,8 @@ class RecordingForegroundService : Service() {
         synchronized(stateLock) {
             micActive = false
             bleActive = false
+            syncActive = false
+            updateSyncWakeLockLocked(applicationContext, enable = false)
             isPromoted = false
             pendingForegroundStart = false
             isServiceRunning = false
@@ -304,7 +368,7 @@ class RecordingForegroundService : Service() {
     ): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val liveTypes = resolveAllowedForegroundTypes(this, micActive, bleActive)
+                val liveTypes = resolveAllowedForegroundTypes(this, micActive, bleActive, syncActive)
                 val fgTypes = if (liveTypes != 0) liveTypes else fallbackTypes
                 if (fgTypes != 0) {
                     startForeground(NOTIFICATION_ID, notification, fgTypes)

@@ -178,6 +178,18 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                         }
                         result.success(true)
                     }
+                    "setTranscriptionForeground" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val title = call.argument<String>("title")
+                        val subtitle = call.argument<String>("subtitle")
+                        RecordingForegroundService.setTranscriptionActive(
+                            applicationContext,
+                            active = enabled,
+                            title = title,
+                            subtitle = subtitle,
+                        )
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

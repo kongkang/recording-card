@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/device/card_gateway.dart';
 import '../../core/models/recording.dart';
 import '../../core/models/summary.dart';
+import '../../core/platform/bluetooth_permission.dart';
 import '../../core/store/agent_config_store.dart';
 import '../../core/store/settings_store.dart';
 import '../../core/store/voiceprint_library_store.dart';
@@ -415,8 +416,94 @@ class RecordingPipeline {
   bool _syncYieldRequested = false;
   Completer<void>? _busyDone;
   Future<void> _liveSerial = Future<void>.value();
+  int _fgActiveCount = 0;
 
   bool get isBusy => _busy;
+
+  void _beginEngineBatch() {
+    final activeEngine = engine;
+    if (activeEngine is LocalAsrService) {
+      activeEngine.beginBatchSession();
+    } else if (activeEngine is RoutingSpeechEngine) {
+      activeEngine.beginBatchSession();
+    }
+  }
+
+  void _endEngineBatch() {
+    final activeEngine = engine;
+    if (activeEngine is LocalAsrService) {
+      activeEngine.endBatchSession();
+    } else if (activeEngine is RoutingSpeechEngine) {
+      activeEngine.endBatchSession();
+    }
+  }
+
+  Future<void> _setAndroidTranscriptionForeground(
+    bool enabled, {
+    String? subtitle,
+  }) async {
+    if (enabled) {
+      _fgActiveCount++;
+      if (_fgActiveCount == 1) {
+        await const BluetoothPermission().setTranscriptionForeground(
+          true,
+          title: '录音卡',
+          subtitle: subtitle ?? '正在本地转写录音…',
+        );
+      }
+      return;
+    }
+    if (_fgActiveCount > 0) {
+      _fgActiveCount--;
+      if (_fgActiveCount == 0) {
+        await const BluetoothPermission().setTranscriptionForeground(false);
+      }
+    }
+  }
+
+  /// 分块流式 VAD 检测（每块 60 秒），避免长语音/大文件一次性整段加载进内存导致 OOM/ANR。
+  Future<({List<SpeechSpan> spans, bool hasAcousticCandidate})>
+  _detectSpeechFromWavFile({
+    required String wavPath,
+    required WavHeader header,
+    required String vadPath,
+  }) async {
+    await engine.loadVad(vadPath);
+    final totalFrames = header.frames;
+    if (totalFrames <= 0) {
+      return (spans: const <SpeechSpan>[], hasAcousticCandidate: false);
+    }
+    final chunkFrames = math.max(header.sampleRate, header.sampleRate * 60);
+    final allSpans = <SpeechSpan>[];
+    var hasAcousticCandidate = false;
+    final hasMultipleChunks = totalFrames > chunkFrames;
+
+    for (var start = 0; start < totalFrames; start += chunkFrames) {
+      final end = math.min(totalFrames, start + chunkFrames);
+      final rawChunk = readWavPcmWindowFloat32(wavPath, header, start, end);
+      if (rawChunk.isEmpty) continue;
+      if (!hasAcousticCandidate &&
+          hasAcousticSpeechCandidate(rawChunk, sampleRate: header.sampleRate)) {
+        hasAcousticCandidate = true;
+      }
+      final conditionedChunk = conditionSpeechSamples(
+        rawChunk,
+        sampleRate: header.sampleRate,
+      );
+      final chunkSpans = await engine.detectSpeech(
+        conditionedChunk,
+        sampleRate: header.sampleRate,
+      );
+      for (final s in chunkSpans) {
+        allSpans.add(SpeechSpan(s.startSample + start, s.endSample + start));
+      }
+      if (hasMultipleChunks && end < totalFrames) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    return (spans: allSpans, hasAcousticCandidate: hasAcousticCandidate);
+  }
 
   /// 当现场开录/保底切片抢占同一蓝牙链路时，通知进行中的离线 [sync] 在当前文件落盘后礼让暂停。
   bool requestSyncPauseForLiveRecording() {
@@ -691,198 +778,213 @@ class RecordingPipeline {
       return file;
     }
 
-    final wav = readWavFile(slice.wavPath);
-    Float32List? rawSamples;
-    Float32List? conditionedFull;
-    bool? needsConditioning;
-    Float32List ensureRaw() => rawSamples ??= wav.toFloat32();
-    Float32List ensureConditioned() =>
-        conditionedFull ??= conditionSpeechSamples(
-          ensureRaw(),
-          sampleRate: wav.sampleRate,
-        );
-    bool canReuseSliceWavDirectly() =>
-        !(needsConditioning ??= needsSignalConditioning(
-          ensureRaw(),
-          sampleRate: wav.sampleRate,
-        ));
-    final sliceSamplesById = <String, Float32List>{};
-
+    final header = readWavHeaderSync(slice.wavPath);
     var usedAcousticFallback = false;
-    if (wav.frames > 0 && file.slices.isEmpty) {
-      report(PipelineStage.slicing, '正在切分第 ${slice.sliceIndex + 1} 片实时录音');
-      await engine.loadVad(paths.vadPath);
-      final conditioned = ensureConditioned();
-      final spans = await engine.detectSpeech(conditioned);
-      var planned = slicePlanner.plan(
-        speech: spans,
-        totalSamples: wav.frames,
-        sampleRate: wav.sampleRate,
-      );
-      // 兜底：若 VAD 未检出区间，但去直流后存在明显高于底噪的声学能量，
-      // 按 30 秒窗口直接送入 SenseVoice 由 ASR 模型自身判定是否有人声。
-      if (planned.isEmpty &&
-          hasAcousticSpeechCandidate(ensureRaw(), sampleRate: wav.sampleRate)) {
-        usedAcousticFallback = true;
-        final chunkSamples = wav.sampleRate * 30;
-        final fallback = <PlannedSlice>[];
-        var idx = 0;
-        for (var s = 0; s < wav.frames; s += chunkSamples) {
-          final e = (s + chunkSamples < wav.frames)
-              ? s + chunkSamples
-              : wav.frames;
-          if (e > s) {
-            fallback.add(
-              PlannedSlice(
-                index: idx++,
-                startSample: s,
-                endSample: e,
-                silenceAfterSamples: 0,
-              ),
+    _beginEngineBatch();
+    await _setAndroidTranscriptionForeground(
+      true,
+      subtitle: '正在本地转写实时录音…',
+    );
+    try {
+      if (header.frames > 0 && file.slices.isEmpty) {
+        report(PipelineStage.slicing, '正在切分第 ${slice.sliceIndex + 1} 片实时录音');
+        final vadRes = await _detectSpeechFromWavFile(
+          wavPath: slice.wavPath,
+          header: header,
+          vadPath: paths.vadPath,
+        );
+        var planned = slicePlanner.plan(
+          speech: vadRes.spans,
+          totalSamples: header.frames,
+          sampleRate: header.sampleRate,
+        );
+        // 兜底：若 VAD 未检出区间，但去直流后存在明显高于底噪的声学能量，
+        // 按 30 秒窗口直接送入 SenseVoice 由 ASR 模型自身判定是否有人声。
+        if (planned.isEmpty && vadRes.hasAcousticCandidate) {
+          usedAcousticFallback = true;
+          final chunkSamples = header.sampleRate * 30;
+          final fallback = <PlannedSlice>[];
+          var idx = 0;
+          for (var s = 0; s < header.frames; s += chunkSamples) {
+            final e = (s + chunkSamples < header.frames)
+                ? s + chunkSamples
+                : header.frames;
+            if (e > s) {
+              fallback.add(
+                PlannedSlice(
+                  index: idx++,
+                  startSample: s,
+                  endSample: e,
+                  silenceAfterSamples: 0,
+                ),
+              );
+            }
+          }
+          planned = fallback;
+        }
+        final sliceDir = Directory('${dir.path}/slices');
+        if (!await sliceDir.exists()) await sliceDir.create(recursive: true);
+        final slices = <AudioSlice>[];
+        for (final plan in planned) {
+          final id = plan.index.toString().padLeft(4, '0');
+          final path = '${sliceDir.path}/$id.wav';
+          await writeWavSliceToFile(
+            sourcePath: slice.wavPath,
+            header: header,
+            startFrame: plan.startSample,
+            endFrame: plan.endSample,
+            outputPath: path,
+          );
+          slices.add(
+            AudioSlice(
+              id: id,
+              index: plan.index,
+              startMs: plan.startMs(header.sampleRate),
+              endMs: plan.endMs(header.sampleRate),
+              wavPath: path,
+              silenceAfterMs: plan.silenceAfterMs(header.sampleRate),
+            ),
+          );
+        }
+        file
+          ..slices = slices
+          ..stage = RecordingStage.transcribing;
+        await store.save(file);
+      }
+
+      if (!_autoTranscribe) {
+        file
+          ..segments = [_buildLocalSliceSegment(file, slice)]
+          ..stage = RecordingStage.ready
+          ..error = null;
+        await store.save(file);
+        return file;
+      }
+
+      if (localQuotaAllowTranscribe != null && !localQuotaAllowTranscribe!()) {
+        file
+          ..stage = RecordingStage.transcribing
+          ..error = quotaExhaustedMessage;
+        await store.save(file);
+        report(
+          PipelineStage.transcribing,
+          '本月免费转写额度已满，录音已安全保存在本机队列',
+        );
+        return file;
+      }
+
+      if (file.slices.isNotEmpty) {
+        await engine.load(
+          modelPath: paths.asrModelPath,
+          tokensPath: paths.tokensPath,
+          language: language,
+        );
+        final total = file.slices.length;
+        var newlyTranscribedMs = 0;
+        for (var i = 0; i < total; i++) {
+          final sub = file.slices[i];
+          if (sub.stage == SliceStage.transcribed ||
+              sub.stage == SliceStage.polished) {
+            continue;
+          }
+          report(
+            PipelineStage.transcribing,
+            '正在本地转写第 ${slice.sliceIndex + 1} 片（${i + 1}/$total）',
+          );
+          final sliceWav = readWavFile(sub.wavPath);
+          final rawSlice = sliceWav.toFloat32();
+          final canReuseDirect = !needsSignalConditioning(
+            rawSlice,
+            sampleRate: sliceWav.sampleRate,
+          );
+          final conditionedSlice = canReuseDirect
+              ? rawSlice
+              : conditionSpeechSamples(
+                  rawSlice,
+                  sampleRate: sliceWav.sampleRate,
+                );
+          AsrResult result;
+          try {
+            result = await _transcribeSliceAudio(
+              conditionedSlice,
+              sampleRate: sliceWav.sampleRate,
+              directWavPath: canReuseDirect ? sub.wavPath : null,
+            );
+          } on AsrNotReadyException {
+            await engine.load(
+              modelPath: paths.asrModelPath,
+              tokensPath: paths.tokensPath,
+              language: language,
+            );
+            result = await _transcribeSliceAudio(
+              conditionedSlice,
+              sampleRate: sliceWav.sampleRate,
+              directWavPath: canReuseDirect ? sub.wavPath : null,
             );
           }
+          final utterances = buildUtterancesFromAsr(
+            sliceId: sub.id,
+            sliceStartMs: sub.startMs,
+            sliceEndMs: sub.endMs,
+            text: result.text,
+            tokens: result.tokens,
+            tokenTimestampsMs: result.timestampsMs,
+            lang: result.lang,
+            emotion: result.emotion,
+          );
+          file.utterances = [
+            ...file.utterances.where((u) => u.sliceId != sub.id),
+            ...utterances,
+          ]..sort((a, b) => a.startMs.compareTo(b.startMs));
+          file.slices[i] = sub.copyWith(
+            stage: SliceStage.transcribed,
+            clearError: true,
+          );
+          await store.save(file);
+          final sliceDurMs = (sub.endMs - sub.startMs).clamp(
+            0,
+            file.durationMs > 0 ? file.durationMs : 600000,
+          );
+          newlyTranscribedMs += sliceDurMs > 0
+              ? sliceDurMs
+              : (total == 1 ? file.durationMs : 0);
         }
-        planned = fallback;
+        if (newlyTranscribedMs > 0) {
+          onLocalTranscribed?.call(newlyTranscribedMs);
+        }
+        if (usedAcousticFallback && file.utterances.isEmpty) {
+          file.slices = [];
+          await store.save(file);
+        }
       }
-      final sliceDir = Directory('${dir.path}/slices');
-      if (!await sliceDir.exists()) await sliceDir.create(recursive: true);
-      final slices = <AudioSlice>[];
-      for (final plan in planned) {
-        final id = plan.index.toString().padLeft(4, '0');
-        final path = '${sliceDir.path}/$id.wav';
-        await File(path).writeAsBytes(
-          wav.sliceWav(plan.startSample, plan.endSample),
-          flush: true,
-        );
-        final cs = plan.startSample.clamp(0, conditioned.length);
-        final ce = plan.endSample.clamp(cs, conditioned.length);
-        sliceSamplesById[id] = Float32List.sublistView(conditioned, cs, ce);
-        slices.add(
-          AudioSlice(
-            id: id,
-            index: plan.index,
-            startMs: plan.startMs(wav.sampleRate),
-            endMs: plan.endMs(wav.sampleRate),
-            wavPath: path,
-            silenceAfterMs: plan.silenceAfterMs(wav.sampleRate),
-          ),
-        );
-      }
-      file
-        ..slices = slices
-        ..stage = RecordingStage.transcribing;
-      await store.save(file);
-    }
 
-    if (!_autoTranscribe) {
+      if (file.utterances.isNotEmpty) {
+        report(PipelineStage.labeling, '正在推测说话人');
+        if (_speakerLabel && paths.canLabelSpeakers) {
+          await _labelSpeakers(
+            file,
+            paths.speakerEmbeddingPath!,
+          );
+        } else {
+          file.utterances = [
+            for (final u in file.utterances) u.copyWith(speakerLabel: '未区分'),
+          ];
+        }
+        await store.save(file);
+      }
+
+      // 本阶段不做云端文本润色：直接用本地原始转写构建切片记录进入 Timeline
       file
         ..segments = [_buildLocalSliceSegment(file, slice)]
         ..stage = RecordingStage.ready
         ..error = null;
       await store.save(file);
+      report(PipelineStage.done, '第 ${slice.sliceIndex + 1} 片已转写保存');
       return file;
+    } finally {
+      _endEngineBatch();
+      await _setAndroidTranscriptionForeground(false);
     }
-
-    if (localQuotaAllowTranscribe != null && !localQuotaAllowTranscribe!()) {
-      file
-        ..stage = RecordingStage.transcribing
-        ..error = quotaExhaustedMessage;
-      await store.save(file);
-      report(
-        PipelineStage.transcribing,
-        '本月免费转写额度已满，录音已安全保存在本机队列',
-      );
-      return file;
-    }
-
-    if (file.slices.isNotEmpty) {
-      await engine.load(
-        modelPath: paths.asrModelPath,
-        tokensPath: paths.tokensPath,
-        language: language,
-      );
-      final conditioned = ensureConditioned();
-      final total = file.slices.length;
-      var newlyTranscribedMs = 0;
-      for (var i = 0; i < total; i++) {
-        final sub = file.slices[i];
-        if (sub.stage == SliceStage.transcribed ||
-            sub.stage == SliceStage.polished) {
-          continue;
-        }
-        report(
-          PipelineStage.transcribing,
-          '正在本地转写第 ${slice.sliceIndex + 1} 片（${i + 1}/$total）',
-        );
-        final subSamples =
-            sliceSamplesById[sub.id] ??
-            _sliceConditionedView(conditioned, sub, wav.sampleRate);
-        final result = await _transcribeSliceAudio(
-          subSamples,
-          sampleRate: wav.sampleRate,
-          directWavPath: canReuseSliceWavDirectly() ? sub.wavPath : null,
-        );
-        final utterances = buildUtterancesFromAsr(
-          sliceId: sub.id,
-          sliceStartMs: sub.startMs,
-          sliceEndMs: sub.endMs,
-          text: result.text,
-          tokens: result.tokens,
-          tokenTimestampsMs: result.timestampsMs,
-          lang: result.lang,
-          emotion: result.emotion,
-        );
-        file.utterances = [
-          ...file.utterances.where((u) => u.sliceId != sub.id),
-          ...utterances,
-        ]..sort((a, b) => a.startMs.compareTo(b.startMs));
-        file.slices[i] = sub.copyWith(
-          stage: SliceStage.transcribed,
-          clearError: true,
-        );
-        await store.save(file);
-        final sliceDurMs = (sub.endMs - sub.startMs).clamp(
-          0,
-          file.durationMs > 0 ? file.durationMs : 600000,
-        );
-        newlyTranscribedMs += sliceDurMs > 0
-            ? sliceDurMs
-            : (total == 1 ? file.durationMs : 0);
-      }
-      if (newlyTranscribedMs > 0) {
-        onLocalTranscribed?.call(newlyTranscribedMs);
-      }
-      if (usedAcousticFallback && file.utterances.isEmpty) {
-        file.slices = [];
-        await store.save(file);
-      }
-    }
-
-    if (file.utterances.isNotEmpty) {
-      report(PipelineStage.labeling, '正在推测说话人');
-      if (_speakerLabel && paths.canLabelSpeakers) {
-        await _labelSpeakers(
-          file,
-          paths.speakerEmbeddingPath!,
-          conditionedFull: conditionedFull,
-          fullSampleRate: wav.sampleRate,
-        );
-      } else {
-        file.utterances = [
-          for (final u in file.utterances) u.copyWith(speakerLabel: '未区分'),
-        ];
-      }
-      await store.save(file);
-    }
-
-    // 本阶段不做云端文本润色：直接用本地原始转写构建切片记录进入 Timeline
-    file
-      ..segments = [_buildLocalSliceSegment(file, slice)]
-      ..stage = RecordingStage.ready
-      ..error = null;
-    await store.save(file);
-    report(PipelineStage.done, '第 ${slice.sliceIndex + 1} 片已转写保存');
-    return file;
   }
 
   Future<AsrResult> _transcribeSliceAudio(
@@ -899,25 +1001,6 @@ class RecordingPipeline {
       );
     }
     return activeEngine.transcribe(conditionedSamples, sampleRate: sampleRate);
-  }
-
-  static Float32List _sliceConditionedView(
-    Float32List conditionedFull,
-    AudioSlice sub,
-    int sampleRate,
-  ) {
-    final s = (sub.startMs * sampleRate ~/ 1000).clamp(
-      0,
-      conditionedFull.length,
-    );
-    final e = (sub.endMs * sampleRate ~/ 1000).clamp(s, conditionedFull.length);
-    if (e > s) {
-      return Float32List.sublistView(conditionedFull, s, e);
-    }
-    if (sub.wavPath.isNotEmpty && File(sub.wavPath).existsSync()) {
-      return readWavFile(sub.wavPath).toSpeechFloat32();
-    }
-    return Float32List(0);
   }
 
   static String? _resolveSliceMark(RecordingFile file, LiveAudioSlice slice) {
@@ -1457,7 +1540,15 @@ class RecordingPipeline {
     _liveSerial = _liveSerial.then((_) async {
       await _waitUntilIdle();
       _enterBusy();
+      PipelineSyncResult? syncResult;
+      Object? caughtError;
+      StackTrace? caughtSt;
       try {
+        _beginEngineBatch();
+        await _setAndroidTranscriptionForeground(
+          true,
+          subtitle: '正在本地批量转写录音…',
+        );
         final all = await store.loadAll(refresh: true);
         final pending = <RecordingFile>[];
         for (final f in all) {
@@ -1542,19 +1633,25 @@ class RecordingPipeline {
             await store.save(file);
           }
         }
-        completer.complete(
-          PipelineSyncResult(
-            downloaded: 0,
-            ready: ready,
-            skipped: 0,
-            failed: failed,
-            failures: failures,
-          ),
+        syncResult = PipelineSyncResult(
+          downloaded: 0,
+          ready: ready,
+          skipped: 0,
+          failed: failed,
+          failures: failures,
         );
       } on Object catch (e, st) {
-        completer.completeError(e, st);
+        caughtError = e;
+        caughtSt = st;
       } finally {
+        _endEngineBatch();
+        await _setAndroidTranscriptionForeground(false);
         _exitBusy();
+      }
+      if (caughtError != null) {
+        completer.completeError(caughtError, caughtSt);
+      } else {
+        completer.complete(syncResult!);
       }
     });
     return completer.future;
@@ -1816,8 +1913,8 @@ class RecordingPipeline {
       return;
     }
 
-    final wav = readWavFile(wavPath);
-    if (wav.frames == 0) {
+    final header = readWavHeaderSync(wavPath);
+    if (header.frames == 0) {
       file
         ..stage = RecordingStage.ready
         ..error = null;
@@ -1825,218 +1922,235 @@ class RecordingPipeline {
       return;
     }
 
-    Float32List? rawSamples;
-    Float32List? conditionedFull;
-    bool? needsConditioning;
-    Float32List ensureRaw() => rawSamples ??= wav.toFloat32();
-    Float32List ensureConditioned() =>
-        conditionedFull ??= conditionSpeechSamples(
-          ensureRaw(),
-          sampleRate: wav.sampleRate,
-        );
-    bool canReuseSliceWavDirectly() =>
-        !(needsConditioning ??= needsSignalConditioning(
-          ensureRaw(),
-          sampleRate: wav.sampleRate,
-        ));
-    final sliceSamplesById = <String, Float32List>{};
     var usedAcousticFallback = false;
+    _beginEngineBatch();
+    await _setAndroidTranscriptionForeground(
+      true,
+      subtitle: '正在本地转写录音（${fileIndex + 1}/$fileTotal）',
+    );
+    try {
+      // 4) 分块流式 VAD 切片（含 30s 声学能量兜底，避免大文件整包占内存）
+      if (file.slices.isEmpty) {
+        report(
+          PipelineStage.slicing,
+          text: '正在切分（${fileIndex + 1}/$fileTotal）',
+        );
+        final vadRes = await _detectSpeechFromWavFile(
+          wavPath: wavPath,
+          header: header,
+          vadPath: paths.vadPath,
+        );
+        var planned = slicePlanner.plan(
+          speech: vadRes.spans,
+          totalSamples: header.frames,
+          sampleRate: header.sampleRate,
+        );
+        if (planned.isEmpty && vadRes.hasAcousticCandidate) {
+          usedAcousticFallback = true;
+          final chunkSamples = header.sampleRate * 30;
+          final fallback = <PlannedSlice>[];
+          var idx = 0;
+          for (var s = 0; s < header.frames; s += chunkSamples) {
+            final e = (s + chunkSamples < header.frames)
+                ? s + chunkSamples
+                : header.frames;
+            if (e > s) {
+              fallback.add(
+                PlannedSlice(
+                  index: idx++,
+                  startSample: s,
+                  endSample: e,
+                  silenceAfterSamples: e < header.frames
+                      ? 0
+                      : (header.frames - e),
+                ),
+              );
+            }
+          }
+          planned = fallback;
+        }
+        final sliceDir = Directory('${dir.path}/slices');
+        if (!await sliceDir.exists()) await sliceDir.create(recursive: true);
+        final slices = <AudioSlice>[];
+        for (final plan in planned) {
+          final id = plan.index.toString().padLeft(4, '0');
+          final path = '${sliceDir.path}/$id.wav';
+          await writeWavSliceToFile(
+            sourcePath: wavPath,
+            header: header,
+            startFrame: plan.startSample,
+            endFrame: plan.endSample,
+            outputPath: path,
+          );
+          slices.add(
+            AudioSlice(
+              id: id,
+              index: plan.index,
+              startMs: plan.startMs(header.sampleRate),
+              endMs: plan.endMs(header.sampleRate),
+              wavPath: path,
+              silenceAfterMs: plan.silenceAfterMs(header.sampleRate),
+            ),
+          );
+        }
+        file
+          ..slices = slices
+          ..stage = RecordingStage.transcribing;
+        await store.save(file);
+        if (slices.isEmpty) {
+          file
+            ..stage = RecordingStage.ready
+            ..error = null;
+          await store.save(file);
+          return;
+        }
+      }
 
-    // 4) VAD 切片（含 30s 声学能量兜底，对齐 ingestLiveSlice）
-    if (file.slices.isEmpty) {
-      report(
-        PipelineStage.slicing,
-        text: '正在切分（${fileIndex + 1}/$fileTotal）',
+      // 4.5) 自动转录关闭：音频/切片照常落盘，但不跑 ASR；
+      // 阶段停在 transcribing，用户重新打开开关后 processPending 会续跑。
+      if (!_autoTranscribe) {
+        file
+          ..stage = RecordingStage.transcribing
+          ..error = '自动转录已关闭，未执行本地转写';
+        await store.save(file);
+        report(
+          PipelineStage.transcribing,
+          text: '已取回（${fileIndex + 1}/$fileTotal）；自动转录已关闭',
+        );
+        return;
+      }
+
+      if (localQuotaAllowTranscribe != null && !localQuotaAllowTranscribe!()) {
+        file
+          ..stage = RecordingStage.transcribing
+          ..error = quotaExhaustedMessage;
+        await store.save(file);
+        report(
+          PipelineStage.transcribing,
+          text: '本月免费转写额度已满，录音已安全保存在本机队列',
+        );
+        return;
+      }
+
+      // 5) 逐片本地转写（按片读取 <=35s WAV，每片完成立即落盘）
+      await engine.load(
+        modelPath: paths.asrModelPath,
+        tokensPath: paths.tokensPath,
+        language: language,
       );
-      await engine.loadVad(paths.vadPath);
-      final conditioned = ensureConditioned();
-      final spans = await engine.detectSpeech(conditioned);
-      var planned = slicePlanner.plan(
-        speech: spans,
-        totalSamples: wav.frames,
-        sampleRate: wav.sampleRate,
-      );
-      if (planned.isEmpty &&
-          hasAcousticSpeechCandidate(ensureRaw(), sampleRate: wav.sampleRate)) {
-        usedAcousticFallback = true;
-        final chunkSamples = wav.sampleRate * 30;
-        final fallback = <PlannedSlice>[];
-        var idx = 0;
-        for (var s = 0; s < wav.frames; s += chunkSamples) {
-          final e = (s + chunkSamples < wav.frames)
-              ? s + chunkSamples
-              : wav.frames;
-          if (e > s) {
-            fallback.add(
-              PlannedSlice(
-                index: idx++,
-                startSample: s,
-                endSample: e,
-                silenceAfterSamples: e < wav.frames ? 0 : (wav.frames - e),
-              ),
+      final total = file.slices.length;
+      var newlyTranscribedMs = 0;
+      for (var i = 0; i < total; i++) {
+        final slice = file.slices[i];
+        if (slice.stage == SliceStage.transcribed ||
+            slice.stage == SliceStage.polished) {
+          continue;
+        }
+        report(
+          PipelineStage.transcribing,
+          sliceIndex: i,
+          sliceTotal: total,
+          text: '正在转写（${i + 1}/$total）',
+        );
+        try {
+          final sliceWav = readWavFile(slice.wavPath);
+          final rawSlice = sliceWav.toFloat32();
+          final canReuseDirect = !needsSignalConditioning(
+            rawSlice,
+            sampleRate: sliceWav.sampleRate,
+          );
+          final conditionedSlice = canReuseDirect
+              ? rawSlice
+              : conditionSpeechSamples(
+                  rawSlice,
+                  sampleRate: sliceWav.sampleRate,
+                );
+          AsrResult result;
+          try {
+            result = await _transcribeSliceAudio(
+              conditionedSlice,
+              sampleRate: sliceWav.sampleRate,
+              directWavPath: canReuseDirect ? slice.wavPath : null,
+            );
+          } on AsrNotReadyException {
+            await engine.load(
+              modelPath: paths.asrModelPath,
+              tokensPath: paths.tokensPath,
+              language: language,
+            );
+            result = await _transcribeSliceAudio(
+              conditionedSlice,
+              sampleRate: sliceWav.sampleRate,
+              directWavPath: canReuseDirect ? slice.wavPath : null,
             );
           }
+          final utterances = buildUtterancesFromAsr(
+            sliceId: slice.id,
+            sliceStartMs: slice.startMs,
+            sliceEndMs: slice.endMs,
+            text: result.text,
+            tokens: result.tokens,
+            tokenTimestampsMs: result.timestampsMs,
+            lang: result.lang,
+            emotion: result.emotion,
+          );
+          file.utterances = [
+            ...file.utterances.where((u) => u.sliceId != slice.id),
+            ...utterances,
+          ]..sort((a, b) => a.startMs.compareTo(b.startMs));
+          file.slices[i] = slice.copyWith(
+            stage: SliceStage.transcribed,
+            clearError: true,
+          );
+          await store.save(file);
+          final sliceDurMs = (slice.endMs - slice.startMs).clamp(
+            0,
+            file.durationMs > 0 ? file.durationMs : 600000,
+          );
+          newlyTranscribedMs += sliceDurMs > 0
+              ? sliceDurMs
+              : (total == 1 ? file.durationMs : 0);
+        } on Object catch (e) {
+          file.slices[i] = slice.copyWith(
+            stage: SliceStage.failed,
+            error: '$e',
+          );
+          await store.save(file);
+          throw PipelineException('切片 ${slice.id} 转写失败：$e');
         }
-        planned = fallback;
       }
-      final sliceDir = Directory('${dir.path}/slices');
-      if (!await sliceDir.exists()) await sliceDir.create(recursive: true);
-      final slices = <AudioSlice>[];
-      for (final plan in planned) {
-        final id = plan.index.toString().padLeft(4, '0');
-        final path = '${sliceDir.path}/$id.wav';
-        await File(path).writeAsBytes(
-          wav.sliceWav(plan.startSample, plan.endSample),
-          flush: true,
-        );
-        final cs = plan.startSample.clamp(0, conditioned.length);
-        final ce = plan.endSample.clamp(cs, conditioned.length);
-        sliceSamplesById[id] = Float32List.sublistView(conditioned, cs, ce);
-        slices.add(
-          AudioSlice(
-            id: id,
-            index: plan.index,
-            startMs: plan.startMs(wav.sampleRate),
-            endMs: plan.endMs(wav.sampleRate),
-            wavPath: path,
-            silenceAfterMs: plan.silenceAfterMs(wav.sampleRate),
-          ),
-        );
+      if (newlyTranscribedMs > 0) {
+        onLocalTranscribed?.call(newlyTranscribedMs);
       }
-      file
-        ..slices = slices
-        ..stage = RecordingStage.transcribing;
-      await store.save(file);
-      if (slices.isEmpty) {
+      if (usedAcousticFallback && file.utterances.isEmpty) {
+        file.slices = [];
+        await store.save(file);
         file
           ..stage = RecordingStage.ready
           ..error = null;
         await store.save(file);
         return;
       }
-    }
 
-    // 4.5) 自动转录关闭：音频/切片照常落盘，但不跑 ASR；
-    // 阶段停在 transcribing，用户重新打开开关后 processPending 会续跑。
-    if (!_autoTranscribe) {
-      file
-        ..stage = RecordingStage.transcribing
-        ..error = '自动转录已关闭，未执行本地转写';
-      await store.save(file);
-      report(
-        PipelineStage.transcribing,
-        text: '已取回（${fileIndex + 1}/$fileTotal）；自动转录已关闭',
-      );
-      return;
-    }
-
-    if (localQuotaAllowTranscribe != null && !localQuotaAllowTranscribe!()) {
-      file
-        ..stage = RecordingStage.transcribing
-        ..error = quotaExhaustedMessage;
-      await store.save(file);
-      report(
-        PipelineStage.transcribing,
-        text: '本月免费转写额度已满，录音已安全保存在本机队列',
-      );
-      return;
-    }
-
-    // 5) 逐片本地转写（单次信号预处理复用，每片完成立即落盘）
-    await engine.load(
-      modelPath: paths.asrModelPath,
-      tokensPath: paths.tokensPath,
-      language: language,
-    );
-    final conditioned = ensureConditioned();
-    final total = file.slices.length;
-    var newlyTranscribedMs = 0;
-    for (var i = 0; i < total; i++) {
-      final slice = file.slices[i];
-      if (slice.stage == SliceStage.transcribed ||
-          slice.stage == SliceStage.polished) {
-        continue;
-      }
-      report(
-        PipelineStage.transcribing,
-        sliceIndex: i,
-        sliceTotal: total,
-        text: '正在转写（${i + 1}/$total）',
-      );
-      try {
-        final sliceSamples =
-            sliceSamplesById[slice.id] ??
-            _sliceConditionedView(conditioned, slice, wav.sampleRate);
-        final result = await _transcribeSliceAudio(
-          sliceSamples,
-          sampleRate: wav.sampleRate,
-          directWavPath: canReuseSliceWavDirectly() ? slice.wavPath : null,
-        );
-        final utterances = buildUtterancesFromAsr(
-          sliceId: slice.id,
-          sliceStartMs: slice.startMs,
-          sliceEndMs: slice.endMs,
-          text: result.text,
-          tokens: result.tokens,
-          tokenTimestampsMs: result.timestampsMs,
-          lang: result.lang,
-          emotion: result.emotion,
-        );
-        file.utterances = [
-          ...file.utterances.where((u) => u.sliceId != slice.id),
-          ...utterances,
-        ]..sort((a, b) => a.startMs.compareTo(b.startMs));
-        file.slices[i] = slice.copyWith(
-          stage: SliceStage.transcribed,
-          clearError: true,
-        );
+      // 6) 声纹聚类（按切片按需读取，避免大文件整段驻留内存；关闭开关或模型缺失则统一「未区分」）
+      if (file.utterances.isNotEmpty) {
+        report(PipelineStage.labeling, text: '正在整理说话人');
+        if (_speakerLabel && paths.canLabelSpeakers) {
+          await _labelSpeakers(
+            file,
+            paths.speakerEmbeddingPath!,
+          );
+        } else {
+          file.utterances = [
+            for (final u in file.utterances)
+              u.copyWith(speakerLabel: '未区分'),
+          ];
+        }
         await store.save(file);
-        final sliceDurMs = (slice.endMs - slice.startMs).clamp(
-          0,
-          file.durationMs > 0 ? file.durationMs : 600000,
-        );
-        newlyTranscribedMs += sliceDurMs > 0
-            ? sliceDurMs
-            : (total == 1 ? file.durationMs : 0);
-      } on Object catch (e) {
-        file.slices[i] = slice.copyWith(
-          stage: SliceStage.failed,
-          error: '$e',
-        );
-        await store.save(file);
-        throw PipelineException('切片 ${slice.id} 转写失败：$e');
       }
-    }
-    if (newlyTranscribedMs > 0) {
-      onLocalTranscribed?.call(newlyTranscribedMs);
-    }
-    if (usedAcousticFallback && file.utterances.isEmpty) {
-      file.slices = [];
-      await store.save(file);
-      file
-        ..stage = RecordingStage.ready
-        ..error = null;
-      await store.save(file);
-      return;
-    }
-
-    // 6) 声纹聚类（关闭开关或模型缺失则统一「未区分」）
-    if (file.utterances.isNotEmpty) {
-      report(PipelineStage.labeling, text: '正在整理说话人');
-      if (_speakerLabel && paths.canLabelSpeakers) {
-        await _labelSpeakers(
-          file,
-          paths.speakerEmbeddingPath!,
-          conditionedFull: conditionedFull,
-          fullSampleRate: wav.sampleRate,
-        );
-      } else {
-        file.utterances = [
-          for (final u in file.utterances)
-            u.copyWith(speakerLabel: '未区分'),
-        ];
-      }
-      await store.save(file);
+    } finally {
+      _endEngineBatch();
+      await _setAndroidTranscriptionForeground(false);
     }
 
     // 当已挂载新一代滚动清洗引擎（rollingCleaner）时，跳过旧版逐文件云端窗口润色与云端分段总结，
