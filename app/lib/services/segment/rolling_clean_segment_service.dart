@@ -844,7 +844,8 @@ class RollingCleanSegmentService {
         '   - **必须拆分为不同 section 的边界**：\n'
         '     a) **主题/项目切换**：即使说话人相同、停顿只有 10~40 秒，只要明显结束上一项需求并转入另一独立产品/任务（例如从“蓝牙断连本机兜底需求”转向“输入法胶囊窗口提示需求”，或从“网站版权修改”转向“接电话谈 RPA+Computer Use 架构”），必须拆为独立卡片；\n'
         '     b) **通话/会议起止**：接听来电、挂断告别转入独白总结、宣布开会等状态转换点必须拆分；\n'
-        '     c) **音源切换（真实对话 ↔ 短视频/媒体外放）**：**绝对禁止**将刷抖音/视频号听到的声音吸纳合并进相邻的真实对话或工作卡！必须单独拆分成 `audioSource: "media"` 卡片（连续刷多条短视频且中间没有真实对话，可归为一张媒体播放记录）。',
+        '     c) **音源切换（真实对话 ↔ 短视频/媒体外放）**：**绝对禁止**将刷抖音/视频号听到的声音吸纳合并进相邻的真实对话或工作卡！必须单独拆分成 `audioSource: "media"` 卡片（连续刷多条短视频且中间没有真实对话，可归为一张媒体播放记录）。\n'
+        '   - **互斥分段约束**：各 section 必须按时间顺序互斥分段，禁止多个 section 的 `uStart..uEnd` 交错或互相嵌套。',
       )
       ..writeln(
         '4. **按说话人与语义润色自然段，且保证标题与描述严格一致**：\n'
@@ -1009,17 +1010,127 @@ class RollingCleanSegmentService {
       return [_localFallbackSection(batch, 0, batch.length - 1)];
     }
 
+    // 1. 先保证每个 section 内段落按 uStart 升序排列
+    final orderedParsed = <_ParsedRollingSection>[
+      for (final sec in parsed)
+        () {
+          final sortedParas = [...sec.paragraphs]
+            ..sort((a, b) {
+              final cmp = a.uStart.compareTo(b.uStart);
+              return cmp != 0 ? cmp : a.uEnd.compareTo(b.uEnd);
+            });
+          return _ParsedRollingSection(
+            continuesPrevious: sec.continuesPrevious,
+            mergesPreviousParagraph: sec.mergesPreviousParagraph,
+            title: sec.title,
+            brief: sec.brief,
+            overview: sec.overview,
+            summary: sec.summary,
+            tags: sec.tags,
+            paragraphs: sortedParas,
+            evidenceSliceIds: sec.evidenceSliceIds,
+            lowValue: sec.lowValue,
+            audioSource: sec.audioSource,
+            audioSourceReason: sec.audioSourceReason,
+          );
+        }(),
+    ];
+
+    // 2. 记录各索引归属的 section 下标与覆盖标记
+    final ownerByIndex = List<int?>.filled(batch.length, null);
     final covered = List<bool>.filled(batch.length, false);
-    for (final sec in parsed) {
-      for (final p in sec.paragraphs) {
+    for (var sIdx = 0; sIdx < orderedParsed.length; sIdx++) {
+      for (final p in orderedParsed[sIdx].paragraphs) {
         for (var i = p.uStart; i <= p.uEnd; i++) {
           covered[i] = true;
+          ownerByIndex[i] ??= sIdx;
         }
       }
     }
 
-    final normalized = [...parsed];
-    // 检查遗漏区间：纯噪音/幻觉不污染有效卡片；含实质内容时生成独立自洽卡片（不强塞进无关标题/摘要的卡片）
+    // 3. 吸收同一 section 内部跳过的小间隙，避免同一段话中间几句被拆成嵌套碎片卡
+    final absorbed = <_ParsedRollingSection>[];
+    for (var sIdx = 0; sIdx < orderedParsed.length; sIdx++) {
+      final sec = orderedParsed[sIdx];
+      final paras = [...sec.paragraphs];
+      for (var pi = 0; pi + 1 < paras.length; pi++) {
+        final prev = paras[pi];
+        final next = paras[pi + 1];
+        if (next.uStart <= prev.uEnd + 1) continue;
+        final gapStart = prev.uEnd + 1;
+        final gapEnd = next.uStart - 1;
+        var hasForeignOwner = false;
+        for (var k = gapStart; k <= gapEnd; k++) {
+          if (ownerByIndex[k] != null || covered[k]) {
+            hasForeignOwner = true;
+            break;
+          }
+        }
+        if (hasForeignOwner) continue;
+        final timeGapMs =
+            batch[next.uStart].absStartMs - batch[prev.uEnd].absEndMs;
+        if (timeGapMs >= 30 * 1000) continue;
+
+        final gapDurationMs =
+            batch[gapEnd].absEndMs - batch[gapStart].absStartMs;
+        final gapMeaningfulChars = [
+          for (var k = gapStart; k <= gapEnd; k++)
+            if (!isNoiseOrFillerText(batch[k].utterance.text))
+              countMeaningfulChars(batch[k].utterance.text),
+        ].fold<int>(0, (a, b) => a + b);
+        final gapKey = _compactKeyText(
+          [
+            for (var k = gapStart; k <= gapEnd; k++)
+              if (!isNoiseOrFillerText(batch[k].utterance.text))
+                batch[k].utterance.text,
+          ].join(),
+        );
+        final adjacentKey =
+            _compactKeyText(prev.text) + _compactKeyText(next.text);
+        final coveredBySurroundingCopy =
+            gapKey.isNotEmpty && adjacentKey.contains(gapKey);
+
+        if (prev.speaker == next.speaker ||
+            gapDurationMs <= 10 * 1000 ||
+            gapMeaningfulChars <= 25 ||
+            coveredBySurroundingCopy) {
+          paras[pi] = _ParsedParagraph(
+            uStart: prev.uStart,
+            uEnd: gapEnd,
+            speaker: prev.speaker,
+            text: prev.text,
+          );
+          for (var k = gapStart; k <= gapEnd; k++) {
+            covered[k] = true;
+            ownerByIndex[k] = sIdx;
+          }
+        }
+      }
+      absorbed.add(
+        _ParsedRollingSection(
+          continuesPrevious: sec.continuesPrevious,
+          mergesPreviousParagraph: sec.mergesPreviousParagraph,
+          title: sec.title,
+          brief: sec.brief,
+          overview: sec.overview,
+          summary: sec.summary,
+          tags: sec.tags,
+          paragraphs: paras,
+          evidenceSliceIds: sec.evidenceSliceIds,
+          lowValue: sec.lowValue,
+          audioSource: sec.audioSource,
+          audioSourceReason: sec.audioSourceReason,
+        ),
+      );
+    }
+
+    final normalized = <({int ownerIdx, _ParsedRollingSection sec})>[
+      for (var sIdx = 0; sIdx < absorbed.length; sIdx++)
+        (ownerIdx: sIdx, sec: absorbed[sIdx]),
+    ];
+
+    // 4. 检查剩余遗漏区间：纯噪音/<=8字零碎漏句不强造孤立碎片卡
+    var nextOwnerIdx = absorbed.length;
     var i = 0;
     while (i < batch.length) {
       if (covered[i]) {
@@ -1033,39 +1144,71 @@ class RollingCleanSegmentService {
       final hasSubstantiveSpeech = [
         for (var k = i; k <= j; k++) batch[k].utterance.text,
       ].any((t) => isMeaningfulSpeechText(t) && !isNoiseOrFillerText(t));
-      if (hasSubstantiveSpeech) {
+      final spanMeaningfulChars = [
+        for (var k = i; k <= j; k++)
+          if (!isNoiseOrFillerText(batch[k].utterance.text))
+            countMeaningfulChars(batch[k].utterance.text),
+      ].fold<int>(0, (a, b) => a + b);
+      if (hasSubstantiveSpeech && spanMeaningfulChars > 8) {
         final fallbackSec = _localFallbackSection(batch, i, j);
         if (fallbackSec.paragraphs.isNotEmpty) {
-          normalized.add(fallbackSec);
+          final assignedOwner = nextOwnerIdx++;
+          for (var k = i; k <= j; k++) {
+            ownerByIndex[k] ??= assignedOwner;
+          }
+          normalized.add((ownerIdx: assignedOwner, sec: fallbackSec));
         }
       }
       i = j + 1;
     }
 
     normalized.sort((a, b) {
-      final aStart = a.paragraphs.isEmpty ? 0 : a.paragraphs.first.uStart;
-      final bStart = b.paragraphs.isEmpty ? 0 : b.paragraphs.first.uStart;
+      final aStart = a.sec.paragraphs.isEmpty ? 0 : a.sec.paragraphs.first.uStart;
+      final bStart = b.sec.paragraphs.isEmpty ? 0 : b.sec.paragraphs.first.uStart;
       return aStart.compareTo(bStart);
     });
 
     // 二次合并同一 section 内连续相同说话人的相邻段落，并做标题/描述一致性收口
     return [
       for (var sIdx = 0; sIdx < normalized.length; sIdx++)
-        _compactSection(normalized[sIdx], batch, isFirstBatchSection: sIdx == 0),
+        _compactSection(
+          normalized[sIdx].sec,
+          batch,
+          isFirstBatchSection: sIdx == 0,
+          ownerByIndex: ownerByIndex,
+          secOwnerIdx: normalized[sIdx].ownerIdx,
+        ),
     ];
+  }
+
+  static String _compactKeyText(String raw) {
+    return raw.replaceAll(RegExp(r'[\s\p{P}\p{S}]', unicode: true), '');
   }
 
   _ParsedRollingSection _compactSection(
     _ParsedRollingSection sec,
     List<_TimedUnit> batch, {
     required bool isFirstBatchSection,
+    List<int?>? ownerByIndex,
+    int? secOwnerIdx,
   }) {
     final merged = <_ParsedParagraph>[];
     for (final p in sec.paragraphs) {
       if (merged.isNotEmpty && merged.last.speaker == p.speaker) {
         final prev = merged.last;
         final gapMs = batch[p.uStart].absStartMs - batch[prev.uEnd].absEndMs;
-        if (gapMs < 30 * 1000) {
+        var crossesOtherSection = false;
+        if (ownerByIndex != null && secOwnerIdx != null) {
+          final spanEnd = math.min(p.uStart, ownerByIndex.length);
+          for (var k = math.max(0, prev.uEnd + 1); k < spanEnd; k++) {
+            final owner = ownerByIndex[k];
+            if (owner != null && owner != secOwnerIdx) {
+              crossesOtherSection = true;
+              break;
+            }
+          }
+        }
+        if (!crossesOtherSection && gapMs < 30 * 1000) {
           merged[merged.length - 1] = _ParsedParagraph(
             uStart: math.min(prev.uStart, p.uStart),
             uEnd: math.max(prev.uEnd, p.uEnd),

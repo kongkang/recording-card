@@ -9,6 +9,7 @@ import 'package:recording_card/pages/detail_page.dart';
 import 'package:recording_card/pages/timeline_page.dart';
 import 'package:recording_card/services/audio/recording_status.dart';
 import 'package:recording_card/services/recordings/segment_projection.dart';
+import 'package:recording_card/services/segment/fast_topic_segment_agent.dart';
 import 'package:recording_card/services/transcribe/wav_io.dart';
 import 'package:recording_card/widgets/store_scope.dart';
 
@@ -413,5 +414,308 @@ void main() {
     await tester.pump();
     expect(find.textContaining('情绪 HAPPY'), findsOneWidget);
     expect(find.text('今晚先把方案写完。'), findsOneWidget);
+  });
+
+  testWidgets('原始数据：单分片局部话题按段裁剪时长，点击句子精确跳转分段内偏移', (tester) async {
+    late Directory tmp;
+    late String wav1;
+    late String wav24;
+    await tester.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('rc-partial-clip-');
+      wav1 = '${tmp.path}/watch_0010.wav';
+      wav24 = '${tmp.path}/watch_0024.wav';
+      await File(wav1).writeAsBytes(
+        encodeWav(Float32List(16000 * 60)),
+        flush: true,
+      );
+      await File(wav24).writeAsBytes(
+        encodeWav(Float32List(16000 * 60)),
+        flush: true,
+      );
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+    });
+
+    final t0 = DateTime(2026, 12, 2, 13, 33, 20).millisecondsSinceEpoch;
+    final t24 = DateTime(2026, 12, 2, 15, 48, 8).millisecondsSinceEpoch;
+    final f0 = RecordingFile(
+      deviceName: 'LIVE_WATCH_0010.WAV',
+      session: 'W_S1',
+      seq: 10,
+      startAtMs: t0,
+      apmPath: wav1,
+      wavPath: wav1,
+      createdAtMs: t0,
+      durationMs: 60000,
+      stage: RecordingStage.ready,
+      slices: [
+        AudioSlice(id: '0000', index: 0, startMs: 0, endMs: 60000, wavPath: wav1),
+      ],
+      utterances: const [
+        RawUtterance(
+          id: '0000u0',
+          sliceId: '0000',
+          startMs: 1000,
+          endMs: 8000,
+          text: '开场讨论内容。',
+          speakerLabel: '说话人 1',
+        ),
+      ],
+      segments: [
+        SegmentRecord(
+          id: 'seg-w10',
+          sessionId: 'W_S1',
+          index: 0,
+          startAtMs: t0,
+          endAtMs: t0 + 60000,
+          title: '开场',
+          brief: '开场',
+          status: SegmentStatus.closed,
+          sliceIds: const ['0000'],
+        ),
+      ],
+    );
+    final f24 = RecordingFile(
+      deviceName: 'LIVE_WATCH_0024.WAV',
+      session: 'W_S2',
+      seq: 24,
+      startAtMs: t24,
+      apmPath: wav24,
+      wavPath: wav24,
+      createdAtMs: t24,
+      durationMs: 60000,
+      stage: RecordingStage.ready,
+      slices: [
+        AudioSlice(id: '0001', index: 0, startMs: 0, endMs: 60000, wavPath: wav24),
+      ],
+      utterances: const [
+        RawUtterance(
+          id: '0001u0',
+          sliceId: '0001',
+          startMs: 37000,
+          endMs: 43000,
+          text: '15点48分这十秒的精准跳转测试句。',
+          speakerLabel: '说话人 1',
+        ),
+      ],
+      segments: [
+        SegmentRecord(
+          id: 'seg-w24',
+          sessionId: 'W_S2',
+          index: 0,
+          startAtMs: t24,
+          endAtMs: t24 + 60000,
+          title: '整段',
+          brief: '整段',
+          status: SegmentStatus.closed,
+          sliceIds: const ['0001'],
+        ),
+      ],
+    );
+
+    final topicState = TopicSegmentationState(
+      rollingByAnchor: {
+        'seg-w10': TopicRunSegmentation(
+          runKey: 'seg-w10',
+          startAtMs: t0,
+          endAtMs: t24 + 60000,
+          evaluatedAtMs: t24 + 70000,
+          coveredUtteranceEndMs: t24 + 45000,
+          coveredUtteranceIds: {'${f0.id}::0000u0', '${f24.id}::0001u0'},
+          sections: [
+            TopicSectionOverride(
+              title: '开场片段',
+              brief: '开场介绍。',
+              startTurnIndex: 0,
+              endTurnIndex: 0,
+              startAtMs: t0 + 1000,
+              endAtMs: t0 + 8000,
+              cleanedByCloud: true,
+              paragraphs: [
+                TopicParagraph(
+                  speaker: '说话人 1',
+                  text: '开场讨论内容。',
+                  startAtMs: t0 + 1000,
+                  endAtMs: t0 + 8000,
+                  srcUtteranceIds: ['${f0.id}::0000u0'],
+                ),
+              ],
+            ),
+            TopicSectionOverride(
+              title: '十秒局部议题',
+              brief: '截取 35s 到 45s 局部十秒对话。',
+              startTurnIndex: 0,
+              endTurnIndex: 0,
+              startAtMs: t24 + 35000,
+              endAtMs: t24 + 45000,
+              cleanedByCloud: true,
+              paragraphs: [
+                TopicParagraph(
+                  speaker: '说话人 1',
+                  text: '15点48分这十秒的精准跳转测试句。',
+                  startAtMs: t24 + 37000,
+                  endAtMs: t24 + 43000,
+                  srcUtteranceIds: ['${f24.id}::0001u0'],
+                ),
+              ],
+            ),
+          ],
+        ),
+      },
+    );
+
+    final proj = SegmentProjection.build([f0, f24], topicState: topicState);
+    final partialEv = proj.events.firstWhere((e) => e.title == '十秒局部议题');
+    final store = AppStore(events: proj.events)..segmentViews = proj.views;
+    addTearDown(store.dispose);
+
+    await tester.pumpWidget(
+      _host(store, DetailPage(eventId: partialEv.id)),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('det-tab-raw')));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    expect(find.text('00:00 / 00:10'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('raw-utt-0001u0')));
+    await tester.pump();
+    expect(find.text('00:02 / 00:10'), findsOneWidget);
+  });
+
+  testWidgets('原始数据：多片合并卡片点击第二片句子切换分片并自动定位到对应秒数', (tester) async {
+    late Directory tmp;
+    late String wav1;
+    late String wav2;
+    await tester.runAsync(() async {
+      tmp = await Directory.systemTemp.createTemp('rc-merged-switch-');
+      wav1 = '${tmp.path}/slice_a.wav';
+      wav2 = '${tmp.path}/slice_b.wav';
+      await File(wav1).writeAsBytes(
+        encodeWav(Float32List(16000 * 60)),
+        flush: true,
+      );
+      await File(wav2).writeAsBytes(
+        encodeWav(Float32List(16000 * 60)),
+        flush: true,
+      );
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+    });
+
+    final start1 = DateTime.now()
+        .subtract(const Duration(minutes: 15))
+        .millisecondsSinceEpoch;
+    final start2 = start1 + 60000; // 两片无缝衔接（语音间隔 25s < 30s），自动合并成多片卡片
+    final f1 = RecordingFile(
+      deviceName: 'LIVE_MERGED_0001.WAV',
+      session: 'SES_M',
+      seq: 1,
+      startAtMs: start1,
+      apmPath: wav1,
+      wavPath: wav1,
+      createdAtMs: start1,
+      durationMs: 60000,
+      stage: RecordingStage.ready,
+      slices: [
+        AudioSlice(id: 's1', index: 0, startMs: 0, endMs: 60000, wavPath: wav1),
+      ],
+      utterances: const [
+        RawUtterance(
+          id: 'u-slice1',
+          sliceId: 's1',
+          startMs: 5000,
+          endMs: 55000,
+          text: '第一分片的发言内容。',
+          speakerLabel: '说话人 1',
+        ),
+      ],
+      segments: [
+        SegmentRecord(
+          id: 'seg-m1',
+          sessionId: 'SES_M',
+          index: 0,
+          startAtMs: start1,
+          endAtMs: start1 + 60000,
+          title: '合并第一片',
+          brief: '第一片内容',
+          status: SegmentStatus.closed,
+          sliceIds: const ['s1'],
+        ),
+      ],
+    );
+    final f2 = RecordingFile(
+      deviceName: 'LIVE_MERGED_0002.WAV',
+      session: 'SES_M',
+      seq: 2,
+      startAtMs: start2,
+      apmPath: wav2,
+      wavPath: wav2,
+      createdAtMs: start2,
+      durationMs: 60000,
+      stage: RecordingStage.ready,
+      slices: [
+        AudioSlice(id: 's2', index: 0, startMs: 0, endMs: 60000, wavPath: wav2),
+      ],
+      utterances: const [
+        RawUtterance(
+          id: 'u-slice2',
+          sliceId: 's2',
+          startMs: 20000,
+          endMs: 28000,
+          text: '第二分片第二十秒的目标语音。',
+          speakerLabel: '说话人 1',
+        ),
+      ],
+      segments: [
+        SegmentRecord(
+          id: 'seg-m2',
+          sessionId: 'SES_M',
+          index: 1,
+          startAtMs: start2,
+          endAtMs: start2 + 60000,
+          title: '合并第二片',
+          brief: '第二片内容',
+          status: SegmentStatus.closed,
+          sliceIds: const ['s2'],
+        ),
+      ],
+    );
+
+    final proj = SegmentProjection.build([f1, f2]);
+    expect(proj.events, hasLength(1));
+    final mergedEv = proj.events.single;
+    final store = AppStore(events: proj.events)..segmentViews = proj.views;
+    addTearDown(store.dispose);
+
+    await tester.pumpWidget(
+      _host(store, DetailPage(eventId: mergedEv.id)),
+    );
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('det-tab-raw')));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    expect(find.text('00:00 / 01:00'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('raw-utt-u-slice2')));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+    });
+    await tester.pump();
+
+    expect(find.text('00:20 / 01:00'), findsOneWidget);
   });
 }
