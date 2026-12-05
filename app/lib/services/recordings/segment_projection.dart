@@ -175,7 +175,12 @@ class SegmentProjection {
           : 'companion';
       final gapMs = _speechStartMsOf(v) - _speechEndMsOf(prev);
       final crossTrackOverlap = prevTrack != nextTrack && gapMs < -3000;
-      if (sameDay && !crossTrackOverlap && gapMs >= -60 * 1000 && gapMs < maxGapMs) {
+      final explicitBoundary = _isExplicitSessionBoundary(prev, v);
+      if (sameDay &&
+          !crossTrackOverlap &&
+          !explicitBoundary &&
+          gapMs >= -60 * 1000 &&
+          gapMs < maxGapMs) {
         bucket.add(v);
       } else {
         flush();
@@ -531,8 +536,21 @@ class SegmentProjection {
     return _endMsOf(v);
   }
 
+  static bool _isExplicitSessionBoundary(SegmentView prev, SegmentView next) {
+    final prevEnded =
+        prev.file.explicitSessionEnd || prev.segment.explicitSessionEnd;
+    if (!prevEnded) return false;
+    final prevSes = prev.segment.sessionId.trim();
+    final nextSes = next.segment.sessionId.trim();
+    if (prevSes.isEmpty || nextSes.isEmpty) {
+      return prev.file.deviceName != next.file.deviceName;
+    }
+    return prevSes != nextSes;
+  }
+
   static bool _canMergeConsecutiveSpeech(SegmentView prev, SegmentView next) {
     if (!_isMergeableSpeech(next)) return false;
+    if (_isExplicitSessionBoundary(prev, next)) return false;
     final prevStart = prev.segment.startAtMs;
     final nextStart = next.segment.startAtMs;
     if (_dayOffset(prevStart) != _dayOffset(nextStart)) return false;

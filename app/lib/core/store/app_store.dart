@@ -578,6 +578,7 @@ class AppStore extends ChangeNotifier {
   int _liveSlicesInFlight = 0;
   int _liveSlicesSavedThisRun = 0;
   Future<void> _liveIngestTail = Future<void>.value();
+  ({String? sessionId, RecordingSourceLane? lane})? _pendingExplicitSessionStop;
 
   /// 本机已落盘但尚未完成转写的待处理录音文件。
   List<RecordingFile> get pendingLocalAudioFiles => [
@@ -611,6 +612,28 @@ class AppStore extends ChangeNotifier {
   /// 新一轮实时录音开始时重置本轮切片计数。
   void onLiveRecordingStarted() {
     _liveSlicesSavedThisRun = 0;
+    _pendingExplicitSessionStop = null;
+  }
+
+  /// 记录用户明确发出停录命令的会话边界，待尾部切片落盘后写入 `explicitSessionEnd`。
+  Future<void> noteExplicitRecordingStopped({
+    String? sessionId,
+    RecordingSourceLane? lane,
+  }) async {
+    _pendingExplicitSessionStop = (sessionId: sessionId, lane: lane);
+    final pipeline = _pipeline;
+    if (pipeline == null || _disposed) return;
+    await _liveIngestTail;
+    if (_disposed) return;
+    if (_liveSlicesInFlight == 0) {
+      final marked = await pipeline.markSessionExplicitlyEnded(
+        sessionId: sessionId,
+        lane: lane,
+      );
+      if (marked && !_disposed) {
+        await refreshFromStore();
+      }
+    }
   }
 
   /// 录音进行中（或刚停录尾片）收到一份实时流切片：
@@ -811,6 +834,14 @@ class AppStore extends ChangeNotifier {
     await Future<void>.value();
     await Future<void>.value();
     await _liveIngestTail;
+    final pendingStop = _pendingExplicitSessionStop;
+    _pendingExplicitSessionStop = null;
+    if (pendingStop != null && _pipeline != null && !_disposed) {
+      await _pipeline!.markSessionExplicitlyEnded(
+        sessionId: pendingStop.sessionId,
+        lane: pendingStop.lane,
+      );
+    }
     await syncPhotosAutomatically(recentOnly: false);
     if ((deferredBatchTranscription || pauseTranscriptionWhileRecording) &&
         pendingLocalAudioCount > 0) {
