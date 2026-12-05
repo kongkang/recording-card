@@ -259,6 +259,11 @@ class DeviceStore extends ChangeNotifier {
   /// V2 热点快传回调（注入 `AppStore.syncRecordingsViaAp`）。
   Future<String?> Function()? onApFastSync;
 
+  /// 用户明确发出停录命令（App 开关、物理按键/拨杆、停止本机录音或「停止录音并断开」）时回调。
+  /// 「保持录音并断开」及蓝牙意外断连不得触发该回调。
+  void Function(String? sessionId, RecordingSourceLane lane)?
+  onExplicitRecordingStopped;
+
   bool get isCardV2 =>
       isConnected && (activeKind == DeviceKind.cardV2 || isCardV2WifiOtaOnly);
   int? get preferredHardwareSliceSecs =>
@@ -1453,9 +1458,10 @@ class DeviceStore extends ChangeNotifier {
 
   /// 用户主动断开：先把会占用链路的状态收干净，再断。
   ///
-  /// 顺序：停录音 → 关实时流 → 停同步 → 断开。跳过任一步都可能留下半截会话，
-  /// 下次连接时设备状态与 App 对不上（这次 code -2 就吃过这个亏）。
-  Future<void> _prepareForHardwareTeardown() async {
+  /// [stopRecording] 为 true 时先停录音再关流/释放链路；当设备支持板载离线录音且用户
+  /// 选择「保持录音并断开」([stopRecording] == false) 时，只关闭手机侧实时流与蓝牙链路，
+  /// 不向硬件发 `stopRecording()`，也不触发本机保底接力。
+  Future<void> _prepareForHardwareTeardown({bool stopRecording = true}) async {
     _cancelWifiIdleCloseTimer();
     _wifiClosePending = false;
     _phoneStandbyArmed = false;
@@ -1467,13 +1473,28 @@ class DeviceStore extends ChangeNotifier {
     _hwRecordingStartedAt = null;
     _silenceWindowStartedAt = null;
     _clearPersistedLastDevice();
-    if (isRecording) {
+    final stoppedSession = _recordSession;
+    final activeLane = activeKind == DeviceKind.appleWatch
+        ? RecordingSourceLane.watch
+        : RecordingSourceLane.ble;
+    final wasRecording = isRecording;
+    if (stopRecording && wasRecording) {
       try {
         await _gw.stopRecording().timeout(const Duration(seconds: 5));
       } on Object {
         // 停不下来也要继续后续释放/电源命令，不能把用户卡在当前状态
       }
       _liveRecording = false;
+      _recordSession = null;
+      onExplicitRecordingStopped?.call(stoppedSession, activeLane);
+    } else if (!stopRecording && wasRecording) {
+      // 用户选择保持设备继续离线录音：仅结束手机侧监听与计时，不向硬件发停录
+      _liveRecording = false;
+      _recordSession = null;
+      _stopClock();
+      if (!hasActiveRecording) {
+        _stopLiveActivity(force: true);
+      }
     }
     try {
       await _gw.closeRealtime().timeout(const Duration(seconds: 3));
@@ -1519,8 +1540,8 @@ class DeviceStore extends ChangeNotifier {
     }
   }
 
-  Future<void> disconnectSafely() async {
-    await _prepareForHardwareTeardown();
+  Future<void> disconnectSafely({bool stopRecording = true}) async {
+    await _prepareForHardwareTeardown(stopRecording: stopRecording);
     await disconnectDevice();
   }
 
@@ -1957,6 +1978,7 @@ class DeviceStore extends ChangeNotifier {
 
   /// 把设备推来的录音状态落到本地（与快照里的 record 段同构）。
   void _applyRecordStatus(Map<String, dynamic> status) {
+    final prevSession = _recordSession;
     final recording = status['isRecording'] == true;
     final session = status['session'];
     if (recording && session is String && session.isNotEmpty) {
@@ -2017,6 +2039,10 @@ class DeviceStore extends ChangeNotifier {
             (reason == 'switch' || reason == 'button')) {
           _scheduleHardwareRecordOledPrompt(recording: false, reason: reason);
         }
+        final activeLane = activeKind == DeviceKind.appleWatch
+            ? RecordingSourceLane.watch
+            : RecordingSourceLane.ble;
+        onExplicitRecordingStopped?.call(prevSession, activeLane);
       }
       return;
     }
@@ -3069,6 +3095,10 @@ class DeviceStore extends ChangeNotifier {
       // toggle 依赖"App 认为的状态"与设备实际一致，一旦不一致（比如设备侧拨杆
       // 已开录、或状态推送丢失），再切就变成"停一条没在录的音" → 设备回 code -1/-2。
       // 硬超时也要有：设备无响应时必须给出明确结果，不能让开关永远停在"忙"。
+      final prevSession = _recordSession;
+      final activeLane = activeKind == DeviceKind.appleWatch
+          ? RecordingSourceLane.watch
+          : RecordingSourceLane.ble;
       final action = wantStart
           ? _gw.startRecording(durationSecs: preferredHardwareSliceSecs)
           : _gw.stopRecording();
@@ -3103,6 +3133,7 @@ class DeviceStore extends ChangeNotifier {
             ),
           );
         }
+        onExplicitRecordingStopped?.call(prevSession, activeLane);
       } else if (!wantStart) {
         _phoneStandbyArmed = false;
         _hwRecordingStartedAt = null;
@@ -3897,11 +3928,13 @@ class DeviceStore extends ChangeNotifier {
   Future<void> stopWatchFailoverRecording({
     bool keepStandbyArmed = false,
     bool stopLiveActivity = true,
+    bool explicit = true,
   }) async {
     if (!_watchFailoverRecording) {
       if (!keepStandbyArmed) _phoneStandbyArmed = false;
       return;
     }
+    final shouldEmitExplicit = explicit && !keepStandbyArmed;
     _watchFailoverBusy = true;
     notifyListeners();
     try {
@@ -3917,6 +3950,9 @@ class DeviceStore extends ChangeNotifier {
       }
       if (stopLiveActivity && !hasActiveRecording) {
         _stopLiveActivity(force: true);
+      }
+      if (shouldEmitExplicit) {
+        onExplicitRecordingStopped?.call(null, RecordingSourceLane.watch);
       }
     } finally {
       _watchFailoverBusy = false;
@@ -4101,7 +4137,7 @@ class DeviceStore extends ChangeNotifier {
         }
         _syncLiveActivity();
       } else if (_phoneRecording && !_failoverPhoneRecording) {
-        await stopPhoneRecording();
+        await stopPhoneRecording(explicit: false);
       }
     }
   }
@@ -4188,7 +4224,7 @@ class DeviceStore extends ChangeNotifier {
           _onPhoneMicHardwarePcm,
           onError: (err) {
             _phoneRecordingError = err;
-            unawaited(stopPhoneRecording());
+            unawaited(stopPhoneRecording(explicit: false));
           },
         );
         _phoneMicHardwareActive = true;
@@ -4282,6 +4318,7 @@ class DeviceStore extends ChangeNotifier {
   Future<void> stopPhoneRecording({
     bool keepStandbyArmed = false,
     bool stopLiveActivity = true,
+    bool explicit = true,
   }) async {
     if (!_phoneRecording && !_phoneRecordingBusy) {
       if (!keepStandbyArmed) {
@@ -4294,6 +4331,8 @@ class DeviceStore extends ChangeNotifier {
       }
       return;
     }
+    final shouldEmitExplicit =
+        explicit && !keepStandbyArmed && _phoneRecording && !_otaHandoverPhoneRecording;
     _phoneRecordingBusy = true;
     _pendingPhoneRecordingTarget = false;
     notifyListeners();
@@ -4316,6 +4355,9 @@ class DeviceStore extends ChangeNotifier {
       _pendingPhoneRecordingTarget = null;
       if (stopLiveActivity && !hasActiveRecording) {
         _stopLiveActivity(force: true);
+      }
+      if (shouldEmitExplicit) {
+        onExplicitRecordingStopped?.call(null, RecordingSourceLane.phone);
       }
       notifyListeners();
     }

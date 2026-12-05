@@ -249,6 +249,7 @@ class SegmentRecord {
     this.lowValue = false,
     this.audioSource = '',
     this.audioSourceReason = '',
+    this.explicitSessionEnd = false,
   });
 
   final String id;
@@ -292,6 +293,9 @@ class SegmentRecord {
   /// 音频来源推断依据（简短原因，如 `"短视频旁白/引导词"`）。
   String audioSourceReason;
 
+  /// 是否由用户明确发出停录命令（按键/App 开关/停录并断开）结束本段所属会话。
+  bool explicitSessionEnd;
+
   bool get closed => status == SegmentStatus.closed;
   int? get durationMs => endAtMs == null ? null : endAtMs! - startAtMs;
 
@@ -320,6 +324,7 @@ class SegmentRecord {
     if (audioSource.trim().isNotEmpty && audioSource.trim() != 'conversation')
       'as': audioSource.trim(),
     if (audioSourceReason.trim().isNotEmpty) 'asr': audioSourceReason.trim(),
+    if (explicitSessionEnd) 'ese': true,
   };
 
   factory SegmentRecord.fromJson(Map<String, dynamic> j) => SegmentRecord(
@@ -353,6 +358,7 @@ class SegmentRecord {
     lowValue: j['lv'] == true,
     audioSource: '${j['as'] ?? ''}'.trim(),
     audioSourceReason: '${j['asr'] ?? ''}'.trim(),
+    explicitSessionEnd: j['ese'] == true,
   );
 }
 
@@ -410,6 +416,7 @@ class RecordingFile {
     this.error,
     this.sourceLane,
     this.sourceDeviceLabel,
+    this.explicitSessionEnd = false,
   });
 
   /// 设备上的文件名（如 `059F19DF.APM`），去重键。
@@ -461,6 +468,9 @@ class RecordingFile {
   String? sourceLane;
   String? sourceDeviceLabel;
 
+  /// 是否由用户明确停录结束（用于区分主动起停会话与蓝牙意外/保活断连产生的切分）。
+  bool explicitSessionEnd;
+
   RecordingSourceLane get resolvedSourceLane {
     final parsed = RecordingSourceLane.tryParse(sourceLane);
     if (parsed != null) return parsed;
@@ -506,6 +516,7 @@ class RecordingFile {
     if (sourceLane != null && sourceLane!.isNotEmpty) 'lane': sourceLane,
     if (sourceDeviceLabel != null && sourceDeviceLabel!.isNotEmpty)
       'devLbl': sourceDeviceLabel,
+    if (explicitSessionEnd) 'ese': true,
   };
 
   factory RecordingFile.fromJson(Map<String, dynamic> j) => RecordingFile(
@@ -543,5 +554,6 @@ class RecordingFile {
     error: j['err'] as String?,
     sourceLane: j['lane'] as String?,
     sourceDeviceLabel: j['devLbl'] as String?,
+    explicitSessionEnd: j['ese'] == true,
   );
 }

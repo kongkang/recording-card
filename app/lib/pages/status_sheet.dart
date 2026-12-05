@@ -1384,39 +1384,69 @@ class _MainView extends StatelessWidget {
   }
 }
 
+enum _DisconnectAction { cancel, keepRecording, stopAndDisconnect }
+
 /// 断开连接前的确认与收尾。
 ///
-/// 顺序很重要：先停录音 → 关实时流 → 停同步 → 断开链路。
-/// 直接在录音/传输中途断开会留下半截会话，下一次连接容易出现状态错乱。
+/// 当设备正在录音时区分是否支持板载离线存储：
+/// - 支持板载存储（如录音卡 V2 / 点一机 V1）：询问用户是否保持设备继续离线录音；
+/// - 纯实时流无板载存储（如语音 AI 键盘 V2.1）：提示断开将停止当前录音。
 Future<void> _confirmDisconnect(BuildContext context, DeviceStore store) async {
-  final ok = await showDialog<bool>(
+  final isRecording = store.isRecording;
+  final canKeepOffline = isRecording && store.activeCapabilities.hasOnboardStorage;
+  final title = isRecording
+      ? (canKeepOffline ? '断开设备是否要停止录音？' : '断开设备将停止当前录音')
+      : '断开与录音卡的连接？';
+  final content = isRecording
+      ? (canKeepOffline
+            ? '当前硬件支持板载离线录音，断开蓝牙后仍可在设备本地继续录制，重新连接时自动同步。'
+            : '当前硬件不支持离线存储，断开蓝牙后将停止硬件录音与同步，需要时可重新连接。')
+      : '断开后将停止录音与同步，需要时可在弹层里重新连接。';
+  final confirmLabel = isRecording
+      ? (canKeepOffline ? '停止录音并断开' : '停止并断开')
+      : '断开连接';
+
+  final action = await showDialog<_DisconnectAction>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('断开与录音卡的连接？'),
-      content: const Text('断开后将停止录音与同步，需要时可在弹层里重新连接。'),
+      title: Text(title),
+      content: Text(content),
       actions: [
         TextButton(
           key: const Key('disconnect-cancel'),
-          onPressed: () => Navigator.of(ctx).pop(false),
+          onPressed: () => Navigator.of(ctx).pop(_DisconnectAction.cancel),
           child: const Text('取消'),
         ),
+        if (canKeepOffline)
+          OutlinedButton(
+            key: const Key('disconnect-keep-recording'),
+            onPressed: () {
+              RCHaptics.light();
+              Navigator.of(ctx).pop(_DisconnectAction.keepRecording);
+            },
+            child: const Text('保持录音并断开'),
+          ),
         FilledButton(
           key: const Key('disconnect-confirm'),
           onPressed: () {
             RCHaptics.medium();
-            Navigator.of(ctx).pop(true);
+            Navigator.of(ctx).pop(_DisconnectAction.stopAndDisconnect);
           },
           style: FilledButton.styleFrom(
             backgroundColor: ctx.rc.danger,
             foregroundColor: Colors.white,
           ),
-          child: const Text('断开连接'),
+          child: Text(confirmLabel),
         ),
       ],
     ),
   );
-  if (ok != true) return;
-  await store.disconnectSafely();
+  if (action == null || action == _DisconnectAction.cancel) return;
+  if (action == _DisconnectAction.keepRecording) {
+    await store.disconnectSafely(stopRecording: false);
+    return;
+  }
+  await store.disconnectSafely(stopRecording: isRecording);
 }
 
 String _scanFailureHint(String error) {

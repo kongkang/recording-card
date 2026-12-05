@@ -259,6 +259,7 @@ class RecordingPipeline {
               mark: seg.mark,
               polishStale: false,
               fallback: false,
+              explicitSessionEnd: seg.explicitSessionEnd,
             ),
           );
           continue;
@@ -313,6 +314,7 @@ class RecordingPipeline {
               lowValue: seg.lowValue,
               audioSource: consistent.audioSource,
               audioSourceReason: consistent.audioSourceReason,
+              explicitSessionEnd: seg.explicitSessionEnd,
             ),
           );
           continue;
@@ -657,6 +659,53 @@ class RecordingPipeline {
     );
     await reconciliationStore.save(next);
     return next;
+  }
+
+  /// 为用户明确停录结束的最近一段录音打上 `explicitSessionEnd` 会话边界标记，
+  /// 避免跨显式会话误合并，同时允许蓝牙意外断连重连产生的相邻切片继续语义缝合。
+  Future<bool> markSessionExplicitlyEnded({
+    String? sessionId,
+    RecordingSourceLane? lane,
+  }) async {
+    final files = await store.loadAll(refresh: true);
+    if (files.isEmpty) return false;
+    final cleanSes = sessionId?.trim() ?? '';
+    final candidates = [
+      for (final f in files)
+        if (!f.isExternalImported &&
+            (cleanSes.isEmpty ||
+                f.session.trim() == cleanSes ||
+                f.segments.any((s) => s.sessionId.trim() == cleanSes)) &&
+            (lane == null || f.resolvedSourceLane == lane))
+          f,
+    ];
+    final pool = candidates.isNotEmpty
+        ? candidates
+        : [
+            for (final f in files)
+              if (!f.isExternalImported &&
+                  (lane == null || f.resolvedSourceLane == lane))
+                f,
+          ];
+    if (pool.isEmpty) return false;
+    pool.sort((a, b) {
+      final t = a.startAtMs.compareTo(b.startAtMs);
+      if (t != 0) return t;
+      final s = a.seq.compareTo(b.seq);
+      if (s != 0) return s;
+      return a.createdAtMs.compareTo(b.createdAtMs);
+    });
+    final target = pool.last;
+    var changed = !target.explicitSessionEnd;
+    target.explicitSessionEnd = true;
+    if (target.segments.isNotEmpty && !target.segments.last.explicitSessionEnd) {
+      target.segments.last.explicitSessionEnd = true;
+      changed = true;
+    }
+    if (changed) {
+      await store.save(target);
+    }
+    return changed;
   }
 
   /// 录音开启期间：把刚封口的一份实时流 WAV 切片直接送入本地 VAD + SenseVoice 转写并落库。

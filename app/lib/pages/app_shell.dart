@@ -338,6 +338,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // 已经有人显式接线时不覆盖（测试用假设备，外壳不该抢方向盘）。
     widget.store.deviceConnected ??= () => _device.isConnected;
     _device.onAutoSyncMissedData ??= () => widget.store.syncRecordings();
+    _device.onExplicitRecordingStopped ??= (sessionId, lane) {
+      unawaited(
+        widget.store.noteExplicitRecordingStopped(
+          sessionId: sessionId,
+          lane: lane,
+        ),
+      );
+    };
     if (widget.store.hasPipeline) {
       _device.onApFastSync ??= () => widget.store.syncRecordingsViaAp();
     }

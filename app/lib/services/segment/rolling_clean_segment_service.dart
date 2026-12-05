@@ -711,14 +711,39 @@ class RollingCleanSegmentService {
     };
   }
 
+  Map<String, Object?>? _buildSessionBoundaryContext(List<_TimedUnit> batch) {
+    if (batch.isEmpty) return null;
+    final sessionIds = <String>{
+      for (final u in batch)
+        if (u.file.session.trim().isNotEmpty) u.file.session.trim(),
+    };
+    final hasExplicitEnd = batch.any(
+      (u) =>
+          u.file.explicitSessionEnd ||
+          u.file.segments.any((s) => s.explicitSessionEnd),
+    );
+    if (!hasExplicitEnd || sessionIds.length > 1) return null;
+    final durMin = ((batch.last.absEndMs - batch.first.absStartMs) / 60000)
+        .clamp(1, 1440)
+        .round();
+    return {
+      'isExplicitBoundedSession': true,
+      'sessionDurationMin': durMin,
+      'note':
+          '该批录音具有用户主动开启并停止的明确会话边界；若内容围绕同一场沟通/会议连贯展开，优先合并为一张完整事件卡；仅在明显跨出无关事件或媒体外放时拆分。',
+    };
+  }
+
   Future<({List<_ParsedRollingSection> sections, List<SemanticSpeakerClue> clues})>
   _processBatch({
     required List<_TimedUnit> batch,
     required List<TopicSectionOverride> accumulatedSections,
     required Map<String, Object?> speakerContext,
   }) async {
+    final sessionBoundary = _buildSessionBoundaryContext(batch);
     final payload = <String, Object?>{
       'speaker_voiceprint_context': speakerContext,
+      'session_boundary_context': ?sessionBoundary,
       'previous_organized_context': _buildOverlapContext(
         accumulatedSections,
         batchStartMs: batch.first.absStartMs,
@@ -840,7 +865,7 @@ class RollingCleanSegmentService {
       )
       ..writeln(
         '3. **精准话题拆分与沉浸式大时段活动归拢（严禁把短视频并入工作卡）**：\n'
-        '   - **沉浸式大时段归拢（应当合并）**：同一议题/同一通电话/同一次持续开发或会议内部的短暂思考停顿、同人连续发言跨切片续说（跨批设 `continuesPrevious=true`），或在主议题中间穿插仅 1 句顺口生活插话后立刻回到原议题。\n'
+        '   - **沉浸式大时段归拢（应当合并）**：同一议题/同一通电话/同一次持续开发或会议内部的短暂思考停顿、同人连续发言跨切片续说（跨批设 `continuesPrevious=true`），或在主议题中间穿插仅 1 句顺口生活插话后立刻回到原议题；若输入带 `session_boundary_context.isExplicitBoundedSession=true`（用户主动起停的随用随开会议/沟通），只要整体主题连贯就优先整场归拢为一卡，仅在明显跨出无关事件或出现媒体外放时再拆。\n'
         '   - **必须拆分为不同 section 的边界**：\n'
         '     a) **主题/项目切换**：即使说话人相同、停顿只有 10~40 秒，只要明显结束上一项需求并转入另一独立产品/任务（例如从“蓝牙断连本机兜底需求”转向“输入法胶囊窗口提示需求”，或从“网站版权修改”转向“接电话谈 RPA+Computer Use 架构”），必须拆为独立卡片；\n'
         '     b) **通话/会议起止**：接听来电、挂断告别转入独白总结、宣布开会等状态转换点必须拆分；\n'
