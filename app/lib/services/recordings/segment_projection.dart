@@ -768,15 +768,15 @@ class SegmentProjection {
           audioSource: consistent.audioSource,
           audioSourceReason: consistent.audioSourceReason,
         );
-        final secView = SegmentView(
+        final secView = _buildSectionView(
+          anchor: anchor,
+          effectiveChildren: effectiveChildren,
           segment: secSeg,
-          file: anchor.file,
           turns: subTurns,
           utterances: subUtterances,
-          slices: combinedSlices,
-          mergedChildren: effectiveChildren.length > 1
-              ? List<SegmentView>.unmodifiable(effectiveChildren)
-              : const [],
+          combinedSlices: combinedSlices,
+          secStartMs: secStartMs,
+          secEndMs: secEndMs,
         );
         pendingTopics.add((
           eventId: eventId,
@@ -1043,6 +1043,7 @@ class SegmentProjection {
     final pendingSections =
         <({String eventId, SegmentView view, int startMs, int endMs})>[];
     final emittedTopics = <({String id, int startMs, int endMs})>[];
+    final rawChildrenByEventId = <String, List<SegmentView>>{};
     final anchorStartMs = anchor.file.startAtMs;
 
     void emitSection({
@@ -1152,16 +1153,17 @@ class SegmentProjection {
         audioSource: consistent.audioSource,
         audioSourceReason: consistent.audioSourceReason,
       );
-      final secView = SegmentView(
+      final secView = _buildSectionView(
+        anchor: anchor,
+        effectiveChildren: effectiveChildren,
         segment: secSeg,
-        file: anchor.file,
         turns: turns,
         utterances: utterances,
-        slices: combinedSlices,
-        mergedChildren: effectiveChildren.length > 1
-            ? List<SegmentView>.unmodifiable(effectiveChildren)
-            : const [],
+        combinedSlices: combinedSlices,
+        secStartMs: secStartMs,
+        secEndMs: secEndMs,
       );
+      rawChildrenByEventId[eventId] = effectiveChildren;
       pendingSections.add((
         eventId: eventId,
         view: secView,
@@ -1330,13 +1332,15 @@ class SegmentProjection {
         redirects[child.segment.id] = target.id;
       }
       final existingView = views[target.id];
+      final existingChildren = existingView == null
+          ? const <SegmentView>[]
+          : (existingView.mergedChildren.isNotEmpty
+                ? existingView.mergedChildren
+                : (rawChildrenByEventId[target.id] ?? [existingView]));
       if (existingView != null &&
-          !existingView.mergedChildren.any(
-            (m) => m.segment.id == child.segment.id,
-          )) {
+          !existingChildren.any((m) => m.segment.id == child.segment.id)) {
         final nextChildren = [
-          ...existingView.mergedChildren,
-          if (existingView.mergedChildren.isEmpty) existingView,
+          ...existingChildren,
           child,
         ]..sort((a, b) => a.segment.startAtMs.compareTo(b.segment.startAtMs));
         final uniq = <SegmentView>[];
@@ -1356,6 +1360,90 @@ class SegmentProjection {
         }
       }
     }
+  }
+
+  static SegmentView _buildSectionView({
+    required SegmentView anchor,
+    required List<SegmentView> effectiveChildren,
+    required SegmentRecord segment,
+    required List<PolishedTurn> turns,
+    required List<RawUtterance> utterances,
+    required List<AudioSlice> combinedSlices,
+    required int secStartMs,
+    required int secEndMs,
+  }) {
+    if (effectiveChildren.length == 1) {
+      final singleChild = effectiveChildren.first;
+      final baseDelta = singleChild.file.startAtMs - anchor.file.startAtMs;
+      final rebasedTurns = baseDelta == 0
+          ? turns
+          : <PolishedTurn>[
+              for (final t in turns)
+                () {
+                  final rStart = math.max(0, t.startMs - baseDelta);
+                  final rEnd = math.max(rStart + 1, t.endMs - baseDelta);
+                  return PolishedTurn(
+                    id: t.id,
+                    startMs: rStart,
+                    endMs: rEnd,
+                    speakerLabel: t.speakerLabel,
+                    text: t.text,
+                    srcUtteranceIds: t.srcUtteranceIds,
+                    revision: t.revision,
+                  );
+                }(),
+            ];
+      final rebasedUtterances = baseDelta == 0
+          ? utterances
+          : <RawUtterance>[
+              for (final u in utterances)
+                () {
+                  final rStart = math.max(0, u.startMs - baseDelta);
+                  final rEnd = math.max(rStart + 1, u.endMs - baseDelta);
+                  return RawUtterance(
+                    id: u.id,
+                    sliceId: u.sliceId,
+                    startMs: rStart,
+                    endMs: rEnd,
+                    text: u.text,
+                    lang: u.lang,
+                    emotion: u.emotion,
+                    speakerCluster: u.speakerCluster,
+                    speakerLabel: u.speakerLabel,
+                    spkConfidence: u.spkConfidence,
+                  );
+                }(),
+            ];
+      final matchedSliceIds = {for (final u in rebasedUtterances) u.sliceId};
+      final overlappedSlices = <AudioSlice>[
+        for (final s in singleChild.slices)
+          if (matchedSliceIds.contains(s.id) ||
+              (singleChild.file.startAtMs + s.endMs > secStartMs &&
+                  singleChild.file.startAtMs + s.startMs < secEndMs))
+            s,
+      ];
+      final filteredSlices = overlappedSlices.isNotEmpty
+          ? overlappedSlices
+          : (rebasedUtterances.isEmpty
+                ? singleChild.slices
+                : const <AudioSlice>[]);
+      return SegmentView(
+        segment: segment,
+        file: singleChild.file,
+        turns: rebasedTurns,
+        utterances: rebasedUtterances,
+        slices: filteredSlices,
+        mergedChildren: const [],
+      );
+    }
+    return SegmentView(
+      segment: segment,
+      file: anchor.file,
+      turns: turns,
+      utterances: utterances,
+      slices: combinedSlices,
+      mergedChildren: List<SegmentView>.unmodifiable(effectiveChildren),
+    );
   }
 
   static List<PolishedTurn> _consolidateUtterancesLocally(

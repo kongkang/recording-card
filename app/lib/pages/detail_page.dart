@@ -230,29 +230,34 @@ class _DetailPageState extends State<DetailPage> {
       final m = RegExp(r'流中断\s*(\d+)\s*次').firstMatch(mark);
       gapCount = m != null ? int.tryParse(m.group(1)!) ?? 0 : 0;
     }
-    if (view.file.segments.length > 1) {
-      final start = (view.segment.startAtMs - view.file.startAtMs).clamp(
-        0,
-        1 << 30,
+    final fileStart = view.file.startAtMs;
+    final fileDur = view.file.durationMs;
+    var rawStart = view.segment.startAtMs - fileStart;
+    var rawEnd =
+        (view.segment.endAtMs ??
+            (fileDur > 0 ? fileStart + fileDur : view.segment.startAtMs)) -
+        fileStart;
+    for (final u in view.utterances) {
+      if (u.startMs < 0 || (fileDur > 0 && u.startMs > fileDur)) continue;
+      if (u.startMs < rawStart) rawStart = u.startMs;
+      if (u.endMs > rawEnd) rawEnd = u.endMs;
+    }
+    final start = fileDur > 0
+        ? rawStart.clamp(0, fileDur)
+        : rawStart.clamp(0, 1 << 30);
+    final end = fileDur > 0
+        ? rawEnd.clamp(start, fileDur)
+        : rawEnd.clamp(start, 1 << 30);
+    if (end > start) {
+      return (
+        clipStartMs: start,
+        clipEndMs: end,
+        gapCountOverride: gapCount,
       );
-      final segEndMs =
-          view.segment.endAtMs ??
-          (view.file.startAtMs + view.file.durationMs);
-      final end = (segEndMs - view.file.startAtMs).clamp(
-        start,
-        1 << 30,
-      );
-      if (end > start) {
-        return (
-          clipStartMs: start,
-          clipEndMs: end,
-          gapCountOverride: gapCount,
-        );
-      }
     }
     return (
       clipStartMs: 0,
-      clipEndMs: view.file.durationMs > 0 ? view.file.durationMs : null,
+      clipEndMs: fileDur > 0 ? fileDur : null,
       gapCountOverride: gapCount,
     );
   }

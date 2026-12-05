@@ -85,6 +85,9 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
   double? _dragRelMs;
   String? _error;
   bool _confirmingDelete = false;
+  int _loadGen = 0;
+  int? _pendingSeekMs;
+  bool _pendingAutoPlay = false;
 
   int get _effectiveFileTotalMs {
     if (_fileDurationMs > 0) return _fileDurationMs;
@@ -154,7 +157,8 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    _loadGen = 1;
+    unawaited(_load(_loadGen));
   }
 
   @override
@@ -170,11 +174,24 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
         oldWidget.wavPath != widget.wavPath ||
         oldWidget.clipStartMs != widget.clipStartMs ||
         oldWidget.clipEndMs != widget.clipEndMs) {
-      unawaited(_resetAndReload());
+      _loadGen += 1;
+      final gen = _loadGen;
+      _loading = true;
+      _audioPath = null;
+      _playing = false;
+      _fileDurationMs = 0;
+      _playerDurationMs = 0;
+      _filePositionMs = widget.clipStartMs ?? 0;
+      _dragRelMs = null;
+      _error = null;
+      _confirmingDelete = false;
+      _pendingSeekMs = null;
+      _pendingAutoPlay = false;
+      unawaited(_resetAndReload(gen));
     }
   }
 
-  Future<void> _resetAndReload() async {
+  Future<void> _resetAndReload(int gen) async {
     final player = _player;
     if (player != null) {
       try {
@@ -183,19 +200,11 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
         // 忽略旧实例停止异常
       }
     }
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _playing = false;
-      _fileDurationMs = 0;
-      _playerDurationMs = 0;
-      _filePositionMs = 0;
-      _dragRelMs = null;
-      _error = null;
-      _confirmingDelete = false;
-    });
-    widget.onFilePositionChanged?.call(null);
-    await _load();
+    if (!mounted || gen != _loadGen) return;
+    if (_pendingSeekMs == null) {
+      widget.onFilePositionChanged?.call(null);
+    }
+    await _load(gen);
   }
 
   Future<void> _stopAtClipEnd() async {
@@ -213,7 +222,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
     widget.onFilePositionChanged?.call(null);
   }
 
-  Future<void> _load() async {
+  Future<void> _load(int gen) async {
     String? directPath;
     int wavDurMs = 0;
     final rawWav = widget.wavPath;
@@ -226,7 +235,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
     }
 
     if (directPath != null) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _session = null;
         _audioPath = directPath;
@@ -235,6 +244,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
         _filePositionMs = widget.clipStartMs ?? 0;
         _loading = false;
       });
+      _consumePendingSeek();
       return;
     }
 
@@ -260,7 +270,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
     }
 
     final resolvedPath = fallbackSessionPath;
-    if (!mounted) return;
+    if (!mounted || gen != _loadGen) return;
     setState(() {
       _session = session;
       _audioPath = resolvedPath;
@@ -269,15 +279,33 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
       _filePositionMs = widget.clipStartMs ?? 0;
       _loading = false;
     });
+    _consumePendingSeek();
+  }
+
+  void _consumePendingSeek() {
+    final pending = _pendingSeekMs;
+    if (pending == null) return;
+    final pendingAutoPlay = _pendingAutoPlay;
+    _pendingSeekMs = null;
+    _pendingAutoPlay = false;
+    unawaited(seekToFileMs(pending, autoPlay: pendingAutoPlay));
   }
 
   /// 供详情页句子卡片点击调用：跳转到相对 WAV 文件起点的 [fileMs] 位置并（默认）立即开始播放。
   Future<void> seekToFileMs(int fileMs, {bool autoPlay = true}) async {
+    if (_loading) {
+      _pendingSeekMs = fileMs;
+      _pendingAutoPlay = autoPlay;
+      return;
+    }
     final path = _audioPath;
     if (path == null) return;
     final start = _clipStart;
     final end = _clipEnd;
-    final targetMs = end > start ? fileMs.clamp(start, end) : math.max(0, fileMs);
+    var targetMs = end > start ? fileMs.clamp(start, end) : math.max(0, fileMs);
+    if (autoPlay && end > start && targetMs >= end && (end - start) > 200) {
+      targetMs = end - 200;
+    }
     setState(() {
       _dragRelMs = null;
       _filePositionMs = targetMs;

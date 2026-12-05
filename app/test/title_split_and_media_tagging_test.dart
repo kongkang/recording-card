@@ -1187,5 +1187,343 @@ void main() {
       expect(res.state.lockedRunKeys.contains('seg-dec2'), isFalse);
       expect(res.state.lockedRunKeys.contains('seg-dec1'), isTrue);
     });
+
+    test('RollingCleanSegmentService：内部跳过4句吸收不拆嵌套5秒卡、<=8字漏句不强造卡、跨section不串并', () async {
+      final tmp = await Directory.systemTemp.createTemp('rc-nested-gap-');
+      addTearDown(() => tmp.delete(recursive: true));
+      final store = RecordingStore(
+        root: tmp,
+        jsonStore: JsonStore(store: InMemoryStore()),
+      );
+      final topicStore = TopicSegmentationStore(resolveRoot: store.root);
+      final cfg = AgentConfigStore(store: InMemoryStore());
+      await cfg.load();
+      await cfg.setCleanCycleMinutes(1);
+
+      final start = DateTime.now()
+          .subtract(const Duration(minutes: 30))
+          .millisecondsSinceEpoch;
+      final file = RecordingFile(
+        deviceName: 'NESTED.APM',
+        session: 'SES_NESTED',
+        seq: 1,
+        startAtMs: start,
+        apmPath: '${tmp.path}/n.apm',
+        createdAtMs: start,
+        durationMs: 120000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '01', index: 0, startMs: 0, endMs: 120000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(
+            id: 'u0',
+            sliceId: '01',
+            startMs: 1000,
+            endMs: 10000,
+            text: '首先我们先确定客户交付标准和业务单元测算方式。',
+            speakerLabel: '说话人 1',
+          ),
+          // 模拟模型跳过的中间 4 句（总长 ~5.5 秒），其实就在同说话人大卡中
+          RawUtterance(
+            id: 'u1',
+            sliceId: '01',
+            startMs: 10500,
+            endMs: 11200,
+            text: '咱',
+            speakerLabel: '未区分',
+          ),
+          RawUtterance(
+            id: 'u2',
+            sliceId: '01',
+            startMs: 11500,
+            endMs: 14000,
+            text: '俩就不可能开始有交易你也不',
+            speakerLabel: '说话人 1',
+          ),
+          RawUtterance(
+            id: 'u3',
+            sliceId: '01',
+            startMs: 14200,
+            endMs: 15000,
+            text: '会感觉到就',
+            speakerLabel: '说话人 1',
+          ),
+          RawUtterance(
+            id: 'u4',
+            sliceId: '01',
+            startMs: 15200,
+            endMs: 16000,
+            text: '是你',
+            speakerLabel: '未区分',
+          ),
+          RawUtterance(
+            id: 'u5',
+            sliceId: '01',
+            startMs: 16500,
+            endMs: 28000,
+            text: '没有试过更好用的工具，就觉得现在的还行。',
+            speakerLabel: '说话人 1',
+          ),
+          // 另一独立 section（在两个同类说话人段落之间若不保护可能会被错误检查）
+          RawUtterance(
+            id: 'u6',
+            sliceId: '01',
+            startMs: 29000,
+            endMs: 42000,
+            text: '顺便切到海外 TikTok 电商选品合作这一块继续评估。',
+            speakerLabel: '说话人 2',
+          ),
+          // u7 为同说话人紧接着在 30s 内，但中间隔了 u6 (section 1)，绝不可跨 section 合并
+          RawUtterance(
+            id: 'u7',
+            sliceId: '01',
+            startMs: 43000,
+            endMs: 52000,
+            text: '另外刚才补充的技术细节还要继续落实。',
+            speakerLabel: '说话人 1',
+          ),
+          // <= 8 字的尾部碎语（即使未覆盖也不应独立成孤立卡）
+          RawUtterance(
+            id: 'u8',
+            sliceId: '01',
+            startMs: 53000,
+            endMs: 53800,
+            text: '以吗可',
+            speakerLabel: '未区分',
+          ),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-nest-0',
+            sessionId: 'SES_NESTED',
+            index: 0,
+            startAtMs: start,
+            endAtMs: start + 120000,
+            title: '实时切片 #1',
+            brief: '',
+            status: SegmentStatus.closed,
+            sliceIds: const ['01'],
+          ),
+        ],
+      );
+
+      final chat = _CapturingChat(
+        (_, _, _) => jsonEncode({
+          'sections': [
+            {
+              'continuesPrevious': false,
+              'audioSource': 'conversation',
+              'title': '业务单元测算与客户交付目标',
+              'brief': '讨论先试用建立信任再展开客户交付与商业合作。',
+              'paragraphs': [
+                {
+                  'uStart': 0,
+                  'uEnd': 0,
+                  'speaker': '说话人 1',
+                  'text': '首先我们先确定客户交付标准和业务单元测算方式。',
+                },
+                {
+                  'uStart': 5,
+                  'uEnd': 5,
+                  'speaker': '说话人 1',
+                  'text': '咱俩就不可能开始有交易，你也不会感觉到是你没有试过更好用的工具。',
+                },
+                {
+                  'uStart': 7,
+                  'uEnd': 7,
+                  'speaker': '说话人 1',
+                  'text': '另外刚才补充的技术细节还要继续落实。',
+                },
+              ],
+            },
+            {
+              'continuesPrevious': false,
+              'audioSource': 'conversation',
+              'title': '海外TikTok电商选品合作讨论',
+              'brief': '评估海外 TikTok 电商选品与团队合作方向。',
+              'paragraphs': [
+                {
+                  'uStart': 6,
+                  'uEnd': 6,
+                  'speaker': '说话人 2',
+                  'text': '顺便切到海外 TikTok 电商选品合作这一块继续评估。',
+                },
+              ],
+            },
+          ],
+        }),
+      );
+      final cleaner = RollingCleanSegmentService(
+        chat: chat,
+        modelResolver: () => 'qwen-plus',
+        ready: () => true,
+        resolveRoot: store.root,
+        agentConfig: cfg,
+      );
+      final res = await cleaner.run([file], topicStore: topicStore);
+      final sections = res.state.rollingByAnchor.values.single.sections;
+
+      // 只有 2 张业务卡：没有 u1..u4 嵌套 5 秒卡，也没有 u8「以吗可」孤立碎片卡
+      expect(sections, hasLength(2));
+      expect(sections[0].title, '业务单元测算与客户交付目标');
+      expect(sections[1].title, '海外TikTok电商选品合作讨论');
+      // 跨 section 的 p(u5) 与 p(u7) 不得跨过 u6 错误合为一段
+      expect(sections[0].paragraphs, hasLength(2));
+      // u1..u4 的复合 ID 已被主卡第一段吸纳归属
+      expect(
+        sections[0].paragraphs.first.srcUtteranceIds,
+        containsAll(['${file.id}::u1', '${file.id}::u4']),
+      );
+    });
+
+    test('SegmentProjection：多小时活动组落入非首片单文件时绑定真实分片与相对坐标', () {
+      final anchorStart = DateTime(2026, 12, 2, 13, 33, 20).millisecondsSinceEpoch;
+      // 偏移 135 分钟后的第 24 片
+      final f24Start = anchorStart + 135 * 60 * 1000;
+
+      final f0 = RecordingFile(
+        deviceName: 'watch_watch-20261202132419_0010',
+        session: 'watch-20261202132419',
+        seq: 10,
+        startAtMs: anchorStart,
+        apmPath: '/tmp/watch_0010.wav',
+        wavPath: '/tmp/LIVE_WATCH_0010.WAV',
+        createdAtMs: anchorStart,
+        durationMs: 60000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '0000', index: 0, startMs: 0, endMs: 60000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(
+            id: '0000u0',
+            sliceId: '0000',
+            startMs: 2000,
+            endMs: 12000,
+            text: '下午一点多开始的第一段设备讨论。',
+            speakerLabel: '说话人 1',
+          ),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-watch-0010',
+            sessionId: 'watch-20261202132419',
+            index: 0,
+            startAtMs: anchorStart,
+            endAtMs: anchorStart + 60000,
+            title: '设备初始化讨论',
+            brief: '初始化',
+            status: SegmentStatus.closed,
+            sliceIds: const ['0000'],
+          ),
+        ],
+      );
+
+      final f24 = RecordingFile(
+        deviceName: 'watch_watch-20261202152508_0024',
+        session: 'watch-20261202152508',
+        seq: 24,
+        startAtMs: f24Start,
+        apmPath: '/tmp/watch_0024.wav',
+        wavPath: '/tmp/LIVE_WATCH_0024.WAV',
+        createdAtMs: f24Start,
+        durationMs: 60000,
+        stage: RecordingStage.ready,
+        slices: const [
+          AudioSlice(id: '0000', index: 0, startMs: 0, endMs: 35000, wavPath: ''),
+          AudioSlice(id: '0001', index: 1, startMs: 35000, endMs: 60000, wavPath: ''),
+        ],
+        utterances: const [
+          RawUtterance(
+            id: '0001u0',
+            sliceId: '0001',
+            startMs: 36000,
+            endMs: 46000,
+            text: '第十五点四十八分的局部核心讨论内容。',
+            speakerLabel: '说话人 2',
+          ),
+        ],
+        segments: [
+          SegmentRecord(
+            id: 'seg-watch-0024',
+            sessionId: 'watch-20261202152508',
+            index: 0,
+            startAtMs: f24Start,
+            endAtMs: f24Start + 60000,
+            title: '午后核心议题',
+            brief: '午后议题',
+            status: SegmentStatus.closed,
+            sliceIds: const ['0001'],
+          ),
+        ],
+      );
+
+      final topicState = TopicSegmentationState(
+        rollingByAnchor: {
+          'seg-watch-0010': TopicRunSegmentation(
+            runKey: 'seg-watch-0010',
+            startAtMs: anchorStart,
+            endAtMs: f24Start + 60000,
+            evaluatedAtMs: f24Start + 70000,
+            coveredUtteranceEndMs: f24Start + 46000,
+            coveredUtteranceIds: {'${f0.id}::0000u0', '${f24.id}::0001u0'},
+            sections: [
+              TopicSectionOverride(
+                title: '下午一点多设备初始化讨论',
+                brief: '讨论设备初始化过程与基本流程确认。',
+                startTurnIndex: 0,
+                endTurnIndex: 0,
+                startAtMs: anchorStart + 2000,
+                endAtMs: anchorStart + 12000,
+                cleanedByCloud: true,
+                paragraphs: [
+                  TopicParagraph(
+                    speaker: '说话人 1',
+                    text: '下午一点多开始的第一段设备讨论。',
+                    startAtMs: anchorStart + 2000,
+                    endAtMs: anchorStart + 12000,
+                    srcUtteranceIds: ['${f0.id}::0000u0'],
+                  ),
+                ],
+              ),
+              TopicSectionOverride(
+                title: '15点48分局部核心讨论',
+                brief: '聚焦 15:48 局部核心讨论要点并形成结论。',
+                startTurnIndex: 0,
+                endTurnIndex: 0,
+                startAtMs: f24Start + 36000,
+                endAtMs: f24Start + 46000,
+                cleanedByCloud: true,
+                paragraphs: [
+                  TopicParagraph(
+                    speaker: '说话人 2',
+                    text: '第十五点四十八分的局部核心讨论内容。',
+                    startAtMs: f24Start + 36000,
+                    endAtMs: f24Start + 46000,
+                    srcUtteranceIds: ['${f24.id}::0001u0'],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        },
+      );
+
+      final proj = SegmentProjection.build([f0, f24], topicState: topicState);
+      final lateEvent = proj.events.firstWhere(
+        (ev) => ev.title == '15点48分局部核心讨论',
+      );
+      final lateView = proj.views[lateEvent.id]!;
+
+      expect(lateView.isMerged, isFalse);
+      expect(lateView.file.wavPath, '/tmp/LIVE_WATCH_0024.WAV');
+      expect(lateView.utterances, hasLength(1));
+      expect(lateView.utterances.single.startMs, 36000);
+      expect(lateView.utterances.single.endMs, 46000);
+      expect(lateView.turns.single.startMs, 36000);
+      expect(lateView.slices, hasLength(1));
+      expect(lateView.slices.single.id, '0001');
+    });
   });
 }
