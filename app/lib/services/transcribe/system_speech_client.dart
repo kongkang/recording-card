@@ -485,4 +485,23 @@ class RoutingSpeechEngine implements SpeechEngine {
       await local.releaseMemory();
     }
   }
+
+  bool get isBatchPinned {
+    final local = localEngine;
+    return local is LocalAsrService && local.isBatchPinned;
+  }
+
+  void beginBatchSession() {
+    final local = localEngine;
+    if (local is LocalAsrService) {
+      local.beginBatchSession();
+    }
+  }
+
+  void endBatchSession() {
+    final local = localEngine;
+    if (local is LocalAsrService) {
+      local.endBatchSession();
+    }
+  }
 }

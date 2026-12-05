@@ -593,6 +593,16 @@ class AppStore extends ChangeNotifier {
 
   int get pendingLocalAudioCount => pendingLocalAudioFiles.length;
 
+  /// 是否存在上次中断/失败但本地音频仍在磁盘上的录音，可供用户手动触发重转。
+  bool get hasRetryableFailedLocalAudio => recordingFiles.any(
+    (f) =>
+        f.stage == RecordingStage.failed &&
+        ((f.wavPath != null &&
+                f.wavPath!.isNotEmpty &&
+                File(f.wavPath!).existsSync()) ||
+            (f.apmPath.isNotEmpty && File(f.apmPath).existsSync())),
+  );
+
   int get pendingLocalAudioDurationMs => pendingLocalAudioFiles.fold<int>(
     0,
     (sum, f) => sum + (f.durationMs > 0 ? f.durationMs : 60 * 1000),
@@ -723,7 +733,10 @@ class AppStore extends ChangeNotifier {
     if (_recordingStore != null) {
       recordingFiles = await _recordingStore!.loadAll(refresh: true);
     }
-    if (pendingLocalAudioCount == 0 && !sessionJustEnded) {
+    final allowRetryFailed = reason == 'manual' || reason == 'pull-refresh';
+    if (pendingLocalAudioCount == 0 &&
+        !(allowRetryFailed && hasRetryableFailedLocalAudio) &&
+        !sessionJustEnded) {
       return (transcribed: 0, failed: 0, error: null);
     }
 
@@ -1763,18 +1776,13 @@ class AppStore extends ChangeNotifier {
       // 跑起来只会把"暂缺音频"的条目全标成失败，白白刷出一堆红字。
       if (!_deviceReady || _isActivelyRecording) return;
       _status?.startSync(detail: '正在整理本地录音…');
-      // 兜底超时：任一条录音卡死（设备少发字节等）都不能让后台占着链路不放，
-      // 否则界面会一直停在"正在整理"，录音/同步全部排队。
+      // 不设整批短时硬超时：底层下载带 75s 无进度看门狗，转码/VAD/切片均已按步拆块超时，
+      // 避免长语音在 90s 时被假超时并把 pipeline.isBusy 长期锁死。
       touchedSyncBanner = true;
-      await pipeline
-          .processPending(onProgress: _onPipelineProgress)
-          .timeout(const Duration(seconds: 90));
+      await pipeline.processPending(onProgress: _onPipelineProgress);
       await pipeline.reconcileMultiTrack();
       await refreshFromStore();
       await syncPhotosAutomatically(recentOnly: false);
-    } on TimeoutException {
-      debugPrint('[store] 续跑超时，已中止本次整理，稍后可重试');
-      syncError = '整理超时，已停止本次处理';
     } on Object catch (e) {
       debugPrint('[store] 续跑失败：$e');
     } finally {

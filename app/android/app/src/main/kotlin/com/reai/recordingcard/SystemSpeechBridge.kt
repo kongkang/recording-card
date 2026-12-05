@@ -29,6 +29,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
@@ -102,10 +103,13 @@ class SystemSpeechBridge(private val activity: Activity) {
         val unsupportedReason: String,
     )
 
-    private data class WavPcmData(
+    private data class WavHeaderInfo(
         val sampleRate: Int,
         val channels: Int,
-        val monoSamples: ShortArray,
+        val bitsPerSample: Int,
+        val dataOffset: Long,
+        val dataSize: Long,
+        val totalFrames: Int,
     )
 
     private data class SubWindow(
@@ -705,8 +709,8 @@ class SystemSpeechBridge(private val activity: Activity) {
         wavFile: File,
         localeTag: String,
     ): Map<String, Any> {
-        val wav = parseWavPcm16(wavFile.readBytes())
-        if (wav.monoSamples.isEmpty()) {
+        val header = parseWavHeader(wavFile)
+        if (header.totalFrames <= 0) {
             return mapOf(
                 "text" to "",
                 "tokens" to emptyList<String>(),
@@ -716,36 +720,49 @@ class SystemSpeechBridge(private val activity: Activity) {
         }
 
         val googleTtsFallback = profile.base.candidates.firstOrNull { it.isGoogleTts }?.component
-        val windows = buildEnergyAlignedWindows(wav.monoSamples, wav.sampleRate)
         val combinedText = StringBuilder()
         val allTokens = ArrayList<String>()
         val allTimestamps = ArrayList<Int>()
+        val chunkFrames = max(header.sampleRate, header.sampleRate * 60)
 
-        for (win in windows) {
-            if (!hasVoiceEnergy(wav.monoSamples, win.startSample, win.endSample)) {
-                continue
+        RandomAccessFile(wavFile, "r").use { raf ->
+            var chunkStart = 0
+            while (chunkStart < header.totalFrames) {
+                val chunkEnd = min(header.totalFrames, chunkStart + chunkFrames)
+                val chunkSamples = readWavChunkMono(raf, header, chunkStart, chunkEnd)
+                if (chunkSamples.isEmpty()) break
+
+                val windows = buildEnergyAlignedWindows(chunkSamples, header.sampleRate)
+                for (win in windows) {
+                    if (!hasVoiceEnergy(chunkSamples, win.startSample, win.endSample)) {
+                        continue
+                    }
+                    val subText = transcribeWindowWithOptionalFallbackApi33(
+                        samples = chunkSamples,
+                        start = win.startSample,
+                        end = win.endSample,
+                        sampleRate = header.sampleRate,
+                        localeTag = localeTag,
+                        primaryComponent = profile.compatComponent,
+                        fallbackComponent = if (profile.compatComponent == null) googleTtsFallback else null,
+                    ).trim()
+                    if (subText.isEmpty()) continue
+
+                    val absStartFrame = chunkStart.toLong() + win.startSample
+                    val absEndFrame = chunkStart.toLong() + win.endSample
+                    val winStartMs = (absStartFrame * 1000L / header.sampleRate).toInt()
+                    val winEndMs = (absEndFrame * 1000L / header.sampleRate).toInt()
+                    appendWindowTranscript(
+                        text = subText,
+                        winStartMs = winStartMs,
+                        winEndMs = max(winStartMs + 1, winEndMs),
+                        combined = combinedText,
+                        outTokens = allTokens,
+                        outTimestamps = allTimestamps,
+                    )
+                }
+                chunkStart = chunkEnd
             }
-            val subText = transcribeWindowWithOptionalFallbackApi33(
-                samples = wav.monoSamples,
-                start = win.startSample,
-                end = win.endSample,
-                sampleRate = wav.sampleRate,
-                localeTag = localeTag,
-                primaryComponent = profile.compatComponent,
-                fallbackComponent = if (profile.compatComponent == null) googleTtsFallback else null,
-            ).trim()
-            if (subText.isEmpty()) continue
-
-            val winStartMs = (win.startSample * 1000L / wav.sampleRate).toInt()
-            val winEndMs = (win.endSample * 1000L / wav.sampleRate).toInt()
-            appendWindowTranscript(
-                text = subText,
-                winStartMs = winStartMs,
-                winEndMs = max(winStartMs + 1, winEndMs),
-                combined = combinedText,
-                outTokens = allTokens,
-                outTimestamps = allTimestamps,
-            )
         }
 
         return mapOf(
@@ -767,17 +784,74 @@ class SystemSpeechBridge(private val activity: Activity) {
         fallbackComponent: ComponentName?,
     ): String {
         return try {
-            transcribeWindowApi33(samples, start, end, sampleRate, localeTag, primaryComponent)
+            transcribeWindowApi33(
+                samples,
+                start,
+                end,
+                sampleRate,
+                localeTag,
+                primaryComponent,
+                useSegmentedSession = true,
+            )
         } catch (e: SubWindowException) {
+            val canRetrySingleMode =
+                e.code == "SYSTEM_ASR_TIMEOUT" ||
+                    e.speechErrorCode == SpeechRecognizer.ERROR_CLIENT ||
+                    e.speechErrorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    e.speechErrorCode == SpeechRecognizer.ERROR_AUDIO
+            if (canRetrySingleMode) {
+                if (e.speechErrorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    try {
+                        Thread.sleep(250L)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                    }
+                }
+                try {
+                    return transcribeWindowApi33(
+                        samples,
+                        start,
+                        end,
+                        sampleRate,
+                        localeTag,
+                        primaryComponent,
+                        useSegmentedSession = false,
+                    )
+                } catch (retryErr: SubWindowException) {
+                    val shouldFallback =
+                        primaryComponent == null &&
+                            fallbackComponent != null &&
+                            (retryErr.code == "SYSTEM_ASR_TIMEOUT" ||
+                                retryErr.speechErrorCode == SpeechRecognizer.ERROR_CLIENT ||
+                                retryErr.speechErrorCode == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                retryErr.speechErrorCode == SpeechRecognizer.ERROR_AUDIO ||
+                                retryErr.speechErrorCode == SpeechRecognizer.ERROR_SERVER)
+                    if (!shouldFallback) throw retryErr
+                    return transcribeWindowApi33(
+                        samples,
+                        start,
+                        end,
+                        sampleRate,
+                        localeTag,
+                        fallbackComponent,
+                        useSegmentedSession = true,
+                    )
+                }
+            }
             val shouldFallback =
                 primaryComponent == null &&
                     fallbackComponent != null &&
-                    (e.code == "SYSTEM_ASR_TIMEOUT" ||
-                        e.speechErrorCode == SpeechRecognizer.ERROR_CLIENT ||
-                        e.speechErrorCode == SpeechRecognizer.ERROR_AUDIO ||
-                        e.speechErrorCode == SpeechRecognizer.ERROR_SERVER)
+                    e.speechErrorCode == SpeechRecognizer.ERROR_SERVER
             if (!shouldFallback) throw e
-            transcribeWindowApi33(samples, start, end, sampleRate, localeTag, fallbackComponent)
+            transcribeWindowApi33(
+                samples,
+                start,
+                end,
+                sampleRate,
+                localeTag,
+                fallbackComponent,
+                useSegmentedSession = true,
+            )
         }
     }
 
@@ -789,6 +863,7 @@ class SystemSpeechBridge(private val activity: Activity) {
         sampleRate: Int,
         localeTag: String,
         targetComponent: ComponentName?,
+        useSegmentedSession: Boolean = true,
     ): String {
         val pcmFile = File(activity.cacheDir, "rc_asr_win_${seqCounter.incrementAndGet()}.pcm")
         writeLittleEndianPcm16(pcmFile, samples, start, end)
@@ -833,6 +908,7 @@ class SystemSpeechBridge(private val activity: Activity) {
                             val piece = items?.firstOrNull()?.trim().orEmpty()
                             if (piece.isNotEmpty()) {
                                 segmentTexts.add(piece)
+                                partialRef.set("")
                             }
                         }
 
@@ -867,6 +943,12 @@ class SystemSpeechBridge(private val activity: Activity) {
                         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
                         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
                         putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, sampleRate)
+                        if (useSegmentedSession) {
+                            putExtra(
+                                RecognizerIntent.EXTRA_SEGMENTED_SESSION,
+                                RecognizerIntent.EXTRA_AUDIO_SOURCE,
+                            )
+                        }
                     }
                     sr.startListening(intent)
                 } catch (_: Throwable) {
@@ -875,15 +957,21 @@ class SystemSpeechBridge(private val activity: Activity) {
                 }
             }
 
-            val completed = latch.await(25L, TimeUnit.SECONDS)
+            val completed = latch.await(45L, TimeUnit.SECONDS)
             if (!completed) {
                 throw SubWindowException("SYSTEM_ASR_TIMEOUT", "系统端侧语音识别超时")
             }
 
             val segmentedJoined = joinSegmentPieces(segmentTexts)
+            val finalSingle = textRef.get()
+            val mergedText = when {
+                segmentedJoined.isEmpty() -> finalSingle.ifEmpty { partialRef.get() }
+                finalSingle.isEmpty() || segmentedJoined.contains(finalSingle) -> segmentedJoined
+                else -> joinSegmentPieces(listOf(segmentedJoined, finalSingle))
+            }
             val err = errorCodeRef.get()
             if (err == 0) {
-                return textRef.get().ifEmpty { segmentedJoined }.ifEmpty { partialRef.get() }
+                return mergedText
             }
             if (err == SpeechRecognizer.ERROR_NO_MATCH || err == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                 return segmentedJoined.ifEmpty { partialRef.get() }
@@ -897,8 +985,21 @@ class SystemSpeechBridge(private val activity: Activity) {
             }
             throw SubWindowException("SYSTEM_ASR_FAILED", "系统语音识别失败（错误码 $err）", err)
         } finally {
-            mainHandler.post {
-                srRef.getAndSet(null)?.destroy()
+            val destroyLatch = CountDownLatch(1)
+            val posted = mainHandler.post {
+                try {
+                    srRef.getAndSet(null)?.destroy()
+                } catch (_: Throwable) {
+                } finally {
+                    destroyLatch.countDown()
+                }
+            }
+            if (posted) {
+                try {
+                    destroyLatch.await(1500L, TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
             try {
                 pfd?.close()
@@ -1156,79 +1257,128 @@ class SystemSpeechBridge(private val activity: Activity) {
             else -> "zh-CN"
         }
 
-    private fun parseWavPcm16(bytes: ByteArray): WavPcmData {
-        if (bytes.size < 44) {
-            throw SubWindowException("INVALID_WAV", "WAV 文件长度异常（${bytes.size} 字节）")
-        }
-        val riff = String(bytes, 0, 4, Charsets.US_ASCII)
-        val wave = String(bytes, 8, 4, Charsets.US_ASCII)
-        if (riff != "RIFF" || wave != "WAVE") {
-            throw SubWindowException("INVALID_WAV", "无效的 WAV 文件头")
-        }
+    private fun parseWavHeader(wavFile: File): WavHeaderInfo {
+        RandomAccessFile(wavFile, "r").use { raf ->
+            val fileLength = raf.length()
+            if (fileLength < 44L) {
+                throw SubWindowException("INVALID_WAV", "WAV 文件长度异常（$fileLength 字节）")
+            }
+            val riffHead = ByteArray(12)
+            raf.readFully(riffHead)
+            val riff = String(riffHead, 0, 4, Charsets.US_ASCII)
+            val wave = String(riffHead, 8, 4, Charsets.US_ASCII)
+            if (riff != "RIFF" || wave != "WAVE") {
+                throw SubWindowException("INVALID_WAV", "无效的 WAV 文件头")
+            }
 
-        val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        var offset = 12
-        var sampleRate = 16000
-        var channels = 1
-        var bitsPerSample = 16
-        var dataOffset = -1
-        var dataSize = 0
+            var offset = 12L
+            var sampleRate = 16000
+            var channels = 1
+            var bitsPerSample = 16
+            var dataOffset = -1L
+            var dataSize = 0L
+            val chunkHead = ByteArray(8)
+            val fmtBuf = ByteArray(16)
 
-        while (offset + 8 <= bytes.size) {
-            val chunkId = String(bytes, offset, 4, Charsets.US_ASCII)
-            val chunkSize = bb.getInt(offset + 4)
-            val bodyStart = offset + 8
-            if (chunkSize < 0 || bodyStart > bytes.size) break
-            val safeSize = min(chunkSize, bytes.size - bodyStart)
+            while (offset + 8L <= fileLength) {
+                raf.seek(offset)
+                raf.readFully(chunkHead)
+                val chunkId = String(chunkHead, 0, 4, Charsets.US_ASCII)
+                val chunkSizeUInt =
+                    ByteBuffer.wrap(chunkHead, 4, 4).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+                val bodyStart = offset + 8L
+                val available = max(0L, fileLength - bodyStart)
+                val safeSize = min(chunkSizeUInt, available)
 
-            when (chunkId) {
-                "fmt " -> {
-                    if (safeSize >= 16) {
-                        val audioFormat = bb.getShort(bodyStart).toInt() and 0xFFFF
-                        if (audioFormat != 1) {
-                            throw SubWindowException("INVALID_WAV", "仅支持 PCM WAV（audioFormat=$audioFormat）")
+                when (chunkId) {
+                    "fmt " -> {
+                        if (safeSize >= 16L) {
+                            raf.readFully(fmtBuf)
+                            val bb = ByteBuffer.wrap(fmtBuf).order(ByteOrder.LITTLE_ENDIAN)
+                            val audioFormat = bb.getShort(0).toInt() and 0xFFFF
+                            if (audioFormat != 1) {
+                                throw SubWindowException("INVALID_WAV", "仅支持 PCM WAV（audioFormat=$audioFormat）")
+                            }
+                            channels = max(1, bb.getShort(2).toInt() and 0xFFFF)
+                            sampleRate = max(8000, bb.getInt(4))
+                            bitsPerSample = bb.getShort(14).toInt() and 0xFFFF
                         }
-                        channels = max(1, bb.getShort(bodyStart + 2).toInt() and 0xFFFF)
-                        sampleRate = max(8000, bb.getInt(bodyStart + 4))
-                        bitsPerSample = bb.getShort(bodyStart + 14).toInt() and 0xFFFF
+                    }
+                    "data" -> {
+                        dataOffset = bodyStart
+                        dataSize = safeSize
+                        break
                     }
                 }
-                "data" -> {
-                    dataOffset = bodyStart
-                    dataSize = safeSize
-                    break
-                }
+
+                val padded = if (chunkSizeUInt % 2L == 1L) chunkSizeUInt + 1L else chunkSizeUInt
+                offset = bodyStart + padded
             }
 
-            val padded = if (chunkSize % 2 == 1) chunkSize + 1 else chunkSize
-            offset = bodyStart + padded
-        }
+            if (bitsPerSample != 16) {
+                throw SubWindowException("INVALID_WAV", "系统引擎仅支持 16-bit PCM WAV（当前 ${bitsPerSample}bit）")
+            }
+            if (dataOffset < 0L || dataSize <= 0L) {
+                return WavHeaderInfo(
+                    sampleRate = sampleRate,
+                    channels = channels,
+                    bitsPerSample = bitsPerSample,
+                    dataOffset = 0L,
+                    dataSize = 0L,
+                    totalFrames = 0,
+                )
+            }
 
-        if (bitsPerSample != 16) {
-            throw SubWindowException("INVALID_WAV", "系统引擎仅支持 16-bit PCM WAV（当前 ${bitsPerSample}bit）")
+            val frameBytes = 2 * channels
+            val totalFrames = min(Int.MAX_VALUE.toLong(), dataSize / frameBytes).toInt()
+            return WavHeaderInfo(
+                sampleRate = sampleRate,
+                channels = channels,
+                bitsPerSample = bitsPerSample,
+                dataOffset = dataOffset,
+                dataSize = dataSize,
+                totalFrames = totalFrames,
+            )
         }
-        if (dataOffset < 0 || dataSize <= 0) {
-            return WavPcmData(sampleRate = sampleRate, channels = 1, monoSamples = ShortArray(0))
-        }
+    }
 
-        val frameBytes = 2 * channels
-        val totalFrames = dataSize / frameBytes
-        val mono = ShortArray(totalFrames)
-        if (channels == 1) {
-            for (i in 0 until totalFrames) {
-                mono[i] = bb.getShort(dataOffset + i * 2)
+    private fun readWavChunkMono(
+        raf: RandomAccessFile,
+        header: WavHeaderInfo,
+        startFrame: Int,
+        endFrame: Int,
+    ): ShortArray {
+        val count = max(0, endFrame - startFrame)
+        if (count == 0) return ShortArray(0)
+        val frameBytes = 2 * header.channels
+        val bytesToRead = count * frameBytes
+        val buf = ByteArray(bytesToRead)
+        raf.seek(header.dataOffset + startFrame.toLong() * frameBytes)
+        var readTotal = 0
+        while (readTotal < bytesToRead) {
+            val n = raf.read(buf, readTotal, bytesToRead - readTotal)
+            if (n <= 0) break
+            readTotal += n
+        }
+        val actualFrames = readTotal / frameBytes
+        if (actualFrames <= 0) return ShortArray(0)
+        val bb = ByteBuffer.wrap(buf, 0, actualFrames * frameBytes).order(ByteOrder.LITTLE_ENDIAN)
+        val mono = ShortArray(actualFrames)
+        if (header.channels == 1) {
+            for (i in 0 until actualFrames) {
+                mono[i] = bb.getShort(i * 2)
             }
         } else {
-            for (i in 0 until totalFrames) {
+            for (i in 0 until actualFrames) {
                 var sum = 0
-                val frameBase = dataOffset + i * frameBytes
-                for (c in 0 until channels) {
+                val frameBase = i * frameBytes
+                for (c in 0 until header.channels) {
                     sum += bb.getShort(frameBase + c * 2).toInt()
                 }
-                mono[i] = (sum / channels).toShort()
+                mono[i] = (sum / header.channels).toShort()
             }
         }
-        return WavPcmData(sampleRate = sampleRate, channels = 1, monoSamples = mono)
+        return mono
     }
 
     private fun buildEnergyAlignedWindows(samples: ShortArray, sampleRate: Int): List<SubWindow> {

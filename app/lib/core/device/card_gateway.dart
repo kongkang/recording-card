@@ -2282,7 +2282,7 @@ class RealCardGateway implements CardGateway {
       'apm': apmPath,
       'wav': wavPath,
       'sourceSampleRateHz': ?sourceSampleRateHz,
-    }, const Duration(minutes: 2));
+    }, const Duration(minutes: 10));
     return CardAudio.fromJson(
       (json['data'] as Map<String, dynamic>?) ?? const {},
     );

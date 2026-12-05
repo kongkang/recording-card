@@ -134,4 +134,27 @@ class BluetoothPermission {
       // 测试环境安全忽略
     }
   }
+
+  /// Android 本地转写批处理期间启停 `dataSync` 前台保活服务，防止停录锁屏后后台转写被系统冻结或强杀。
+  Future<void> setTranscriptionForeground(
+    bool enabled, {
+    String? title,
+    String? subtitle,
+  }) async {
+    if (!_forceChannelForTesting && !Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>(
+        'setTranscriptionForeground',
+        <String, Object?>{
+          'enabled': enabled,
+          'title': ?title,
+          'subtitle': ?subtitle,
+        },
+      );
+    } on PlatformException catch (e) {
+      debugPrint('[asr] 设置转写前台服务失败：$e');
+    } on MissingPluginException {
+      // 测试环境安全忽略
+    }
+  }
 }

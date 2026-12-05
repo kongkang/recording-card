@@ -13,7 +13,7 @@
 | TestFlight 公开邀请链接 | https://testflight.apple.com/join/fMWkZSv5 （`publicLinkId`: `fMWkZSv5`） |
 | Android applicationId / namespace | `com.reai.recordingcard` |
 | 显示名 | 录音卡 |
-| 版本 | pubspec `version: 1.0.0+2026120101` → iOS `1.0.0 (2026120101)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.0` / versionCode `2026120101`（当前 TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
+| 版本 | pubspec `version: 1.0.1+2026120501` → iOS `1.0.1 (2026120501)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.1` / versionCode `2026120501`（当前 Android 分发包：`1.0.1 (2026120501)` · TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
 | 隐私政策 / 技术支持网页 | 隐私政策 `https://ai-card.app.reai.com/privacy.html` · 技术支持 `https://ai-card.app.reai.com/support.html` |
 | 最低系统 | iOS 15.0、Android 7.0（minSdk 24） |
 | 目标系统 | Android targetSdk 36（Play 新应用要求 ≥ 35） |
@@ -94,6 +94,11 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 - **targetSdk 36 强制 edge-to-edge**：状态栏/导航栏透明，界面必须靠 `SafeArea` 撑住。提审前在 Android 15+ 真机确认顶栏与底栏没有被系统栏压住。
 - Play 会对 `ACCESS_FINE_LOCATION` 的声明做人工核查，说明文案要写清「老系统 BLE 扫描的系统要求，不用于定位」。
 - release 已开启 `isMinifyEnabled` + `isShrinkResources`：若线上出现插件相关的 `ClassNotFoundException`，优先在 `app/android/app/proguard-rules.pro` 补规则，不要直接关掉压缩。
+
+#### Android 官网分发记录
+
+- **`1.0.1 (2026120501)`**（`2026-12-05`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120501.apk`，修复长语音与大文件转录中途中断/超时、锁屏与后台批处理被释放、Android 系统语音识别长段截断等问题，同步上线官网更新日志。
+- **`1.0.0 (2026120201)`**（`2026-12-02`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120201.apk`，首发公测 APK，启用 RECPOINT 停录后的蓝牙下载并开放双端分发入口。
 
 ---
 

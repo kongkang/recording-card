@@ -8,6 +8,208 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+/// 仅解析 WAV 头部元数据，不将整段 PCM 读入内存（支持大文件分块流式读取与切片）。
+class WavHeader {
+  const WavHeader({
+    required this.sampleRate,
+    required this.channels,
+    required this.bitsPerSample,
+    required this.dataOffset,
+    required this.dataLength,
+    required this.fileLength,
+  });
+
+  final int sampleRate;
+  final int channels;
+  final int bitsPerSample;
+
+  /// `data` 块第一个采样字节的文件偏移。
+  final int dataOffset;
+
+  /// `data` 块的实际可读字节数（已按文件长度裁剪并按帧对齐）。
+  final int dataLength;
+
+  final int fileLength;
+
+  int get bytesPerFrame => (bitsPerSample ~/ 8) * channels;
+
+  int get frames => bytesPerFrame <= 0 ? 0 : dataLength ~/ bytesPerFrame;
+
+  int get durationMs => sampleRate <= 0 ? 0 : frames * 1000 ~/ sampleRate;
+
+  bool get isMono16 => channels == 1 && bitsPerSample == 16;
+}
+
+/// 仅读取 WAV 头部与块索引（支持 `data` 前任意扩展块），校验 16 kHz / 16-bit / 单声道 PCM。
+WavHeader readWavHeaderSync(String path) {
+  final file = File(path);
+  final fileLength = file.lengthSync();
+  if (fileLength < 44) {
+    throw const FormatException('WAV 文件过短，缺少头部');
+  }
+  final raf = file.openSync();
+  try {
+    final riffHead = raf.readSync(12);
+    if (riffHead.length < 12) {
+      throw const FormatException('WAV 文件过短，缺少头部');
+    }
+    final header = String.fromCharCodes(riffHead.sublist(0, 4));
+    final format = String.fromCharCodes(riffHead.sublist(8, 12));
+    if (header != 'RIFF' || format != 'WAVE') {
+      throw const FormatException('不是 RIFF/WAVE 文件');
+    }
+
+    int? sampleRate;
+    int? channels;
+    int? bits;
+    int? audioFormat;
+    int? dataOffset;
+    int? dataLength;
+
+    var offset = 12;
+    while (offset + 8 <= fileLength) {
+      raf.setPositionSync(offset);
+      final chunkHead = raf.readSync(8);
+      if (chunkHead.length < 8) break;
+      final id = String.fromCharCodes(chunkHead.sublist(0, 4));
+      final size = ByteData.sublistView(chunkHead, 4, 8).getUint32(0, Endian.little);
+      final body = offset + 8;
+      if (body + size > fileLength) {
+        if (id != 'data') break;
+      }
+      final available = (fileLength - body).clamp(0, fileLength);
+      final safeSize = size <= available ? size : available;
+
+      if (id == 'fmt ') {
+        if (safeSize < 16) throw const FormatException('fmt 块过短');
+        final fmt = raf.readSync(16);
+        if (fmt.length < 16) throw const FormatException('fmt 块过短');
+        final view = ByteData.sublistView(fmt);
+        audioFormat = view.getUint16(0, Endian.little);
+        channels = view.getUint16(2, Endian.little);
+        sampleRate = view.getUint32(4, Endian.little);
+        bits = view.getUint16(14, Endian.little);
+      } else if (id == 'data') {
+        dataOffset = body;
+        dataLength = safeSize;
+        break;
+      }
+
+      offset = body + safeSize + (safeSize.isOdd ? 1 : 0);
+    }
+
+    if (sampleRate == null || channels == null || bits == null) {
+      throw const FormatException('WAV 缺少 fmt 块');
+    }
+    if (audioFormat != 1) {
+      throw FormatException('只支持 PCM WAV（当前格式 $audioFormat）');
+    }
+    if (channels != 1 || bits != 16) {
+      throw FormatException('只支持 16-bit 单声道（当前 $channels 声道 / $bits bit）');
+    }
+    if (dataOffset == null || dataLength == null) {
+      throw const FormatException('WAV 缺少 data 块');
+    }
+    if (sampleRate != 16000) {
+      throw FormatException('采样率必须是 16000（当前 $sampleRate）');
+    }
+
+    final frameBytes = (bits ~/ 8) * channels;
+    final alignedDataLength = frameBytes > 0
+        ? (dataLength ~/ frameBytes) * frameBytes
+        : 0;
+
+    return WavHeader(
+      sampleRate: sampleRate,
+      channels: channels,
+      bitsPerSample: bits,
+      dataOffset: dataOffset,
+      dataLength: alignedDataLength,
+      fileLength: fileLength,
+    );
+  } finally {
+    raf.closeSync();
+  }
+}
+
+/// 从大 WAV 文件按帧区间流式读取指定窗口，转换为 `[-1, 1]` 浮点采样（不读整文件）。
+Float32List readWavPcmWindowFloat32(
+  String path,
+  WavHeader header,
+  int startFrame,
+  int endFrame,
+) {
+  final total = header.frames;
+  final start = startFrame.clamp(0, total);
+  final end = endFrame.clamp(start, total);
+  final frameCount = end - start;
+  if (frameCount <= 0) return Float32List(0);
+
+  final byteStart = header.dataOffset + start * header.bytesPerFrame;
+  final byteCount = frameCount * header.bytesPerFrame;
+  final raf = File(path).openSync();
+  try {
+    raf.setPositionSync(byteStart);
+    final rawBytes = raf.readSync(byteCount);
+    final readableFrames = rawBytes.length ~/ header.bytesPerFrame;
+    final out = Float32List(readableFrames);
+    final view = ByteData.sublistView(rawBytes);
+    for (var i = 0; i < readableFrames; i++) {
+      out[i] = view.getInt16(i * 2, Endian.little) / 32768.0;
+    }
+    return out;
+  } finally {
+    raf.closeSync();
+  }
+}
+
+/// 按帧区间从源 WAV 流式分块切出标准 WAV 文件，避免整文件进入内存。
+Future<void> writeWavSliceToFile({
+  required String sourcePath,
+  required WavHeader header,
+  required int startFrame,
+  required int endFrame,
+  required String outputPath,
+}) async {
+  final total = header.frames;
+  final start = startFrame.clamp(0, total);
+  final end = endFrame.clamp(start, total);
+  final dataBytesLen = (end - start) * header.bytesPerFrame;
+  final wavHeaderBytes = _buildWavHeaderBytes(
+    dataBytesLen,
+    sampleRate: header.sampleRate,
+    channels: header.channels,
+    bitsPerSample: header.bitsPerSample,
+  );
+
+  final outFile = File(outputPath);
+  if (!await outFile.parent.exists()) {
+    await outFile.parent.create(recursive: true);
+  }
+  final outRaf = await outFile.open(mode: FileMode.write);
+  final inRaf = await File(sourcePath).open(mode: FileMode.read);
+  try {
+    await outRaf.writeFrom(wavHeaderBytes);
+    if (dataBytesLen > 0) {
+      await inRaf.setPosition(header.dataOffset + start * header.bytesPerFrame);
+      const chunkSize = 64 * 1024;
+      final buffer = Uint8List(chunkSize);
+      var remaining = dataBytesLen;
+      while (remaining > 0) {
+        final toRead = remaining < chunkSize ? remaining : chunkSize;
+        final read = await inRaf.readInto(buffer, 0, toRead);
+        if (read <= 0) break;
+        await outRaf.writeFrom(buffer, 0, read);
+        remaining -= read;
+      }
+    }
+    await outRaf.flush();
+  } finally {
+    await inRaf.close();
+    await outRaf.close();
+  }
+}
+
 /// 解析后的 WAV：保留原始字节，方便零拷贝切片。
 class WavPcm {
   WavPcm({
@@ -375,14 +577,14 @@ double _percentile95FrameRms(Float32List samples, {required int sampleRate}) {
   return rmsList[idx];
 }
 
-Uint8List _buildWav(
-  List<int> pcm, {
+Uint8List _buildWavHeaderBytes(
+  int dataLength, {
   required int sampleRate,
   required int channels,
   required int bitsPerSample,
 }) {
   const headerSize = 44;
-  final out = Uint8List(headerSize + pcm.length);
+  final out = Uint8List(headerSize);
   final view = ByteData.sublistView(out);
   final blockAlign = channels * bitsPerSample ~/ 8;
   final byteRate = sampleRate * blockAlign;
@@ -394,7 +596,7 @@ Uint8List _buildWav(
   }
 
   ascii(0, 'RIFF');
-  view.setUint32(4, 36 + pcm.length, Endian.little);
+  view.setUint32(4, 36 + dataLength, Endian.little);
   ascii(8, 'WAVE');
   ascii(12, 'fmt ');
   view.setUint32(16, 16, Endian.little);
@@ -405,7 +607,25 @@ Uint8List _buildWav(
   view.setUint16(32, blockAlign, Endian.little);
   view.setUint16(34, bitsPerSample, Endian.little);
   ascii(36, 'data');
-  view.setUint32(40, pcm.length, Endian.little);
+  view.setUint32(40, dataLength, Endian.little);
+  return out;
+}
+
+Uint8List _buildWav(
+  List<int> pcm, {
+  required int sampleRate,
+  required int channels,
+  required int bitsPerSample,
+}) {
+  const headerSize = 44;
+  final header = _buildWavHeaderBytes(
+    pcm.length,
+    sampleRate: sampleRate,
+    channels: channels,
+    bitsPerSample: bitsPerSample,
+  );
+  final out = Uint8List(headerSize + pcm.length);
+  out.setAll(0, header);
   out.setAll(headerSize, pcm);
   return out;
 }
