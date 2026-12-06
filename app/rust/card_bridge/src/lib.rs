@@ -5636,6 +5636,30 @@ async fn dispatch_dyj_v1_command(kind: &str, payload: &Value) -> Result<Value, B
             device.asr_start(mode, partial, max_s).await
         }
         "dyj.asr.stop" => device.asr_stop().await,
+        "dyj.hfp.status" => device.hfp_status().await,
+        "dyj.hfp.enable" => {
+            let auto_answer = payload
+                .get("autoAnswer")
+                .or_else(|| payload.get("auto_answer"))
+                .and_then(Value::as_bool);
+            let discoverable_sec = payload
+                .get("discoverableSec")
+                .or_else(|| payload.get("discoverable_sec"))
+                .and_then(Value::as_u64);
+            device.hfp_enable(auto_answer, discoverable_sec).await
+        }
+        "dyj.hfp.disable" => device.hfp_disable().await,
+        "dyj.hfp.discoverable" => {
+            let duration_sec = payload
+                .get("durationSec")
+                .or_else(|| payload.get("duration_sec"))
+                .and_then(Value::as_u64);
+            device.hfp_discoverable(duration_sec).await
+        }
+        "dyj.hfp.speak" => {
+            let text = str_field(payload, "text");
+            device.hfp_speak(&text).await
+        }
         _ => {
             return Err(BridgeError::from(format!("unknown dyj command: {kind}")));
         }

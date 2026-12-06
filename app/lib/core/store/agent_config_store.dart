@@ -423,6 +423,9 @@ class AgentConfigStore extends ChangeNotifier {
   /// 行为与健康信号总开关。默认关闭；打开后才申请系统权限并在本机采集。
   bool healthSignalEnabled = false;
 
+  /// 额外测试功能开关：点一机 V1 蓝牙免提接听与离线语音应答实测（严格默认关闭）。
+  bool dyjHfpCallTestEnabled = false;
+
   /// 用户手动选中的端侧语音转写引擎（null=跟随平台默认，'system'=系统内置，'sensevoice'=增强模型，'byo_cloud'=自建转写服务）。
   String? preferredAsrEngine;
   String byoAsrUrl = '';
@@ -918,6 +921,9 @@ class AgentConfigStore extends ChangeNotifier {
     if (data['healthSignalEnabled'] is bool) {
       healthSignalEnabled = data['healthSignalEnabled'] as bool;
     }
+    if (data['dyjHfpCallTestEnabled'] is bool) {
+      dyjHfpCallTestEnabled = data['dyjHfpCallTestEnabled'] as bool;
+    }
     if (data['asrEngine'] == 'system' ||
         data['asrEngine'] == 'sensevoice' ||
         data['asrEngine'] == 'byo_cloud') {
@@ -1174,6 +1180,13 @@ class AgentConfigStore extends ChangeNotifier {
 
   Future<void> setDeveloperMode(bool value) async {
     developerMode = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setDyjHfpCallTestEnabled(bool value) async {
+    if (dyjHfpCallTestEnabled == value) return;
+    dyjHfpCallTestEnabled = value;
     notifyListeners();
     await _save();
   }
@@ -1853,6 +1866,7 @@ class AgentConfigStore extends ChangeNotifier {
       'pocketLinkEnabled': pocketLinkEnabled,
       'limitlessLinkEnabled': limitlessLinkEnabled,
       'healthSignalEnabled': healthSignalEnabled,
+      if (dyjHfpCallTestEnabled) 'dyjHfpCallTestEnabled': true,
       if (preferredAsrEngine != null) 'asrEngine': preferredAsrEngine,
       if (byoAsrUrl.isNotEmpty) 'byoAsrUrl': byoAsrUrl,
       if (byoAsrModel.isNotEmpty) 'byoAsrModel': byoAsrModel,

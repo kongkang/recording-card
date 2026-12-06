@@ -2941,4 +2941,22 @@ extension DyjV1HardwareCommands on CardGateway {
   );
 
   Future<Map<String, dynamic>> dyjAsrStop() => _dyjData('dyj.asr.stop');
+
+  Future<Map<String, dynamic>> dyjHfpStatus() => _dyjData('dyj.hfp.status');
+
+  Future<Map<String, dynamic>> dyjHfpEnable({
+    bool autoAnswer = true,
+    int discoverableSec = 300,
+  }) => _dyjData('dyj.hfp.enable', {
+    'autoAnswer': autoAnswer,
+    'discoverableSec': discoverableSec,
+  });
+
+  Future<Map<String, dynamic>> dyjHfpDisable() => _dyjData('dyj.hfp.disable');
+
+  Future<Map<String, dynamic>> dyjHfpDiscoverable({int durationSec = 300}) =>
+      _dyjData('dyj.hfp.discoverable', {'durationSec': durationSec});
+
+  Future<Map<String, dynamic>> dyjHfpSpeak(String text) =>
+      _dyjData('dyj.hfp.speak', {'text': text});
 }

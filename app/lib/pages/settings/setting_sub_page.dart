@@ -41,6 +41,7 @@ import '../../widgets/rc_switch.dart';
 import '../../widgets/store_scope.dart';
 import 'account_data_actions.dart';
 import 'developer_schedule_section.dart';
+import 'dyj_hfp_call_test_section.dart';
 import 'external_data_hub_body.dart';
 import 'getnote_sync_body.dart';
 import 'health_signal_body.dart';
@@ -360,6 +361,7 @@ class SettingSubPage extends StatelessWidget {
                       config: agentConfig,
                       membership:
                           membership ?? MembershipScope.maybeOf(context),
+                      device: device,
                     ),
                     _ => const SizedBox.shrink(),
                   },
@@ -5160,10 +5162,15 @@ class _ExtHardwareLinkBodyState extends State<_ExtHardwareLinkBody> {
 
 /// 开发者设置 —— 语义清洗周期、上轮重叠上下文窗口、静音停顿触发与全量重洗。
 class _DeveloperCleanBody extends StatelessWidget {
-  const _DeveloperCleanBody({required this.config, this.membership});
+  const _DeveloperCleanBody({
+    required this.config,
+    this.membership,
+    this.device,
+  });
 
   final AgentConfigStore config;
   final MembershipStore? membership;
+  final DeviceStore? device;
 
   static const _slicePresets = [60, 120, 300, 600, 900];
   static const _cyclePresets = [2, 5, 10, 15, 30, 60, 120];
@@ -5673,6 +5680,8 @@ class _DeveloperCleanBody extends StatelessWidget {
           ],
           const SizedBox(height: 16),
           HealthSamplingDevSection(config: config),
+          const SizedBox(height: 16),
+          DyjHfpCallTestDevSection(config: config, device: device),
         ],
       ],
       ),

@@ -1768,6 +1768,54 @@ impl DyjV1Session {
         .await
     }
 
+    pub async fn hfp_status(&self) -> SdkResult<Value> {
+        self.request_idem("hfp.status", json!({}), Duration::from_secs(10))
+            .await
+    }
+
+    pub async fn hfp_enable(
+        &self,
+        auto_answer: Option<bool>,
+        discoverable_sec: Option<u64>,
+    ) -> SdkResult<Value> {
+        let mut params = serde_json::Map::new();
+        if let Some(a) = auto_answer {
+            params.insert("autoAnswer".into(), json!(a));
+        }
+        if let Some(d) = discoverable_sec {
+            params.insert("discoverableSec".into(), json!(d));
+        }
+        self.request("hfp.enable", Value::Object(params), Duration::from_secs(15))
+            .await
+    }
+
+    pub async fn hfp_disable(&self) -> SdkResult<Value> {
+        self.request("hfp.disable", json!({}), Duration::from_secs(12))
+            .await
+    }
+
+    pub async fn hfp_discoverable(&self, duration_sec: Option<u64>) -> SdkResult<Value> {
+        let mut params = serde_json::Map::new();
+        if let Some(d) = duration_sec {
+            params.insert("durationSec".into(), json!(d));
+        }
+        self.request(
+            "hfp.discoverable",
+            Value::Object(params),
+            Duration::from_secs(10),
+        )
+        .await
+    }
+
+    pub async fn hfp_speak(&self, text: &str) -> SdkResult<Value> {
+        self.request(
+            "hfp.speak",
+            json!({ "text": text }),
+            Duration::from_secs(15),
+        )
+        .await
+    }
+
     pub async fn led_set(
         &self,
         pattern: &str,
