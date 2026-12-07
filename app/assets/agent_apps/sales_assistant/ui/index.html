@@ -1,0 +1,711 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none';">
+  <title>销售助手</title>
+  <style>
+    :root {
+      --bg: #FAFAF8;
+      --card: #FFFFFF;
+      --label: #1D1D1F;
+      --ink: #3C3C43;
+      --sec: #8A8A8E;
+      --sep: #E4E4E0;
+      --track: #EFEFEA;
+      --fill: rgba(120, 120, 128, .10);
+      --ok: #1F7A34;
+      --ok-bg: #EAF7EE;
+      --ok-bd: #B7E1C4;
+      --accent: #0F4C81;
+      font-family: -apple-system, "SF Pro Text", "PingFang SC", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; background: var(--bg); color: var(--label);
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; border: 0; background: transparent; padding: 0; -webkit-tap-highlight-color: transparent; }
+    button:disabled { cursor: default; opacity: .45; }
+    svg { width: 16px; height: 16px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+    h1, h2, h3, p { margin: 0; }
+    [hidden] { display: none !important; }
+
+    .wrap { width: 100%; padding: 10px 16px calc(env(safe-area-inset-bottom) + 48px); background: var(--bg); }
+
+    /* 原生 iOS 分段切换条 + 低权重工具动作 */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 14px;
+    }
+    .seg-track {
+      flex: 1; display: grid; grid-template-columns: repeat(3, 1fr);
+      padding: 3px; border-radius: 10px; background: var(--track);
+      border: 1px solid rgba(29, 29, 31, .05);
+    }
+    .seg-btn {
+      height: 30px; border-radius: 8px; font-size: 13px; font-weight: 500;
+      color: var(--sec); transition: all .14s ease;
+    }
+    .seg-btn[aria-selected="true"] {
+      background: var(--card); color: var(--label); font-weight: 700;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+    }
+    .quiet-acts { display: flex; align-items: center; gap: 6px; flex: none; }
+    .quiet-btn {
+      height: 34px; padding: 0 10px; border-radius: 9px;
+      background: var(--card); border: 1px solid var(--sep);
+      color: var(--ink); font-size: 12px; font-weight: 600;
+      display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    }
+    .quiet-btn:hover { background: var(--track); }
+
+    .sub-filter {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 12px;
+    }
+    .chip-row { display: flex; gap: 6px; align-items: center; }
+    .chip {
+      padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+      border: 1px solid var(--sep); background: var(--card); color: var(--sec);
+    }
+    .chip[aria-pressed="true"] {
+      background: var(--label); color: var(--card); border-color: var(--label);
+    }
+    .link-btn { color: var(--accent); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+
+    .err-box {
+      margin-bottom: 12px; padding: 10px 12px; border-radius: 11px;
+      background: #FEF2F2; border: 1px solid #FECACA; color: #B91C1C;
+      font-size: 12.5px; line-height: 1.5;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .status-banner {
+      margin-bottom: 12px; padding: 10px 12px; border-radius: 11px;
+      background: #EEF5FF; border: 1px solid #C2DBFF; color: #0F4C81;
+      font-size: 12.5px;
+    }
+
+    .section-row {
+      display: flex; align-items: baseline; justify-content: space-between;
+      gap: 10px; margin: 16px 0 8px;
+    }
+    .section-row:first-child { margin-top: 2px; }
+    .section-title { font-size: 13px; font-weight: 700; color: var(--label); }
+    .meta { color: var(--sec); font-size: 12px; line-height: 1.45; }
+
+    .stack { display: flex; flex-direction: column; gap: 9px; }
+    .card {
+      background: var(--card); border: 1px solid var(--sep); border-radius: 12px;
+    }
+
+    /* 待办卡片：与录音卡 Timeline 卡片同源的暖白纸面与细节克制 */
+    .task {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 12px 13px;
+    }
+    .task.featured { border-color: #B7E1C4; background: #FAFEFB; }
+    .task-body { flex: 1; min-width: 0; }
+    .edit-task {
+      display: flex; align-items: baseline; gap: 6px; text-align: left; width: 100%;
+    }
+    .task-title {
+      font-size: 14.5px; font-weight: 650; line-height: 1.4;
+      color: var(--label); overflow-wrap: anywhere;
+    }
+    .edit-ico { color: var(--sec); width: 13px; height: 13px; flex: none; }
+    .excerpt {
+      margin-top: 4px; font-size: 12px; color: var(--ink); line-height: 1.48;
+      padding-left: 8px; border-left: 2px solid var(--sep);
+    }
+    .source {
+      display: inline-flex; align-items: center; gap: 5px; margin-top: 7px;
+      padding: 3px 8px; border-radius: 7px; background: var(--fill);
+      color: var(--accent); font-size: 11.5px; font-weight: 600;
+    }
+    .source svg { width: 12px; height: 12px; }
+    .task-acts { display: flex; align-items: center; gap: 6px; flex: none; }
+    .act-ignore {
+      height: 30px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid var(--sep); background: var(--card);
+      color: var(--sec); font-size: 12px; font-weight: 600;
+    }
+    .act-schedule {
+      height: 30px; padding: 0 11px; border-radius: 999px;
+      border: 1px solid var(--ok-bd); background: var(--ok-bg);
+      color: var(--ok); font-size: 12px; font-weight: 700;
+    }
+    .date-mark {
+      padding: 3px 8px; border-radius: 999px;
+      background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-bd);
+      font-size: 11px; font-weight: 600; white-space: nowrap;
+    }
+
+    /* 客户文件夹 & 录音归类 */
+    .client-row {
+      width: 100%; display: flex; align-items: center; gap: 11px;
+      padding: 12px 13px; text-align: left;
+    }
+    .ico-box {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: var(--fill); color: var(--label);
+      display: grid; place-items: center; flex: none;
+    }
+    .client-row strong { display: block; font-size: 14.5px; font-weight: 650; color: var(--label); }
+    .client-row .chev { margin-left: auto; color: var(--sec); }
+    .rec-row {
+      display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    }
+    .rec-main { flex: 1; min-width: 0; text-align: left; display: flex; align-items: center; gap: 10px; }
+    .rec-main strong { display: block; font-size: 14px; font-weight: 600; color: var(--label); }
+
+    /* 周日历 */
+    .month-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .month-bar h2 { font-size: 16px; font-weight: 700; color: var(--label); }
+    .icon-btn {
+      width: 30px; height: 30px; border-radius: 8px;
+      border: 1px solid var(--sep); background: var(--card); color: var(--label);
+      display: inline-grid; place-items: center;
+    }
+    .week {
+      display: grid; grid-template-columns: repeat(7, 1fr);
+      padding: 8px 4px; margin-bottom: 14px;
+    }
+    .day {
+      display: grid; justify-items: center; gap: 4px; padding: 4px 0;
+      font-size: 11px; color: var(--sec);
+    }
+    .day b {
+      width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+      font-size: 13px; font-weight: 600; color: var(--label);
+    }
+    .day[aria-pressed="true"] b { background: var(--label); color: var(--card); }
+    .day i { width: 4px; height: 4px; border-radius: 50%; background: var(--ok); visibility: hidden; }
+    .day.has-items i { visibility: visible; }
+    .cal-row { display: grid; grid-template-columns: 44px 8px 1fr; gap: 8px; align-items: start; }
+    .cal-time { padding-top: 12px; font-size: 12.5px; font-weight: 700; color: var(--label); font-variant-numeric: tabular-nums; }
+    .cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); margin-top: 18px; }
+    .cal-card { padding: 11px 12px; }
+
+    .empty {
+      padding: 24px 14px; border-radius: 12px; border: 1px dashed var(--sep);
+      color: var(--sec); text-align: center; font-size: 13px; line-height: 1.6;
+      background: var(--card);
+    }
+    .primary-btn {
+      padding: 9px 16px; border-radius: 10px;
+      background: var(--label); color: var(--card); font-size: 13px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <nav class="seg-track" role="tablist" aria-label="销售助手工作区">
+        <button type="button" class="seg-btn" data-tab="tasks" aria-selected="true" onclick="setPage('tasks')">待办</button>
+        <button type="button" class="seg-btn" data-tab="clients" aria-selected="false" onclick="setPage('clients')">客户</button>
+        <button type="button" class="seg-btn" data-tab="calendar" aria-selected="false" onclick="setPage('calendar')">日历</button>
+      </nav>
+      <div class="quiet-acts">
+        <button type="button" class="quiet-btn" data-testid="sales-extract-btn" onclick="requestExtract()" title="从最新录音提取待办">提取待办</button>
+        <button type="button" class="quiet-btn" data-testid="sales-prompt-btn" onclick="openPromptModal()" title="配置提取规则">规则</button>
+      </div>
+    </div>
+    <main id="screen"></main>
+  </div>
+
+  <script>
+    var APP_ID = 'sales_assistant';
+    var paths = {
+      play: '<path d="m8 5 11 7-11 7Z" fill="currentColor" stroke="none"/>',
+      wave: '<path d="M3 10v4m4-7v10m5-13v16m5-13v10m4-7v4"/>',
+      right: '<path d="m9 5 7 7-7 7"/>',
+      left: '<path d="m15 5-7 7 7 7"/>',
+      close: '<path d="m6 6 12 12M18 6 6 18"/>',
+      folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/>',
+      edit: '<path d="m14 5 5 5M4 20l1-5L16 4a2 2 0 0 1 3 0l1 1a2 2 0 0 1 0 3L9 19Z"/>'
+    };
+    function icon(name, cls) {
+      return '<svg viewBox="0 0 24 24"' + (cls ? ' class="' + cls + '"' : '') + ' aria-hidden="true">' + (paths[name] || '') + '</svg>';
+    }
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, function(c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function sendToHost(type, extra) {
+      var msg = Object.assign({ type: type, appId: APP_ID }, extra || {});
+      if (window.RCBridge && typeof window.RCBridge.postMessage === 'function') {
+        window.RCBridge.postMessage(JSON.stringify(msg));
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage(msg, '*');
+      }
+    }
+    function notifyHeight() {
+      var h = Math.max(460, document.body ? document.body.scrollHeight : 460);
+      sendToHost('rc:resize', { height: h });
+    }
+
+    var PAYLOAD = { records: [], extractedData: {}, localState: {}, userConfig: {}, extracting: false, lastError: '', theme: null };
+    var STATE = {
+      page: 'tasks',
+      taskFilter: 'pending',
+      activeClientId: '',
+      activeDay: '',
+      decisions: {},
+      taskEdits: {},
+      clients: {},
+      filing: {},
+      rulePrefs: { autoExtract: true, focusTags: ['报价', '回访', '签约'] },
+      recent: { id: '', second: 0 }
+    };
+    var PENDING_DRAWERS = {};
+    var DRAWER_SEQ = 0;
+
+    var weekdays = ['一', '二', '三', '四', '五', '六', '日'];
+    function todayIso() {
+      var d = new Date();
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function dateLabel(iso) {
+      if (!iso || iso.length < 10) return iso || '';
+      return Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8, 10)) + '日';
+    }
+    function weekdayOf(iso) {
+      var d = new Date(iso + 'T12:00:00');
+      return weekdays[(d.getDay() + 6) % 7];
+    }
+    function shiftDate(iso, days) {
+      var d = new Date(iso + 'T12:00:00');
+      d.setDate(d.getDate() + days);
+      return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    }
+    function fmtTime(sec) {
+      var n = Math.max(0, Math.floor(Number(sec) || 0));
+      return String(Math.floor(n / 60)).padStart(2, '0') + ':' + String(n % 60).padStart(2, '0');
+    }
+
+    function applyTheme(t) {
+      if (!t || typeof t !== 'object') return;
+      var root = document.documentElement.style;
+      ['bg', 'card', 'label', 'ink', 'sec', 'sep'].forEach(function(k) {
+        if (t[k]) root.setProperty('--' + k, t[k]);
+      });
+    }
+
+    function mergePayload(p) {
+      if (!p) return;
+      PAYLOAD = Object.assign({ records: [], extractedData: {}, localState: {}, userConfig: {}, extracting: false, lastError: '' }, p);
+      applyTheme(PAYLOAD.theme);
+      var ls = PAYLOAD.localState || {};
+      STATE.page = (ls.page === 'clients' || ls.page === 'calendar' || ls.page === 'tasks') ? ls.page : (STATE.page || 'tasks');
+      STATE.taskFilter = ls.taskFilter || STATE.taskFilter || 'pending';
+      STATE.decisions = ls.decisions || {};
+      STATE.taskEdits = ls.taskEdits || {};
+      STATE.clients = ls.clients || {};
+      STATE.filing = ls.filing || {};
+      STATE.rulePrefs = Object.assign({ autoExtract: true, focusTags: ['报价', '回访', '签约'] }, ls.rulePrefs || {});
+      STATE.recent = ls.recent || STATE.recent || { id: '', second: 0 };
+      if (!STATE.activeDay) STATE.activeDay = ls.activeDay || todayIso();
+
+      getTasks().forEach(function(t) {
+        var cn = (t.clientName || '').trim();
+        if (cn) {
+          var cid = Object.keys(STATE.clients).find(function(k) { return STATE.clients[k] === cn; });
+          if (!cid) {
+            cid = 'cli_' + cn;
+            STATE.clients[cid] = cn;
+          }
+          if (t.recordingId && !STATE.filing[t.recordingId]) {
+            STATE.filing[t.recordingId] = cid;
+          }
+        }
+      });
+      render();
+    }
+
+    function handleDrawerResult(res) {
+      if (!res || !res.drawerId) return;
+      var cb = PENDING_DRAWERS[res.drawerId];
+      delete PENDING_DRAWERS[res.drawerId];
+      if (typeof cb === 'function') cb(res);
+    }
+    function openHostDrawer(spec, onResult) {
+      var id = spec.drawerId || ('sales_dr_' + (++DRAWER_SEQ));
+      var full = Object.assign({}, spec, { drawerId: id });
+      if (typeof onResult === 'function') PENDING_DRAWERS[id] = onResult;
+      sendToHost('rc:openDrawer', full);
+    }
+
+    window.__rcReceive = function(p) { mergePayload(p); };
+    window.__rcDrawerResult = function(res) { handleDrawerResult(res); };
+    window.addEventListener('message', function(ev) {
+      if (!ev.data || !ev.data.type) return;
+      if (ev.data.type === 'rc:init') { mergePayload(ev.data.payload); return; }
+      if (ev.data.type === 'rc:drawerResult') { handleDrawerResult(ev.data.payload); }
+    });
+    if (typeof ResizeObserver !== 'undefined') {
+      try { new ResizeObserver(notifyHeight).observe(document.documentElement); } catch (e) {}
+    }
+
+    function persist() {
+      sendToHost('rc:saveState', {
+        state: {
+          page: STATE.page,
+          taskFilter: STATE.taskFilter,
+          activeDay: STATE.activeDay,
+          decisions: STATE.decisions,
+          taskEdits: STATE.taskEdits,
+          clients: STATE.clients,
+          filing: STATE.filing,
+          rulePrefs: STATE.rulePrefs,
+          recent: STATE.recent
+        }
+      });
+    }
+
+    function getRecords() { return Array.isArray(PAYLOAD.records) ? PAYLOAD.records : []; }
+    function byRecording(id) { return getRecords().find(function(r) { return r.id === id; }); }
+    function getTasks() { return (PAYLOAD.extractedData && Array.isArray(PAYLOAD.extractedData.tasks)) ? PAYLOAD.extractedData.tasks : []; }
+    function byTask(id) { return getTasks().find(function(t) { return t.id === id; }); }
+    function clientOf(rec) {
+      if (!rec) return '未归类客户';
+      var cid = STATE.filing[rec.id];
+      return (cid && STATE.clients[cid]) ? STATE.clients[cid] : '未归类客户';
+    }
+    function taskTitle(task) { return STATE.taskEdits[task.id] || task.title || ''; }
+    function setPage(p) { STATE.page = p; persist(); render(); }
+    function requestExtract() { sendToHost('rc:requestExtract', { force: true }); }
+    function playAudio(recordingId, second) {
+      var rec = byRecording(recordingId);
+      if (!rec) return;
+      STATE.recent = { id: recordingId, second: Number(second) || 0 };
+      persist();
+      sendToHost('rc:playAudio', { recordingId: recordingId, startSec: Number(second) || 0, title: rec.title || '' });
+    }
+
+    function renderStatus() {
+      var html = '';
+      if (PAYLOAD.extracting) html += '<div class="status-banner">正在从最新录音分段提取跟进待办…</div>';
+      if (PAYLOAD.lastError) html += '<div class="err-box" data-testid="sales-error-box"><span>' + esc(PAYLOAD.lastError) + '</span><button type="button" class="link-btn" onclick="requestExtract()">重试</button></div>';
+      return html;
+    }
+
+    function renderTasksPage() {
+      var recs = getRecords();
+      var allTasks = getTasks();
+      var pendCount = allTasks.filter(function(t) { return !STATE.decisions[t.id]; }).length;
+      var schedCount = allTasks.filter(function(t) { var d = STATE.decisions[t.id]; return d && d.status === 'scheduled'; }).length;
+
+      var topRow = '<div class="sub-filter"><div class="chip-row">'
+        + '<button type="button" class="chip" aria-pressed="' + (STATE.taskFilter === 'pending') + '" onclick="STATE.taskFilter=\'pending\';persist();render()">待确认 ' + pendCount + '</button>'
+        + '<button type="button" class="chip" aria-pressed="' + (STATE.taskFilter === 'scheduled') + '" onclick="STATE.taskFilter=\'scheduled\';persist();render()">已排期 ' + schedCount + '</button>'
+        + '</div><span class="meta">已连 ' + recs.length + ' 条记录</span></div>';
+
+      if (!recs.length) {
+        return topRow + '<p class="empty">暂无已同步的有效录音。在「记录」页录制或导入对话后，会自动提取销售跟进待办。</p>';
+      }
+      if (!allTasks.length) {
+        return topRow + '<div class="empty">已接收 ' + recs.length + ' 段有效录音，尚未提取待办。<div style="margin-top:12px"><button type="button" class="primary-btn" onclick="requestExtract()">立即提取跟进待办</button></div></div>';
+      }
+
+      var matched = allTasks.filter(function(t) {
+        var dec = STATE.decisions[t.id];
+        return STATE.taskFilter === 'pending' ? !dec : (dec && dec.status === 'scheduled');
+      });
+      if (!matched.length) {
+        return topRow + '<p class="empty">暂无' + (STATE.taskFilter === 'pending' ? '待确认' : '已排期') + '待办</p>';
+      }
+
+      var groups = recs.map(function(rec) {
+        var group = matched.filter(function(t) { return t.recordingId === rec.id; });
+        if (!group.length) return '';
+        var cards = group.map(function(t, idx) {
+          var dec = STATE.decisions[t.id];
+          var trailing = dec
+            ? '<span class="date-mark">' + esc(dateLabel(dec.date)) + ' · ' + esc(dec.time) + '</span>'
+            : '<div class="task-acts">'
+                + '<button type="button" class="act-ignore" onclick="ignoreTask(\'' + esc(t.id) + '\')">忽略</button>'
+                + '<button type="button" class="act-schedule" onclick="openScheduleModal(\'' + esc(t.id) + '\')">安排</button>'
+              + '</div>';
+          return '<article class="card task ' + (idx === 0 && !dec ? 'featured' : '') + '">'
+            + '<div class="task-body">'
+            + '<button type="button" class="edit-task" onclick="openEditTaskModal(\'' + esc(t.id) + '\')"><strong class="task-title">' + esc(taskTitle(t)) + '</strong>' + icon('edit', 'edit-ico') + '</button>'
+            + (t.excerpt ? '<div class="excerpt">“' + esc(t.excerpt) + '”</div>' : '')
+            + '<button type="button" class="source" onclick="playAudio(\'' + esc(rec.id) + '\',' + (Number(t.second) || 0) + ')">' + icon('play') + '<span>' + esc(rec.title) + ' ' + fmtTime(t.second) + '</span></button>'
+            + '</div>' + trailing + '</article>';
+        }).join('');
+        return '<div class="section-row"><h2 class="section-title">' + esc(clientOf(rec)) + ' · ' + esc(rec.title) + '</h2><span class="meta">' + esc(dateLabel(rec.date)) + '</span></div>'
+          + '<div class="stack">' + cards + '</div>';
+      }).join('');
+      return topRow + groups;
+    }
+
+    function renderClientsPage() {
+      var recs = getRecords();
+      if (STATE.activeClientId && STATE.clients[STATE.activeClientId]) {
+        var cid = STATE.activeClientId;
+        var filed = recs.filter(function(r) { return STATE.filing[r.id] === cid; });
+        var rows = filed.map(function(r) {
+          return '<article class="card rec-row">'
+            + '<button type="button" class="rec-main" onclick="playAudio(\'' + esc(r.id) + '\',0)">'
+            + '<span class="ico-box">' + icon('wave') + '</span><span><strong>' + esc(r.title) + '</strong><span class="meta">' + esc(dateLabel(r.date)) + ' · ' + fmtTime(r.durationSec) + '</span></span>'
+            + '</button>'
+            + '<button type="button" class="link-btn" onclick="openFilingModal(\'' + esc(r.id) + '\')">改归属</button>'
+            + '</article>';
+        }).join('') || '<p class="empty">该客户下暂无录音</p>';
+        return '<div class="sub-filter"><button type="button" class="link-btn" onclick="STATE.activeClientId=\'\';render()">‹ 返回客户</button>'
+          + (recs.length ? '<button type="button" class="link-btn" onclick="openFilingModal(\'\')">+ 归入录音</button>' : '') + '</div>'
+          + '<div class="section-row"><h2 class="section-title">' + esc(STATE.clients[cid]) + '</h2><span class="meta">' + filed.length + ' 条录音</span></div>'
+          + '<div class="stack">' + rows + '</div>';
+      }
+
+      var cIds = Object.keys(STATE.clients);
+      var folders = cIds.map(function(id) {
+        var cnt = recs.filter(function(r) { return STATE.filing[r.id] === id; }).length;
+        return '<button type="button" class="card client-row" onclick="STATE.activeClientId=\'' + esc(id) + '\';render()">'
+          + '<span class="ico-box">' + icon('folder') + '</span>'
+          + '<span><strong>' + esc(STATE.clients[id]) + '</strong><span class="meta">' + cnt + ' 条关联录音</span></span>'
+          + icon('right', 'chev') + '</button>';
+      }).join('');
+
+      var unfiled = recs.filter(function(r) { return !STATE.filing[r.id] || !STATE.clients[STATE.filing[r.id]]; });
+      return '<div class="sub-filter"><span class="section-title">客户文件夹</span>'
+        + '<div class="chip-row"><button type="button" class="link-btn" onclick="openNewClientModal()">+ 新建客户</button>'
+        + (recs.length ? '<button type="button" class="link-btn" onclick="openFilingModal(\'\')">整理归类</button>' : '')
+        + '</div></div>'
+        + '<div class="stack">' + (folders || '<p class="empty">暂无客户文件夹；识别到客户名称会自动归档，或点右上角「+ 新建客户」。</p>') + '</div>'
+        + (unfiled.length ? '<div class="section-row"><h2 class="section-title">待归类录音</h2><span class="meta">' + unfiled.length + ' 条</span></div><div class="stack">' + unfiled.map(function(r) {
+            return '<article class="card rec-row"><button type="button" class="rec-main" onclick="playAudio(\'' + esc(r.id) + '\',0)"><span class="ico-box">' + icon('wave') + '</span><span><strong>' + esc(r.title) + '</strong><span class="meta">' + esc(dateLabel(r.date)) + ' · ' + fmtTime(r.durationSec) + '</span></span></button><button type="button" class="link-btn" onclick="openFilingModal(\'' + esc(r.id) + '\')">归类</button></article>';
+          }).join('') + '</div>' : '');
+    }
+
+    function scheduledOn(iso) {
+      return getTasks().filter(function(t) {
+        var d = STATE.decisions[t.id];
+        return d && d.status === 'scheduled' && d.date === iso;
+      }).sort(function(a, b) {
+        return String(STATE.decisions[a.id].time).localeCompare(String(STATE.decisions[b.id].time));
+      });
+    }
+
+    function renderCalendarPage() {
+      var cur = STATE.activeDay || todayIso();
+      var curObj = new Date(cur + 'T12:00:00');
+      var offsetToMon = -((curObj.getDay() + 6) % 7);
+      var monday = shiftDate(cur, offsetToMon);
+      var weekBtns = weekdays.map(function(w, i) {
+        var day = shiftDate(monday, i);
+        var has = scheduledOn(day).length > 0;
+        return '<button type="button" class="day ' + (has ? 'has-items' : '') + '" aria-pressed="' + (day === cur) + '" onclick="STATE.activeDay=\'' + day + '\';persist();render()">'
+          + '<span>' + w + '</span><b>' + Number(day.slice(8, 10)) + '</b><i></i></button>';
+      }).join('');
+      var items = scheduledOn(cur).map(function(t) {
+        var rec = byRecording(t.recordingId);
+        var dec = STATE.decisions[t.id];
+        return '<article class="cal-row"><time class="cal-time">' + esc(dec.time) + '</time><span class="cal-dot"></span>'
+          + '<div class="card cal-card"><strong class="task-title">' + esc(taskTitle(t)) + '</strong>'
+          + '<div class="meta" style="margin-top:2px">' + esc(clientOf(rec)) + '</div>'
+          + (rec ? '<button type="button" class="source" onclick="playAudio(\'' + esc(rec.id) + '\',' + (Number(t.second) || 0) + ')">' + icon('play') + '<span>' + esc(rec.title) + ' ' + fmtTime(t.second) + '</span></button>' : '')
+          + '</div></article>';
+      }).join('');
+      return '<div class="month-bar"><h2>' + cur.slice(0, 4) + '年' + Number(cur.slice(5, 7)) + '月</h2><div style="display:flex;gap:6px">'
+        + '<button type="button" class="icon-btn" onclick="STATE.activeDay=shiftDate(\'' + cur + '\',-7);persist();render()">' + icon('left') + '</button>'
+        + '<button type="button" class="icon-btn" onclick="STATE.activeDay=shiftDate(\'' + cur + '\',7);persist();render()">' + icon('right') + '</button>'
+        + '</div></div>'
+        + '<div class="card week">' + weekBtns + '</div>'
+        + '<div class="section-row"><h2 class="section-title">' + dateLabel(cur) + ' · 周' + weekdayOf(cur) + '</h2></div>'
+        + '<div class="stack">' + (items || '<p class="empty">当天暂无跟进安排；可在「待办」点击「安排」加入日历。</p>') + '</div>';
+    }
+
+    function render() {
+      document.querySelectorAll('.seg-btn').forEach(function(b) {
+        b.setAttribute('aria-selected', String(b.dataset.tab === STATE.page));
+      });
+      var screen = document.getElementById('screen');
+      var body = '';
+      if (STATE.page === 'tasks') body = renderTasksPage();
+      else if (STATE.page === 'clients') body = renderClientsPage();
+      else body = renderCalendarPage();
+      screen.innerHTML = renderStatus() + body;
+      setTimeout(notifyHeight, 20);
+    }
+
+    function ignoreTask(id) {
+      STATE.decisions[id] = { status: 'ignored' };
+      persist(); render();
+      sendToHost('rc:toast', { text: '已忽略该事项' });
+    }
+    function openScheduleModal(id) {
+      var t = byTask(id); if (!t) return;
+      var defDay = shiftDate(todayIso(), 1);
+      openHostDrawer({
+        drawerId: 'sales_schedule_' + id,
+        title: '安排跟进时间',
+        subtitle: '保存到销售周日历并在对应日期展示',
+        submitLabel: '保存到日历',
+        fields: [
+          { type: 'info', tone: 'quote', text: taskTitle(t) },
+          {
+            type: 'row',
+            children: [
+              { type: 'date', name: 'date', label: '日期', value: defDay, required: true },
+              { type: 'time', name: 'time', label: '时间', value: '14:00', required: true }
+            ]
+          }
+        ]
+      }, function(res) {
+        if (res.action !== 'submit' || !res.values) return;
+        var date = res.values.date || defDay;
+        var time = res.values.time || '14:00';
+        STATE.decisions[id] = { status: 'scheduled', date: date, time: time };
+        STATE.activeDay = date;
+        persist(); render();
+        sendToHost('rc:toast', { text: '已加入 ' + dateLabel(date) + ' ' + time + ' 日历' });
+      });
+    }
+    function openEditTaskModal(id) {
+      var t = byTask(id); if (!t) return;
+      openHostDrawer({
+        drawerId: 'sales_edit_task_' + id,
+        title: '编辑待办',
+        submitLabel: '保存修改',
+        fields: [
+          { type: 'textarea', name: 'content', label: '待办内容', value: taskTitle(t), maxLength: 240, rows: 3, required: true }
+        ]
+      }, function(res) {
+        if (res.action !== 'submit' || !res.values) return;
+        var val = String(res.values.content || '').trim();
+        if (!val) return;
+        STATE.taskEdits[id] = val;
+        persist(); render();
+        sendToHost('rc:toast', { text: '已保存待办' });
+      });
+    }
+    function openNewClientModal() {
+      openHostDrawer({
+        drawerId: 'sales_new_client',
+        title: '新建客户文件夹',
+        subtitle: '将分散的跟单录音整理到同一客户档案下',
+        submitLabel: '创建客户',
+        fields: [
+          { type: 'text', name: 'cname', label: '客户名称', placeholder: '例如：远山制造', maxLength: 40, required: true }
+        ]
+      }, function(res) {
+        if (res.action !== 'submit' || !res.values) return;
+        var name = String(res.values.cname || '').trim();
+        if (!name) return;
+        var id = 'cli_' + Date.now();
+        STATE.clients[id] = name;
+        STATE.activeClientId = id;
+        persist(); render();
+        sendToHost('rc:toast', { text: '已创建客户「' + name + '」' });
+      });
+    }
+    function openFilingModal(recordId) {
+      var recs = getRecords(), cIds = Object.keys(STATE.clients);
+      if (!cIds.length) { openNewClientModal(); return; }
+      var recOpts = recs.map(function(r) {
+        return { value: r.id, label: r.title + ' · ' + dateLabel(r.date) };
+      });
+      var selectedRecId = recordId || (recs[0] ? recs[0].id : '');
+      var curCli = (selectedRecId && STATE.filing[selectedRecId]) || STATE.activeClientId || cIds[0];
+      var cliOpts = cIds.map(function(id) {
+        return { value: id, label: STATE.clients[id] };
+      });
+      openHostDrawer({
+        drawerId: 'sales_filing',
+        title: '整理录音到客户',
+        submitLabel: '保存归类',
+        fields: [
+          { type: 'select', name: 'recId', label: '选择录音', value: selectedRecId, options: recOpts },
+          { type: 'select', name: 'cliId', label: '选择客户', value: curCli, options: cliOpts }
+        ]
+      }, function(res) {
+        if (res.action !== 'submit' || !res.values) return;
+        var rid = res.values.recId, cid = res.values.cliId;
+        if (!rid || !cid) return;
+        STATE.filing[rid] = cid;
+        STATE.activeClientId = cid;
+        persist(); render();
+        sendToHost('rc:toast', { text: '已归入「' + STATE.clients[cid] + '」' });
+      });
+    }
+    var DEFAULT_TODO_PROMPT = '从会议录音中提取需要销售跟进的明确行动。每项写成一句可执行的待办，保留来源录音和时间点。';
+    function openPromptModal() {
+      var curPrompt = (PAYLOAD.userConfig && PAYLOAD.userConfig.todoPrompt) || DEFAULT_TODO_PROMPT;
+      var prefs = STATE.rulePrefs || { autoExtract: true, focusTags: ['报价', '回访', '签约'] };
+      openHostDrawer({
+        drawerId: 'sales_prompt_rules',
+        title: '待办提取规则',
+        subtitle: '配置云端模型提取销售跟进待办的偏好与触发方式',
+        submitLabel: '保存规则',
+        destructiveAction: { id: 'reset_default', label: '恢复默认规则' },
+        fields: [
+          {
+            type: 'textarea',
+            name: 'prompt',
+            label: '提取提示词',
+            value: curPrompt,
+            maxLength: 2000,
+            rows: 4,
+            required: true,
+            hint: '保存后将随宿主数据渠道一并传给云端模型用于待办提取。'
+          },
+          {
+            type: 'switch',
+            name: 'autoExtract',
+            label: '录音同步后自动提取',
+            subtitle: '有新对话入库时自动更新待确认待办',
+            value: prefs.autoExtract !== false
+          },
+          {
+            type: 'chips',
+            name: 'focusTags',
+            label: '重点抓取动作',
+            multiple: true,
+            value: Array.isArray(prefs.focusTags) ? prefs.focusTags : ['报价', '回访', '签约'],
+            options: [
+              { value: '报价', label: '报价' },
+              { value: '回访', label: '回访' },
+              { value: '寄样', label: '寄样' },
+              { value: '演示', label: '方案演示' },
+              { value: '签约', label: '合同签约' }
+            ]
+          }
+        ]
+      }, function(res) {
+        if (res.action === 'destructive' && res.actionId === 'reset_default') {
+          PAYLOAD.userConfig = Object.assign({}, PAYLOAD.userConfig || {}, { todoPrompt: DEFAULT_TODO_PROMPT });
+          STATE.rulePrefs = { autoExtract: true, focusTags: ['报价', '回访', '签约'] };
+          sendToHost('rc:saveUserConfig', { key: 'todoPrompt', value: DEFAULT_TODO_PROMPT });
+          persist();
+          sendToHost('rc:toast', { text: '已恢复默认规则' });
+          return;
+        }
+        if (res.action !== 'submit' || !res.values) return;
+        var val = String(res.values.prompt || '').trim();
+        if (!val) return;
+        PAYLOAD.userConfig = Object.assign({}, PAYLOAD.userConfig || {}, { todoPrompt: val });
+        STATE.rulePrefs = {
+          autoExtract: res.values.autoExtract !== false,
+          focusTags: Array.isArray(res.values.focusTags) ? res.values.focusTags : []
+        };
+        sendToHost('rc:saveUserConfig', { key: 'todoPrompt', value: val });
+        persist();
+        sendToHost('rc:toast', { text: '已保存待办提取规则' });
+      });
+    }
+
+    render();
+    sendToHost('rc:ready', {});
+  </script>
+</body>
+</html>

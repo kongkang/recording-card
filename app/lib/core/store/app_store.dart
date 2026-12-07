@@ -484,6 +484,9 @@ class AppStore extends ChangeNotifier {
   }
 
   List<RouteEntry> subStack = []; // 路由栈：总结↔记录互跳统一历史栈
+  String? activeAgentAppId; // 时间轴顶部独立挂载的 Agent-App Tab ID
+  String? _pendingDetailSeekEventId;
+  int? _pendingDetailSeekSec;
 
   /// 生成计时（真实墙钟，用于"已生成 N 秒"；同时结合 500ms ticker 兼容测试 FakeAsync）
   Stopwatch? _genWatch;
@@ -524,6 +527,7 @@ class AppStore extends ChangeNotifier {
 
   static String settingSubBackLabel(String subId) => switch (subId) {
     'membership' => '会员与订阅',
+    'proapps' => '专业应用管理',
     'extapi' || 'extnotes' || 'extrecorders' => '第三方 API 接入',
     'exthw' => '第三方硬件 SDK',
     'icloud' => 'iCloud 同步与本机文件',
@@ -1955,8 +1959,25 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openDetail(String id, {bool fresh = false}) =>
-      navSub(RouteEntry('detail', id), fresh: fresh);
+  void openDetail(String id, {bool fresh = false, int? initialSeekSec}) {
+    if (initialSeekSec != null && initialSeekSec > 0) {
+      _pendingDetailSeekEventId = id;
+      _pendingDetailSeekSec = initialSeekSec;
+    } else {
+      _pendingDetailSeekEventId = null;
+      _pendingDetailSeekSec = null;
+    }
+    navSub(RouteEntry('detail', id), fresh: fresh);
+  }
+
+  /// 由 [DetailPage] 在初始化或切换录音时消费一次跨端回听锚点秒数。
+  int? consumePendingDetailSeekSec(String eventId) {
+    if (_pendingDetailSeekEventId != eventId) return null;
+    final sec = _pendingDetailSeekSec;
+    _pendingDetailSeekEventId = null;
+    _pendingDetailSeekSec = null;
+    return sec;
+  }
 
   void openSum(String id, {bool fresh = false}) {
     final s = summaryById(id);
@@ -3096,9 +3117,18 @@ class AppStore extends ChangeNotifier {
   }
 
   void setFilter(FeedFilter f) {
-    if (filter == f) return;
+    if (filter == f && activeAgentAppId == null) return;
+    activeAgentAppId = null;
     filter = f;
     _invalidateFeedCache();
+    notifyListeners();
+  }
+
+  void selectAgentApp(String appId) {
+    if (tabsLocked) return;
+    if (activeAgentAppId == appId) return;
+    activeAgentAppId = appId;
+    openCardId = null;
     notifyListeners();
   }
 
@@ -3142,6 +3172,7 @@ class AppStore extends ChangeNotifier {
 
   void _lockTabs(bool lock) {
     tabsLocked = lock;
+    if (lock) activeAgentAppId = null;
     filter = lock ? FeedFilter.event : FeedFilter.all;
     _invalidateFeedCache();
     notifyListeners();

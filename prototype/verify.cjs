@@ -38,7 +38,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
     return navTop - orbTop;
   });
   assert(sunriseRise >= 14, '底部日出圆钮应高于底栏顶部 >=14px，实际 ' + sunriseRise);
-  assert.deepEqual(await p.$$eval('#p-timeline .tabs button', e => e.map(x => x.innerText.trim())), ['全部', '记录', '总结']);
+  assert.deepEqual(await p.$$eval('#p-timeline .tabs button', e => e.map(x => x.innerText.replace(/\s+/g, '').replace('NC', '').trim())), ['全部', '记录', '总结', '客户纪要', '+应用']);
   assert(await p.$eval('#app-title', x => !x.hidden && x.innerText === '录音卡'));
   assert.equal(await p.$eval('#crumb-back', x => getComputedStyle(x).display), 'none');
   const hh = await p.$eval('header.app', x => x.offsetHeight);
@@ -117,8 +117,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await p.$eval('[data-testid="card-daily-1"]', x => x.innerText.includes('昨日睡前日记') && x.innerText.includes('已标注')));
   assert.equal(await p.$eval('[data-testid="tbc-daily"]', x => x.innerText.trim()), 'TBC');
   assert.equal(await p.$('[data-testid="tbc-slice-merge"]'), null);
-  assert.equal(await p.$('[data-testid="nc-btn"]'), null, '已落地后 index.html 顶栏不应再展示 NC 胶囊');
-  assert.equal(await p.$$eval('.nc-badge', x => x.length), 0, '已落地后 index.html 不应再展示 NC 徽标');
+  assert.equal(await p.$eval('[data-testid="nc-btn"]', x => x.innerText.trim()), 'NC·1', 'index.html 顶栏应展示待确认 NC·1 胶囊');
+  assert((await p.$$eval('.nc-badge', x => x.length)) >= 2, 'index.html 应展示专业 Agent App NC 徽标');
   assert(await p.$('[data-testid="set-health-location"]'), 'index.html 应包含定位与健康采集行');
   assert.equal(await p.$('[data-testid="nc-merge-panel"]'), null);
   assert(await p.$eval('[data-testid="ev-merge-badge-e1"]', x => x.innerText.includes('已合并 6 分片')));
@@ -749,6 +749,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await p.$eval('#p-setsub', x => x.innerText.includes('privacy@reai.chat')));
   await p.click('[data-testid="crumb-back"]');
   // 三元记忆图谱（事件 / 可升格为点的关系 / 人·物·私有概念实体 + 不在场提及人保护 + 状态新陈代谢）
+  await p.$eval('[data-testid="set-memory-graph"]', x => x.scrollIntoView({ block: 'center' }));
   await p.click('[data-testid="set-memory-graph"]');
   assert(await p.$eval('#p-setsub', x => x.classList.contains('show') && x.innerText.includes('《007黄金眼》') && x.innerText.includes('可验证小方案')));
   assert(await p.$eval('[data-testid="mg-mentioned-only"]', x => x.innerText.includes('未在场无声纹') && x.innerText.includes('防误绑保护')));
@@ -776,8 +777,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await p.$('#parity-tabs'), null, '清理后不再保留 App 超前对比分页');
   assert.equal(await p.$$eval('#parity-list .p-item', x => x.length), 11);
   await p.evaluate(() => closeParity());
-  assert.equal(await p.$('[data-testid="nc-btn"]'), null);
-  assert.equal(await p.$$eval('.nc-badge', x => x.length), 0);
+  assert.equal(await p.$eval('[data-testid="nc-btn"]', x => x.innerText.trim()), 'NC·1');
+  assert((await p.$$eval('.nc-badge', x => x.length)) >= 2);
   await p.click('[data-testid="hw-capsule"]');
   assert(await p.$eval('#sheet', x => x.classList.contains('show')));
   // 默认未连接：弹层先给连接引导，自动扫描三款自有硬件（DYJ* / REAI_VB_*），按 RSSI 从强到弱
@@ -1135,6 +1136,17 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(!(await p.$eval('#ai-space', x => x.classList.contains('show'))));
 
   // 行为与健康信号已从 NC 落地；目标版仍保留圈地与生理信号的 TBC 入口
+  // 验证目标版（index.html）：OS1 保持纯粹（仅沉浸通话/轻聊），专业 Agent App 挂载在 Timeline「总结」后方
+  assert.equal(await p.$('[data-testid="ai-mode-apps"]'), null, 'OS1 不应出现专业应用第 3 形态');
+  await p.click('[data-testid="nc-btn"]');
+  assert(await p.$eval('#nc-pop', x => !x.hidden));
+  await p.click('[data-testid="nc-item-pro-apps"]');
+  assert(await p.$eval('#p-timeline', x => x.classList.contains('show')));
+  assert(await p.$eval('[data-testid="tl-tab-app-crm_minutes"]', x => x.classList.contains('on')));
+  assert(await p.$eval('#tl-proapp-pane', x => !x.hidden));
+  assert(await p.$('[data-testid="proapp-locked-box"]'));
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'index.html Timeline 专业应用 390px 不能横向溢出');
+  await p.click('[data-f="all"]');
   await p.click('[data-testid="nav-setting"]');
   assert(await p.$('[data-testid="set-health-location"]'));
   await p.$eval('[data-testid="set-health-location"]', x => x.scrollIntoView({ block: 'center' }));
@@ -1187,8 +1199,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await pCur.$('[data-testid="ai-chat-clear"]'));
   await pCur.click('[data-testid="ai-space-close"]');
   assert(!(await pCur.$eval('#ai-space', x => x.classList.contains('show'))));
-  assert.equal(await pCur.$('[data-testid="nc-btn"]'), null, '已落地后 current.html 不应展示 NC 胶囊');
-  assert.equal(await pCur.$$eval('.nc-badge', x => x.length), 0, '已落地后 current.html 不应展示 NC 徽标');
+  assert.equal(await pCur.$eval('[data-testid="nc-btn"]', x => x.innerText.trim()), 'NC·1', 'current.html 顶栏应展示待确认 NC·1 胶囊');
+  assert((await pCur.$$eval('.nc-badge', x => x.length)) >= 2, 'current.html 应展示专业 Agent App NC 徽标');
   assert.equal(await pCur.$$eval('.card[data-kind="daily"], .card[data-kind="dream"]', x => x.length), 0);
   assert(!(await pCur.evaluate(() => document.body.innerText.includes('模拟') || document.body.innerText.includes('演示'))));
   // 验证当前版同样具备：总结卡左下图片数、未归类双列正方形详情页与「不归类」按钮、总结正文自然穿插配图
@@ -1241,8 +1253,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="crumb-back"]');
   // 验证「当前版」已落地清单、合并分片徽标及声纹管理（5 常用槽位含我的声音+单独录音 / 不限人数人物库）
   assert.equal(await pCur.$eval('[data-testid="ver-switch-target"]', x => x.innerText.trim()), '目标版·11');
-  assert.equal(await pCur.$('[data-testid="nc-btn"]'), null, '已落地后 current.html 顶栏应已摘除 NC 胶囊');
-  assert.equal(await pCur.$$eval('.nc-badge', x => x.length), 0, 'current.html 全局不应保留 NC 徽标');
+  assert.equal(await pCur.$eval('[data-testid="nc-btn"]', x => x.innerText.trim()), 'NC·1', 'current.html 顶栏应展示 NC·1 胶囊');
+  assert((await pCur.$$eval('.nc-badge', x => x.length)) >= 2, 'current.html 应展示专业 Agent App NC 徽标');
   await pCur.click('[data-testid="nav-setting"]');
   await pCur.$eval('[data-testid="set-local-model"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="set-local-model"]');
@@ -1335,7 +1347,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await pCur.$('[data-testid="asr-opt-system"]'), null);
   await pCur.$eval('[data-testid="plat-chip-ios26"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="plat-chip-ios26"]');
-  assert.equal(await pCur.$$eval('.nc-badge', x => x.length), 0);
+  assert((await pCur.$$eval('.nc-badge', x => x.length)) >= 2);
   assert.equal(await pCur.$$eval('.tbc-badge', x => x.length), 0);
   assert((await pCur.$$eval('.nt-badge', x => x.length)) >= 1);
   await pCur.click('[data-testid="crumb-back"]');
@@ -1805,10 +1817,87 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="icloud-sync-now-btn"]');
   await pCur.click('[data-testid="crumb-back"]');
   assert.equal(await pCur.$eval('[data-testid="sv-icloud-sync"]', x => x.innerText.trim()), '已开启 · 音频 + 转录文本');
+  // 当前版（NC）：02｜专业 Agent App（解耦安装包：配置 + 云端接口 + 沙箱离线 H5 本地界面 + 数据渠道 + 官方审核商店）
+  assert.equal(await pCur.$('[data-testid="ai-mode-apps"]'), null, 'current.html OS1 不应出现专业应用第 3 形态');
+  await pCur.click('[data-testid="nc-btn"]');
+  assert(await pCur.$eval('#nc-pop', x => !x.hidden));
+  await pCur.click('[data-testid="nc-item-pro-apps"]');
+  assert(await pCur.$eval('#p-timeline', x => x.classList.contains('show')));
+  assert(await pCur.$eval('[data-testid="tl-tab-app-crm_minutes"]', x => x.classList.contains('on')));
+  assert(await pCur.$eval('#tl-proapp-pane', x => !x.hidden));
+  assert(await pCur.$('[data-testid="proapp-locked-box"]'));
+  await pCur.click('[data-testid="proapp-enable-btn"]');
+  assert(await pCur.$eval('[data-testid="proapp-auth-dialog"]', x => !x.hidden && x.classList.contains('show')));
+  await pCur.click('[data-testid="proapp-auth-confirm"]');
+  // 验证包内本地界面运行于 sandbox="allow-scripts" 隔离 iframe，宿主不硬编码内容
+  await pCur.waitForSelector('[data-testid="proapp-sandbox-frame"][data-loaded="1"]', { timeout: 5000 });
+  assert.equal(await pCur.$eval('[data-testid="proapp-sandbox-frame"]', x => x.getAttribute('sandbox')), 'allow-scripts');
+  let appFrame = await (await pCur.$('[data-testid="proapp-sandbox-frame"]')).contentFrame();
+  await appFrame.waitForSelector('[data-testid="crm-h5-home"]', { timeout: 5000 });
+  await appFrame.click('[data-testid="proapp-qchip-0"]');
+  assert(await appFrame.$eval('[data-testid="proapp-ask-reply"]', x => x.innerText.includes('客户回访要点')));
+  await appFrame.click('[data-testid="proapp-outcome-out-e2"]');
+  assert(await appFrame.$eval('[data-testid="proapp-outcome-detail"]', x => x.innerText.includes('客户回访要点') && (x.innerText.includes('张总') || x.innerText.includes('未提及（已留空）'))));
+  assert.equal(await pCur.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'current.html 沙箱应用页 390px 不能横向溢出');
+  await appFrame.click('[data-testid="proapp-action-chk-a1"]');
+  assert.equal(await appFrame.$eval('[data-testid="proapp-action-chk-a1"]', x => x.checked), true);
+  await appFrame.click('[data-testid="proapp-copy-btn"]');
+  assert(await appFrame.$eval('[data-testid="proapp-copy-btn"]', x => x.innerText.includes('已复制')));
+  // 通过白名单 JS Bridge rc:openRecording 跳回宿主记录详情
+  await appFrame.$eval('[data-testid="proapp-ev-jump-e2"]', x => x.scrollIntoView({ block: 'center' }));
+  await appFrame.click('[data-testid="proapp-ev-jump-e2"]');
+  await pCur.waitForSelector('#p-detail.show', { timeout: 3000 });
+  assert(await pCur.$eval('[data-testid="detail-proapp-link"]', x => x.innerText.includes('客户沟通与会议纪要')));
+  // 返回应用 → 点「+ 应用」从官方已审核目录查看包详情并安装第二个完全不同界面的应用（面试评估）
+  await pCur.click('[data-testid="detail-proapp-link"]');
+  await pCur.click('[data-testid="tl-app-add"]');
+  assert(await pCur.$eval('[data-testid="proapp-store-sheet"]', x => !x.hidden && x.classList.contains('show')));
+  assert(await pCur.$('[data-testid="store-pkg-sales_assistant"]'));
+  assert(await pCur.$('[data-testid="store-pkg-interview_eval"]'));
+  assert(await pCur.$('[data-testid="store-pkg-daily_energy"]'));
+  await pCur.click('[data-testid="store-inspect-interview_eval"]');
+  assert(await pCur.$eval('[data-testid="proapp-pkg-inspect"]', x => x.innerText.includes('manifest.json') && x.innerText.includes('https://apps.reai.chat') && x.innerText.includes('ui/index.html')));
+  await pCur.click('[data-testid="proapp-store-install-btn"]');
+  assert(!(await pCur.$eval('[data-testid="proapp-store-sheet"]', x => x.classList.contains('show'))));
+  assert(await pCur.$eval('[data-testid="tl-tab-app-interview_eval"]', x => x.classList.contains('on')));
+  await pCur.waitForSelector('[data-testid="proapp-sandbox-frame"][data-app-id="interview_eval"][data-loaded="1"]', { timeout: 5000 });
+  const intFrame = await (await pCur.$('[data-testid="proapp-sandbox-frame"]')).contentFrame();
+  await intFrame.waitForSelector('[data-testid="interview-scorecard"]', { timeout: 5000 });
+  assert(await intFrame.$eval('[data-testid="interview-h5-home"]', x => x.innerText.includes('面试候选人评估看板')));
+  const intFrameBox = await (await pCur.$('[data-testid="proapp-sandbox-frame"]')).boundingBox();
+  assert(intFrameBox && intFrameBox.width >= 388, `期望沙箱区域满屏等宽 >=388，实际 ${intFrameBox && intFrameBox.width}`);
+  // 安装并打开「销售助手」，验证等宽全屏铺开 + 点击「规则」唤起宿主根级原生 Drawer
+  await pCur.click('[data-testid="tl-app-add"]');
+  await pCur.click('[data-testid="store-inspect-sales_assistant"]');
+  await pCur.click('[data-testid="proapp-store-install-btn"]');
+  await pCur.waitForSelector('[data-testid="proapp-sandbox-frame"][data-app-id="sales_assistant"][data-loaded="1"]', { timeout: 5000 });
+  const salesFrameBox = await (await pCur.$('[data-testid="proapp-sandbox-frame"]')).boundingBox();
+  assert(salesFrameBox && salesFrameBox.width >= 388, `销售助手 iframe 应满屏等宽 >=388，实际 ${salesFrameBox && salesFrameBox.width}`);
+  const salesFrame = await (await pCur.$('[data-testid="proapp-sandbox-frame"]')).contentFrame();
+  await salesFrame.click('[data-testid="sales-prompt-btn"]');
+  await pCur.waitForSelector('[data-testid="proapp-drawer-sheet"].show', { timeout: 3000 });
+  const drSheetBox = await pCur.$eval('[data-testid="proapp-drawer-sheet"] .sheet', x => { const r = x.getBoundingClientRect(); return { width: r.width, height: r.height }; });
+  assert(drSheetBox.width >= 388, `宿主 Drawer 应满屏等宽 >=388，实际 ${drSheetBox.width}`);
+  assert(await pCur.$eval('[data-testid="proapp-drawer-sheet"]', x => x.innerText.includes('待办提取规则') && x.innerText.includes('提取提示词') && x.innerText.includes('录音同步后自动提取') && x.innerText.includes('重点抓取动作')));
+  await pCur.click('[data-testid="proapp-drawer-field-autoExtract"]');
+  await pCur.click('[data-testid="proapp-drawer-submit"]');
+  assert(await pCur.$eval('[data-testid="proapp-drawer-sheet"]', x => x.hidden && !x.classList.contains('show')));
+  assert.equal(await pCur.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, '销售助手全宽模式在 390px 下不能横向溢出');
+  // 验证 Setting → 专业应用管理二级页与顶部状态同步
+  await pCur.click('[data-testid="nav-setting"]');
+  assert(await pCur.$eval('#sv-proapps', x => x.innerText.includes('已启用 3 个包')));
+  await pCur.$eval('[data-testid="set-pro-apps"]', x => x.scrollIntoView({ block: 'center' }));
+  await pCur.click('[data-testid="set-pro-apps"]');
+  assert(await pCur.$eval('#p-setsub', x => x.classList.contains('show')));
+  assert(await pCur.$('[data-testid="set-proapp-card-crm_minutes"]'));
+  assert(await pCur.$('[data-testid="set-proapp-card-interview_eval"]'));
+  assert(await pCur.$('[data-testid="set-proapp-card-sales_assistant"]'));
+  assert(await pCur.$eval('[data-testid="set-proapp-card-crm_minutes"]', x => x.innerText.includes('渠道运行中') && x.innerText.includes('https://apps.reai.chat')));
+  assert(!(await pCur.evaluate(() => document.body.innerText.includes('模拟') || document.body.innerText.includes('演示'))));
   await pCur.close();
 
   assert.equal(errors.length, 0, errors.join(','));
   assert.equal(net.length, 0, net.join(','));
-  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'no-overflow'] }, null, 2));
+  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'pro-agent-apps', 'no-overflow'] }, null, 2));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1) });

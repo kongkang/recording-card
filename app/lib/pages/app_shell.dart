@@ -1898,6 +1898,7 @@ class _NarrowLayout extends StatelessWidget {
                 RootTab.timeline => TimelinePage(
                   recordingStatus: recordingStatus,
                   device: device,
+                  modelGateway: modelGateway,
                 ),
                 RootTab.setting => SettingPage(
                   device: device,
@@ -2125,6 +2126,7 @@ class _WideLayout extends StatelessWidget {
                       asLeftPane: true,
                       recordingStatus: recordingStatus,
                       device: device,
+                      modelGateway: modelGateway,
                     ),
                     RootTab.setting => SettingPage(
                       device: device,

@@ -17,6 +17,7 @@ import '../core/models/segment_view.dart';
 import '../core/models/summary.dart';
 import '../core/store/app_store.dart';
 import '../core/theme/tokens.dart';
+import '../services/agent_apps/agent_app_store.dart';
 import '../services/recordings/cleaned_dialogue.dart';
 import '../services/transcribe/utterance_builder.dart';
 import '../widgets/photo_preview_sheet.dart';
@@ -389,6 +390,20 @@ class _DetailPageState extends State<DetailPage> {
     final hasAnyTurns = header.hasAnyTurns;
     final hasMarkedSpeaker = header.hasMarkedSpeaker;
     final entries = _ensureEntries(store, e, refs, view, sibling);
+    final pendingSeekSec = store.consumePendingDetailSeekSec(e.id);
+    if (pendingSeekSec != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_tab != 'raw') {
+          setState(() => _tab = 'raw');
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _seekRawAudio(pendingSeekSec * 1000);
+          });
+        } else {
+          _seekRawAudio(pendingSeekSec * 1000);
+        }
+      });
+    }
 
     return ColoredBox(
       color: c.bg,
@@ -659,6 +674,61 @@ class _DetailPageState extends State<DetailPage> {
                 ],
               ],
             ),
+          ),
+          ListenableBuilder(
+            listenable: AgentAppStore.instance,
+            builder: (context, _) {
+              final pkgStore = AgentAppStore.instance;
+              final activePkgs = pkgStore.installedPackages
+                  .where((p) => pkgStore.stateFor(p.id).isActive)
+                  .toList();
+              if (activePkgs.isEmpty) return const SizedBox.shrink();
+              final primary = activePkgs.first;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+                child: InkWell(
+                  key: const Key('detail-proapp-link'),
+                  borderRadius: BorderRadius.circular(11),
+                  onTap: () {
+                    store.go(RootTab.timeline);
+                    store.selectAgentApp(primary.id);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF5FF),
+                      borderRadius: BorderRadius.circular(11),
+                      border: Border.all(color: const Color(0xFFC2DBFF)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '✦ 已接入「${primary.manifest.name}」',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F4C81),
+                            ),
+                          ),
+                        ),
+                        const Text(
+                          '打开应用 ›',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF0F4C81),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
           if (s.styleId != RCUIStyleId.warmPaper)
             StyledDetailTabBar(

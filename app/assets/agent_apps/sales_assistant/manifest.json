@@ -1,0 +1,45 @@
+{
+  "id": "sales_assistant",
+  "packageId": "com.reai.app.sales-assistant",
+  "name": "销售助手",
+  "tabName": "销售助手",
+  "version": "1.0.0",
+  "author": "ReAI 官方应用实验室",
+  "verified": true,
+  "tagline": "面向销售跟单：自动提取待办与时间戳、客户文件夹归类、周日历排期与原音秒级回听。",
+  "dataChannel": {
+    "scope": "all_valid",
+    "dispatchIntervalMinutes": 0,
+    "fields": ["transcript", "segments", "speakers", "audioRef"]
+  },
+  "cloud": {
+    "mode": "host_gateway",
+    "ingestUrl": "",
+    "extractionPrompt": "你是专业销售助手。请基于宿主数据渠道推送的真实录音转写分段（segments），提取需要销售人员后续跟进的明确行动待办，并识别原文明确提及的客户名称（原文未提及则 clientName 必须为空字符串 \"\"，严禁编造）。每条待办必须尽量锚定最相关的 recordingId、该段最贴近的起始秒数 second（整数秒）与原文摘录 excerpt。请严格只输出纯 JSON（不要输出解释或 Markdown 包裹以外的多余字段）：{\"tasks\":[{\"id\":\"唯一短ID\",\"title\":\"可执行的销售跟进待办\",\"recordingId\":\"录音ID\",\"second\":0,\"excerpt\":\"对应原话\",\"clientName\":\"\"}]}"
+  },
+  "uiEntry": "ui/index.html",
+  "uiBundle": "ui/index.html（离线沙箱 H5 · 跟随宿主主题）",
+  "bridgePermissions": [
+    "rc:ready",
+    "rc:openRecording",
+    "rc:playAudio",
+    "rc:copyText",
+    "rc:shareText",
+    "rc:saveState",
+    "rc:saveUserConfig",
+    "rc:requestExtract",
+    "rc:toast",
+    "rc:openDrawer",
+    "rc:closeDrawer"
+  ],
+  "userConfigSchema": [
+    {
+      "key": "todoPrompt",
+      "label": "待办提取提示词",
+      "hint": "设置从后续录音提取销售待办时重点关注的行动和表达方式",
+      "defaultValue": "从会议录音中提取需要销售跟进的明确行动。每项写成一句可执行的待办，保留来源录音和时间点。",
+      "multiline": true,
+      "maxLength": 2000
+    }
+  ]
+}
