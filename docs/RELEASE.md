@@ -13,7 +13,7 @@
 | TestFlight 公开邀请链接 | https://testflight.apple.com/join/fMWkZSv5 （`publicLinkId`: `fMWkZSv5`） |
 | Android applicationId / namespace | `com.reai.recordingcard` |
 | 显示名 | 录音卡 |
-| 版本 | pubspec `version: 1.0.1+2026120501` → iOS `1.0.1 (2026120501)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.1` / versionCode `2026120501`（当前 Android 分发包：`1.0.1 (2026120501)` · TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
+| 版本 | pubspec `version: 1.0.1+2026120702` → iOS `1.0.1 (2026120702)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.1` / versionCode `2026120702`（当前 Android 分发包：`1.0.1 (2026120702)` · TestFlight 内部测试：`1.0.1 (2026120702)` · TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
 | 隐私政策 / 技术支持网页 | 隐私政策 `https://ai-card.app.reai.com/privacy.html` · 技术支持 `https://ai-card.app.reai.com/support.html` |
 | 最低系统 | iOS 15.0、Android 7.0（minSdk 24） |
 | 目标系统 | Android targetSdk 36（Play 新应用要求 ≥ 35） |
@@ -97,6 +97,7 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 
 #### Android 官网分发记录
 
+- **`1.0.1 (2026120702)`**（`2026-12-07`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120702.apk`，新增解耦专业应用（Agent-App）扩展平台与「销售助手」官方应用包（待办/客户/日历/秒级回听 + 宿主级原生 Drawer）、优化二级页返回滚动位置保持及时间轴首屏结论卡片，并同步更新官网更新日志。
 - **`1.0.1 (2026120501)`**（`2026-12-05`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120501.apk`，修复长语音与大文件转录中途中断/超时、锁屏与后台批处理被释放、Android 系统语音识别长段截断等问题，同步上线官网更新日志。
 - **`1.0.0 (2026120201)`**（`2026-12-02`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120201.apk`，首发公测 APK，启用 RECPOINT 停录后的蓝牙下载并开放双端分发入口。
 
@@ -155,8 +156,9 @@ App Store Connect 需要填：
 | `Recording Card Internal Testing` | 内部测试组 | `df549b4d-656d-4374-9433-7224b64271db` | `hasAccessToAllBuilds: true` |
 | `Recording Card External Testing` | 外部测试组 | `4fc99575-cdf1-4295-9535-0ba901375c32` | `publicLinkEnabled: true`，`publicLinkId: fMWkZSv5`，`publicLinkLimitEnabled: false`（未设额外上限，受 TestFlight 单 App 10,000 人总上限约束） |
 
-#### 当前已过审外部测试构建（截至 2026-12-01）
+#### 当前测试构建记录
 
+- **`1.0.1 (2026120702)`**：Build ID `b4265897-9001-46de-9dc6-c529dfd5424d`，上传日期 `2026-12-07`，有效期至 `2027-03-07`，`processingState: VALID`，内部测试 `IN_BETA_TESTING`（`autoNotifyEnabled=true`），已写入 `zh-Hans` `whatsNew`（专业应用扩展平台、「销售助手」、宿主级原生 Drawer、二级页滚动保留与设置优化）并加入外部测试组（`READY_FOR_BETA_SUBMISSION`，同版本下前序 `2026120601` 正处于 `WAITING_FOR_REVIEW` 队列），出口合规 `usesNonExemptEncryption=false`。
 - **`1.0.0 (2026120101)`**：Build ID `31e58f83-0b80-4994-9280-661815929855`，上传日期 `2026-12-01`，有效期至 `2027-02-28`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明点一机 V1 按键行为设置写入设备并持久保存、断连或手机不在身边也能本地起停录音并在重连后自动同步，以及修复设备端已执行录音开关时 App 重复翻转录音），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112902)`**：Build ID `3b1a0b3c-3cb1-4927-b289-b8342d5e33b9`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明修复点一机 V1 历史断连事件引发的第 2/3 次反复重连、连拍断连与切换环境重连卡死、拍照 180° 倒置自动摆正以及最新第三方硬件适配），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112901)`**：Build ID `4da25a56-5928-49ba-b350-946c18e9e873`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明新增公模 `0xAE20` 录音卡 / Hey Pocket AI Beta / Limitless Pendant Beta 三类第三方蓝牙硬件接入与纯 Rust MP3/Raw Opus 解码及讯飞 A1 防撞、点一机拍照相册自动保存与 iCloud 可选备份及 BLE 断连重连稳定性修复），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
