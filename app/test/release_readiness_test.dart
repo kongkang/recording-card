@@ -435,17 +435,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(agentConfig.developerMode, isTrue);
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('set-data-management')),
-      -250,
-      scrollable: find.byType(Scrollable).first,
+    final devFinder = find.byKey(const Key('set-developer'));
+    expect(devFinder, findsOneWidget);
+    expect(
+      tester.getTopLeft(devFinder).dy,
+      greaterThan(
+        tester.getTopLeft(find.byKey(const Key('setting-version'))).dy,
+      ),
     );
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('set-developer')),
-      -250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.byKey(const Key('set-developer')), findsOneWidget);
+    expect(tester.getBottomLeft(devFinder).dy, lessThanOrEqualTo(844));
   });
 
   testWidgets('设置 → 数据管理 → 清空本机全部数据：清理录音/健康/记忆并保留模型目录', (tester) async {

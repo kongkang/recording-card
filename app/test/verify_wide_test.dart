@@ -151,6 +151,8 @@ void main() {
     final exported = h.store.exportState();
     final restored = AppStore(events: seedEvents, loadPersistedState: false)
       ..restoreState(exported);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
     await pumpShell(tester, size: _wide, store: restored);
 
     // 右栏恢复到详情页，栈单层无面板返回
