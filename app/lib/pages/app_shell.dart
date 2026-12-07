@@ -285,6 +285,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   bool _askedPhotoPermThisSession = false;
   late RootTab _lastRootTab = widget.store.rootTab;
   bool _ownsBleReconnectSyncCb = false;
+  final _primaryScrollProxy = _DelegatingPrimaryScrollController();
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -1006,6 +1007,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (widget.agentChat == null) _agentChat.dispose();
     if (_ownsMediaBackup) _mediaBackup.dispose();
     if (widget.agentConfig == null) _agentConfig.dispose();
+    _primaryScrollProxy.dispose();
     super.dispose();
   }
 
@@ -1031,52 +1033,60 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     SystemNavigator.pop();
                   }
                 },
-                child: Scaffold(
-                  backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-                  body: Stack(
-                    children: [
-                      if (wide)
-                        _WideLayout(
-                          device: _device,
-                          recordingStatus: _recording,
-                          modelManager: widget.modelManager,
-                          modelGateway: widget.modelGateway,
-                          settings: widget.settings,
-                          agentConfig: _agentConfig,
-                          authService: widget.authService,
-                          photoLibrary: _photoLib,
-                          mediaBackup: _mediaBackup,
-                          healthSignals: widget.healthSignals,
-                          getNoteStore: widget.getNoteStore,
-                          externalDataHub: widget.externalDataHub,
-                          uiStyle: widget.uiStyle,
-                          membership: widget.membership,
-                          onOpenOs1: () => _agentChat.open(),
-                          supportsDynamicIsland: _resolvedSupportsDynamicIsland,
-                          crashStore: widget.crashStore,
-                          onClearAllLocalData: _clearAllLocalData,
-                        )
-                      else
-                        _NarrowLayout(
-                          device: _device,
-                          recordingStatus: _recording,
-                          modelManager: widget.modelManager,
-                          modelGateway: widget.modelGateway,
-                          settings: widget.settings,
-                          agentConfig: _agentConfig,
-                          authService: widget.authService,
-                          photoLibrary: _photoLib,
-                          mediaBackup: _mediaBackup,
-                          healthSignals: widget.healthSignals,
-                          getNoteStore: widget.getNoteStore,
-                          externalDataHub: widget.externalDataHub,
-                          uiStyle: widget.uiStyle,
-                          membership: widget.membership,
-                          onOpenOs1: () => _agentChat.open(),
-                          supportsDynamicIsland: _resolvedSupportsDynamicIsland,
-                          crashStore: widget.crashStore,
-                          onClearAllLocalData: _clearAllLocalData,
-                        ),
+                child: PrimaryScrollController(
+                  controller: _primaryScrollProxy,
+                  scrollDirection: Axis.vertical,
+                  automaticallyInheritForPlatforms: const <TargetPlatform>{},
+                  child: Scaffold(
+                    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                    body: Stack(
+                      children: [
+                        if (wide)
+                          _WideLayout(
+                            device: _device,
+                            recordingStatus: _recording,
+                            modelManager: widget.modelManager,
+                            modelGateway: widget.modelGateway,
+                            settings: widget.settings,
+                            agentConfig: _agentConfig,
+                            authService: widget.authService,
+                            photoLibrary: _photoLib,
+                            mediaBackup: _mediaBackup,
+                            healthSignals: widget.healthSignals,
+                            getNoteStore: widget.getNoteStore,
+                            externalDataHub: widget.externalDataHub,
+                            uiStyle: widget.uiStyle,
+                            membership: widget.membership,
+                            primaryScrollProxy: _primaryScrollProxy,
+                            onOpenOs1: () => _agentChat.open(),
+                            supportsDynamicIsland:
+                                _resolvedSupportsDynamicIsland,
+                            crashStore: widget.crashStore,
+                            onClearAllLocalData: _clearAllLocalData,
+                          )
+                        else
+                          _NarrowLayout(
+                            device: _device,
+                            recordingStatus: _recording,
+                            modelManager: widget.modelManager,
+                            modelGateway: widget.modelGateway,
+                            settings: widget.settings,
+                            agentConfig: _agentConfig,
+                            authService: widget.authService,
+                            photoLibrary: _photoLib,
+                            mediaBackup: _mediaBackup,
+                            healthSignals: widget.healthSignals,
+                            getNoteStore: widget.getNoteStore,
+                            externalDataHub: widget.externalDataHub,
+                            uiStyle: widget.uiStyle,
+                            membership: widget.membership,
+                            primaryScrollProxy: _primaryScrollProxy,
+                            onOpenOs1: () => _agentChat.open(),
+                            supportsDynamicIsland:
+                                _resolvedSupportsDynamicIsland,
+                            crashStore: widget.crashStore,
+                            onClearAllLocalData: _clearAllLocalData,
+                          ),
                       ListenableBuilder(
                         listenable: _hwAgent,
                         builder: (context, _) {
@@ -1351,6 +1361,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       Os1AiSpaceOverlay(controller: _agentChat),
                     ],
                   ),
+                  ),
                 ),
               );
             },
@@ -1361,23 +1372,119 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 }
 
-/// 仅让当前可见的唯一主页面继承 Scaffold 的 PrimaryScrollController：
-/// 避免 Offstage / 双栏同时挂载多个可滚动视图时 positions.length > 1，
-/// 确保 iOS 点击状态栏（以及顶部标题区）回顶始终命中当前页。
-Widget _withPrimaryScroll(
-  ScrollController? controller, {
-  required bool active,
-  required Widget child,
-}) {
-  if (active && controller != null) {
+/// 代理主滚动控制器：外层 Scaffold（状态栏点按与顶栏回顶）读取该代理，
+/// 每个可见主页面 / 子页面各自持有独立的真实 ScrollController 并在激活时绑定。
+/// 这样压入/弹出子页面时各页面 Scrollable 不会切换 controller，也不会销毁 ScrollPosition，
+/// 返回上一页时即可完整保留原来的滚动位置。
+class _DelegatingPrimaryScrollController extends ScrollController {
+  ScrollController? _delegate;
+
+  void bind(ScrollController controller) {
+    _delegate = controller;
+  }
+
+  void unbind(ScrollController controller) {
+    if (identical(_delegate, controller)) {
+      _delegate = null;
+    }
+  }
+
+  @override
+  bool get hasClients => _delegate?.hasClients ?? false;
+
+  @override
+  Iterable<ScrollPosition> get positions =>
+      _delegate?.positions ?? const <ScrollPosition>[];
+
+  @override
+  ScrollPosition get position => _delegate!.position;
+
+  @override
+  Future<void> animateTo(
+    double offset, {
+    required Duration duration,
+    required Curve curve,
+  }) {
+    final target = _delegate;
+    if (target == null || target.positions.length != 1) {
+      return Future<void>.value();
+    }
+    return target.animateTo(offset, duration: duration, curve: curve);
+  }
+
+  @override
+  void jumpTo(double value) {
+    final target = _delegate;
+    if (target == null || target.positions.length != 1) return;
+    target.jumpTo(value);
+  }
+
+  @override
+  void dispose() {
+    _delegate = null;
+    super.dispose();
+  }
+}
+
+/// 为每个页面提供生命周期稳定的独立 PrimaryScrollController，
+/// 并仅在 [active] 为 true 时将该控制器绑定到外层 [_DelegatingPrimaryScrollController]。
+class _PagePrimaryScrollScope extends StatefulWidget {
+  const _PagePrimaryScrollScope({
+    super.key,
+    required this.proxy,
+    required this.active,
+    required this.child,
+  });
+
+  final _DelegatingPrimaryScrollController? proxy;
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_PagePrimaryScrollScope> createState() =>
+      _PagePrimaryScrollScopeState();
+}
+
+class _PagePrimaryScrollScopeState extends State<_PagePrimaryScrollScope> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.active) {
+      widget.proxy?.bind(_controller);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _PagePrimaryScrollScope oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.proxy, widget.proxy)) {
+      oldWidget.proxy?.unbind(_controller);
+    }
+    if (widget.active) {
+      widget.proxy?.bind(_controller);
+    } else if (oldWidget.active) {
+      widget.proxy?.unbind(_controller);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.proxy?.unbind(_controller);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return PrimaryScrollController(
-      controller: controller,
+      controller: _controller,
       scrollDirection: Axis.vertical,
       automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
-      child: child,
+      child: widget.child,
     );
   }
-  return PrimaryScrollController.none(child: child);
 }
 
 void _scrollActiveToTop(BuildContext context) {
@@ -1665,10 +1772,12 @@ class _BottomNav extends StatelessWidget {
   }
 }
 
-/// 栈顶页面部件；面板内返回按钮仅宽屏双栏使用（窄屏走顶栏面包屑）
-Widget _stackTopPage(
-  AppStore store, {
-  required bool wide,
+/// 宽屏右栏栈内条目对应的页面部件；支持显式传入上一层 [prev] 以决定面板内返回按钮。
+Widget _wideSubPage(
+  AppStore store,
+  RouteEntry top, {
+  RouteEntry? prev,
+  required bool showPaneBack,
   required AgentConfigStore agentConfig,
   DeviceStore? device,
   ModelManagerController? modelManager,
@@ -1682,23 +1791,20 @@ Widget _stackTopPage(
   MembershipStore? membership,
   Future<void> Function()? onClearAllLocalData,
 }) {
-  final top = store.stackTop;
-  if (top == null) return const SizedBox.shrink();
   if (top.type == 'sum') {
     return SummaryResultPage(
       summaryId: top.id,
-      showPaneBack: wide && store.showPaneBackSum,
+      showPaneBack: showPaneBack && top.type == 'sum',
       onCancelGeneration: () => store.cancelGeneratingSummary(top.id),
     );
   }
   if (top.type == 'unc') {
     return UnclassifiedPhotosPage(
       dayOffset: int.tryParse(top.id) ?? 0,
-      showPaneBack: wide && store.showPaneBackUnc,
+      showPaneBack: showPaneBack && top.type == 'unc',
     );
   }
   if (top.type == 'setsub') {
-    final prev = store.stackPrev;
     final backLabel = prev?.type == 'setsub'
         ? '返回${AppStore.settingSubBackLabel(prev!.id)}'
         : '返回 Setting';
@@ -1716,14 +1822,14 @@ Widget _stackTopPage(
       uiStyle: uiStyle,
       membership: membership,
       onClearAllLocalData: onClearAllLocalData,
-      showPaneBack: wide && store.showPaneBackSetSub,
+      showPaneBack: showPaneBack && top.type == 'setsub',
       backLabel: backLabel,
     );
   }
   return DetailPage(
     eventId: top.id,
-    showPaneBack: wide && store.showPaneBackDetail,
-    backLabel: '返回${AppStore.pageLabels[store.stackPrev?.type] ?? ''}',
+    showPaneBack: showPaneBack && top.type == 'detail',
+    backLabel: '返回${AppStore.pageLabels[prev?.type] ?? ''}',
   );
 }
 
@@ -1743,6 +1849,7 @@ class _NarrowLayout extends StatelessWidget {
     this.externalDataHub,
     this.uiStyle,
     this.membership,
+    this.primaryScrollProxy,
     required this.onOpenOs1,
     this.supportsDynamicIsland = false,
     this.crashStore,
@@ -1762,6 +1869,7 @@ class _NarrowLayout extends StatelessWidget {
   final ExternalDataHubStore? externalDataHub;
   final UIStyleStore? uiStyle;
   final MembershipStore? membership;
+  final _DelegatingPrimaryScrollController? primaryScrollProxy;
   final VoidCallback onOpenOs1;
   final bool supportsDynamicIsland;
   final KeyValueStore? crashStore;
@@ -1773,16 +1881,16 @@ class _NarrowLayout extends StatelessWidget {
     final s = context.rcStyle;
     final floatingDock = isFloatingDockStyle(s.styleId);
     final sub = store.subStack.isNotEmpty;
-    final primaryScroll = PrimaryScrollController.maybeOf(context);
     // 真机安全区：刘海并入顶栏背景，home indicator 并入底栏背景
     // （widget 测试里 padding 为 0，高度与原型/断言一致）
     final insets = MediaQuery.paddingOf(context);
     final navigatorWidget = Navigator(
       pages: [
         MaterialPage(
+          key: const ValueKey('root-page'),
           // 覆盖路由包 Offstage：与旧内联渲染语义一致（被盖页不进 hit test/find）
-          child: _withPrimaryScroll(
-            primaryScroll,
+          child: _PagePrimaryScrollScope(
+            proxy: primaryScrollProxy,
             active: store.subStack.isEmpty,
             child: Offstage(
               offstage: store.subStack.isNotEmpty,
@@ -1816,8 +1924,8 @@ class _NarrowLayout extends StatelessWidget {
         for (final e in store.subStack)
           MaterialPage(
             key: ValueKey('sub-${e.type}-${e.id}'),
-            child: _withPrimaryScroll(
-              primaryScroll,
+            child: _PagePrimaryScrollScope(
+              proxy: primaryScrollProxy,
               active: e == store.subStack.last,
               child: Offstage(
                 offstage: e != store.subStack.last,
@@ -1895,7 +2003,7 @@ class _NarrowLayout extends StatelessWidget {
     );
   }
 
-  /// 栈内条目对应的页面（Navigator 页面渲染用；宽屏右栏仍走 _stackTopPage）
+  /// 栈内条目对应的页面（Navigator 页面渲染用；宽屏右栏走 _wideSubPage）
   static Widget _subPage(
     AppStore store,
     RouteEntry e,
@@ -1962,6 +2070,7 @@ class _WideLayout extends StatelessWidget {
     this.externalDataHub,
     this.uiStyle,
     this.membership,
+    this.primaryScrollProxy,
     required this.onOpenOs1,
     this.supportsDynamicIsland = false,
     this.crashStore,
@@ -1981,6 +2090,7 @@ class _WideLayout extends StatelessWidget {
   final ExternalDataHubStore? externalDataHub;
   final UIStyleStore? uiStyle;
   final MembershipStore? membership;
+  final _DelegatingPrimaryScrollController? primaryScrollProxy;
   final VoidCallback onOpenOs1;
   final bool supportsDynamicIsland;
   final KeyValueStore? crashStore;
@@ -1991,7 +2101,6 @@ class _WideLayout extends StatelessWidget {
     final c = context.rc;
     final store = StoreScope.of(context);
     final sub = store.subStack.isNotEmpty;
-    final primaryScroll = PrimaryScrollController.maybeOf(context);
     // iPad / Android 15+ edge-to-edge 安全区：顶部状态栏并入顶栏，底部手势条并入底栏
     final insets = MediaQuery.paddingOf(context);
     return Column(
@@ -2008,8 +2117,8 @@ class _WideLayout extends StatelessWidget {
             children: [
               SizedBox(
                 width: 380,
-                child: _withPrimaryScroll(
-                  primaryScroll,
+                child: _PagePrimaryScrollScope(
+                  proxy: primaryScrollProxy,
                   active: !sub,
                   child: switch (store.rootTab) {
                     RootTab.timeline => TimelinePage(
@@ -2040,31 +2149,45 @@ class _WideLayout extends StatelessWidget {
               ),
               Container(width: 1, color: c.sep),
               Expanded(
-                child: _withPrimaryScroll(
-                  primaryScroll,
-                  active: sub,
-                  child: sub
-                      ? Material(
-                          color: c.bg,
-                          child: _stackTopPage(
-                            store,
-                            wide: true,
-                            agentConfig: agentConfig,
-                            device: device,
-                            modelManager: modelManager,
-                            modelGateway: modelGateway,
-                            authService: authService,
-                            healthSignals: healthSignals,
-                            mediaBackup: mediaBackup,
-                            getNoteStore: getNoteStore,
-                            externalDataHub: externalDataHub,
-                            uiStyle: uiStyle,
-                            membership: membership,
-                            onClearAllLocalData: onClearAllLocalData,
-                          ),
-                        )
-                      : const _EmptyPane(),
-                ),
+                child: sub
+                    ? Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          for (var i = 0; i < store.subStack.length; i++)
+                            _PagePrimaryScrollScope(
+                              key: ValueKey(
+                                'wide-sub-${store.subStack[i].type}-${store.subStack[i].id}',
+                              ),
+                              proxy: primaryScrollProxy,
+                              active: i == store.subStack.length - 1,
+                              child: Offstage(
+                                offstage: i != store.subStack.length - 1,
+                                child: Material(
+                                  color: c.bg,
+                                  child: _wideSubPage(
+                                    store,
+                                    store.subStack[i],
+                                    prev: i > 0 ? store.subStack[i - 1] : null,
+                                    showPaneBack: i > 0,
+                                    agentConfig: agentConfig,
+                                    device: device,
+                                    modelManager: modelManager,
+                                    modelGateway: modelGateway,
+                                    authService: authService,
+                                    healthSignals: healthSignals,
+                                    mediaBackup: mediaBackup,
+                                    getNoteStore: getNoteStore,
+                                    externalDataHub: externalDataHub,
+                                    uiStyle: uiStyle,
+                                    membership: membership,
+                                    onClearAllLocalData: onClearAllLocalData,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      )
+                    : const _EmptyPane(),
               ),
             ],
           ),

@@ -154,6 +154,7 @@ class _SettingPageState extends State<SettingPage> {
   CrashRecord? _lastCrash;
   int _versionTapCount = 0;
   DateTime? _lastVersionTapAt;
+  final GlobalKey _developerSectionKey = GlobalKey();
 
   /// 版本号只读一次（FutureBuilder 每帧重建不该重复走平台通道）。
   ///
@@ -384,9 +385,25 @@ class _SettingPageState extends State<SettingPage> {
       _versionTapCount = 0;
       final next = !_agent.developerMode;
       unawaited(_agent.setDeveloperMode(next));
+      if (next) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          final devCtx = _developerSectionKey.currentContext;
+          if (devCtx != null) {
+            unawaited(
+              Scrollable.ensureVisible(
+                devCtx,
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                alignment: 0.85,
+              ),
+            );
+          }
+        });
+      }
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(
-          content: Text(next ? '已开启开发者模式' : '已关闭开发者模式'),
+          content: Text(next ? '已开启开发者模式，可在底部进入「开发者设置」' : '已关闭开发者模式'),
           duration: const Duration(seconds: 2),
         ),
       );
@@ -672,17 +689,6 @@ class _SettingPageState extends State<SettingPage> {
                   valueKey: const Key('sv-memory'),
                   onTap: () => _openSub(context, 'mem'),
                 ),
-                if (_agent.developerMode) ...<Widget>[
-                  const _RowDivider(),
-                  _navRow(
-                    context,
-                    keyName: 'set-developer',
-                    label: '开发者设置',
-                    value: _agent.developerCleanSummary,
-                    valueKey: const Key('sv-developer'),
-                    onTap: () => _openSub(context, 'dev'),
-                  ),
-                ],
                 if (widget.supportsDynamicIsland) ...<Widget>[
                   const _RowDivider(),
                   _navRow(
@@ -809,6 +815,26 @@ class _SettingPageState extends State<SettingPage> {
               lastCrash: _lastCrash,
               onClearCrash: _clearCrashRecord,
             ),
+            if (_agent.developerMode)
+              Column(
+                key: _developerSectionKey,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const _GroupTitle(text: '开发者'),
+                  _GroupCard(
+                    children: <Widget>[
+                      _navRow(
+                        context,
+                        keyName: 'set-developer',
+                        label: '开发者设置',
+                        value: _agent.developerCleanSummary,
+                        valueKey: const Key('sv-developer'),
+                        onTap: () => _openSub(context, 'dev'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
           ],
         ),
       ),
