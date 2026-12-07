@@ -40,6 +40,8 @@ import '../../services/watch/watch_hardware_service.dart';
 import '../../widgets/rc_switch.dart';
 import '../../widgets/store_scope.dart';
 import 'account_data_actions.dart';
+import 'agent_apps_body.dart';
+import '../../services/agent_apps/agent_app_store.dart';
 import 'developer_schedule_section.dart';
 import 'dyj_hfp_call_test_section.dart';
 import 'external_data_hub_body.dart';
@@ -110,6 +112,7 @@ class SettingSubPage extends StatelessWidget {
       'cloud' => '云端模型设置',
       'prompts' => '预设风格与提示词',
       'voiceprint' => '声纹识别',
+      'proapps' => '专业应用管理',
       'ext' => '扩展能力（Skills · Tools · MCP）',
       'mem' => '本机记忆检索',
       'island' => '灵动岛与操作按钮',
@@ -291,6 +294,10 @@ class SettingSubPage extends StatelessWidget {
                     ),
                     'prompts' => _AgentPromptsBody(config: agentConfig),
                     'voiceprint' => _VoiceprintBody(controller: modelManager),
+                    'proapps' => AgentAppsSettingsBody(
+                      pkgStore: AgentAppStore.instance,
+                      appStore: appStore,
+                    ),
                     'ext' => _AgentExtensionsBody(config: agentConfig),
                     'mem' => _memorySearchBody(context),
                     'island' => _DynamicIslandBody(config: agentConfig),

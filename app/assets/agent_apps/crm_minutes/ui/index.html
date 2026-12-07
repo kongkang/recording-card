@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none';">
+  <title>客户沟通与会议纪要</title>
+  <style>
+    :root{--bg:#FAFAF8;--card:#FFFFFF;--label:#1D1D1F;--ink:#3C3C43;--sec:#8A8A8E;--sep:#E4E4E0}
+    *{box-sizing:border-box}html,body{margin:0;padding:0;font-family:-apple-system,"SF Pro Text","PingFang SC",sans-serif;color:var(--label);background:var(--bg)}
+    button{font-family:inherit;cursor:pointer}
+    .wrap{padding:10px 16px calc(env(safe-area-inset-bottom) + 48px)}
+    .hd-row{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+    .top-h{font-size:15px;font-weight:700;margin:0}
+    .top-s{font-size:12px;color:var(--sec);margin-top:2px;line-height:1.4}
+    .btn-quiet{background:var(--card);color:var(--ink);border:1px solid var(--sep);border-radius:9px;padding:6px 11px;font-size:12px;font-weight:600;white-space:nowrap}
+    .btn-prim{background:var(--label);color:var(--card);border:0;border-radius:10px;padding:8px 13px;font-size:12.5px;font-weight:600}
+    .btn-ghost{background:var(--card);color:var(--label);border:1px solid var(--sep);border-radius:10px;padding:7px 11px;font-size:12px;font-weight:600}
+    .card{background:var(--card);border:1px solid var(--sep);border-radius:12px;padding:13px 14px}
+    .list{display:grid;gap:9px}
+    .ocard{width:100%;text-align:left;background:var(--card);border:1px solid var(--sep);border-radius:12px;padding:13px 14px}
+    .otit{font-size:14.5px;font-weight:700;color:var(--label)}
+    .ometa{font-size:11.5px;color:var(--sec);margin-top:4px}
+    .oprev{font-size:12.5px;color:var(--ink);margin-top:6px;line-height:1.5}
+    .sec{border-top:1px solid var(--sep);padding-top:10px;margin-top:10px}
+    .sec h4{margin:0 0 6px;font-size:12px;color:var(--sec)}
+    .evbtn{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;text-align:left;background:var(--bg);border:1px solid var(--sep);border-radius:10px;padding:9px 11px;margin-top:6px;font-size:12px;color:#0F4C81}
+    .empty{padding:24px 14px;border:1px dashed var(--sep);border-radius:12px;text-align:center;color:var(--sec);font-size:13px;line-height:1.6;background:var(--card)}
+  </style>
+</head>
+<body>
+  <div class="wrap" id="root"></div>
+  <script>
+    var APP_ID='crm_minutes';
+    var PAYLOAD={records:[],extractedData:{},localState:{},extracting:false,lastError:'',theme:null};
+    var SELECTED_ID=null;
+    function esc(s){return String(s||'').replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+    function send(type,extra){
+      var msg=Object.assign({type:type,appId:APP_ID},extra||{});
+      if(window.RCBridge&&typeof window.RCBridge.postMessage==='function'){window.RCBridge.postMessage(JSON.stringify(msg));return}
+      if(window.parent&&window.parent!==window)window.parent.postMessage(msg,'*');
+    }
+    function notifyHeight(){send('rc:resize',{height:Math.max(460,document.body?document.body.scrollHeight:460)})}
+    function applyTheme(t){
+      if(!t||typeof t!=='object')return;
+      var root=document.documentElement.style;
+      ['bg','card','label','ink','sec','sep'].forEach(function(k){if(t[k])root.setProperty('--'+k,t[k])});
+    }
+    window.__rcReceive=function(p){PAYLOAD=Object.assign({records:[],extractedData:{},localState:{}},p||{});applyTheme(PAYLOAD.theme);if(PAYLOAD.localState&&PAYLOAD.localState.selectedId)SELECTED_ID=PAYLOAD.localState.selectedId;render()};
+    window.addEventListener('message',function(ev){if(ev.data&&ev.data.type==='rc:init')window.__rcReceive(ev.data.payload)});
+    function getOutcomes(){
+      if(PAYLOAD.extractedData&&Array.isArray(PAYLOAD.extractedData.outcomes)&&PAYLOAD.extractedData.outcomes.length){return PAYLOAD.extractedData.outcomes}
+      return (PAYLOAD.records||[]).map(function(r){
+        return {
+          id:'rec-'+r.id,recordingId:r.id,title:r.title||'沟通记录',
+          participants:r.namedSpeakers||[],needs:r.brief?[r.brief]:[],decisions:r.conclusions||[],
+          evidence:(r.segments||[]).slice(0,2).map(function(sg){return {recordingId:r.id,second:sg.startSec||0,range:sg.clock||'',quote:sg.text||''}})
+        };
+      });
+    }
+    function openOc(id){SELECTED_ID=id;send('rc:saveState',{state:{selectedId:id}});render()}
+    function render(){
+      var root=document.getElementById('root');
+      var ocs=getOutcomes();
+      var oc=SELECTED_ID?ocs.find(function(x){return x.id===SELECTED_ID}):null;
+      if(oc){
+        var copyTxt='【'+oc.title+'】\n参会人：'+((oc.participants&&oc.participants.length)?oc.participants.join('、'):'未提及（已留空）')+'\n要点：'+(oc.needs||[]).join('；')+'\n结论：'+(oc.decisions||[]).join('；');
+        root.innerHTML='<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;margin-bottom:10px">'
+          +'<button type="button" class="btn-ghost" onclick="openOc(null)">‹ 返回</button>'
+          +'<button type="button" class="btn-prim" onclick="send(\'rc:copyText\',{text:'+JSON.stringify(copyTxt)+'})">一键复制</button></div>'
+          +'<h3 class="top-h">'+esc(oc.title)+'</h3>'
+          +'<div class="sec"><h4>参会人（有据才填）</h4><div style="font-size:12.5px">'+(oc.participants&&oc.participants.length?esc(oc.participants.join('、')):'未提及（已留空）')+'</div></div>'
+          +'<div class="sec"><h4>核心要点</h4><ul style="margin:0;padding-left:16px;font-size:12.5px;line-height:1.55">'+(oc.needs||[]).map(function(n){return '<li>'+esc(n)+'</li>'}).join('')+'</ul></div>'
+          +'<div class="sec"><h4>明确结论</h4><div style="font-size:12.5px">'+(oc.decisions&&oc.decisions.length?oc.decisions.map(function(d){return '<div>• '+esc(d)+'</div>'}).join(''):'暂无明确结论')+'</div></div>'
+          +'<div class="sec"><h4>原文溯源</h4>'+(oc.evidence||[]).map(function(ev){return '<button type="button" class="evbtn" onclick="send(\'rc:openRecording\',{recordingId:\''+esc(ev.recordingId||oc.recordingId)+'\',startSec:'+(ev.second||0)+'})"><span>'+esc(ev.range||'原文')+' · '+esc(ev.quote)+'</span><span>查看 ›</span></button>'}).join('')+'</div>'
+          +'</div>';
+        setTimeout(notifyHeight,20);return;
+      }
+      root.innerHTML='<div class="hd-row"><div><h3 class="top-h">客户沟通与会议纪要</h3><div class="top-s">已同步 '+PAYLOAD.records.length+' 条时间轴有效对话</div></div>'
+        +'<button type="button" class="btn-quiet" onclick="send(\'rc:requestExtract\',{force:true})">AI 提炼</button></div>'
+        +(PAYLOAD.lastError?'<div style="margin-bottom:10px;color:#B91C1C;font-size:12px">'+esc(PAYLOAD.lastError)+'</div>':'')
+        +'<div class="list">'+(ocs.length?ocs.map(function(o){
+          return '<button type="button" class="ocard" onclick="openOc(\''+esc(o.id)+'\')"><div class="otit">'+esc(o.title)+'</div>'
+            +'<div class="ometa">'+((o.participants&&o.participants.length)?esc(o.participants.join('、')):'未提及具体姓名')+'</div>'
+            +'<div class="oprev">'+esc((o.decisions&&o.decisions[0])||(o.needs&&o.needs[0])||'')+'</div></button>';
+        }).join(''):'<div class="empty">暂无有效录音，连接硬件或录制一段对话后将自动整理至此。</div>')+'</div>';
+      setTimeout(notifyHeight,20);
+    }
+    render();
+    send('rc:ready',{});
+  </script>
+</body>
+</html>

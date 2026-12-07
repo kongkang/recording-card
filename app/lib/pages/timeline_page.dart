@@ -13,7 +13,11 @@ import '../core/models/summary.dart';
 import '../core/store/app_store.dart';
 import '../core/store/device_store.dart';
 import '../core/theme/tokens.dart';
+import '../services/agent_apps/agent_app_store.dart';
 import '../services/audio/recording_status.dart';
+import '../services/net/model_gateway.dart';
+import '../widgets/agent_apps/agent_app_container.dart';
+import '../widgets/agent_apps/agent_app_store_sheet.dart';
 import '../widgets/photo_thumbnail.dart';
 import '../widgets/quota_soft_banner.dart';
 import '../widgets/recording_status_block.dart';
@@ -29,6 +33,9 @@ class TimelinePage extends StatefulWidget {
     this.asLeftPane = false,
     this.recordingStatus,
     this.device,
+    this.modelGateway,
+    this.agentAppStore,
+    this.agentAppWebViewBuilder,
   });
 
   /// 宽屏双栏时作为常显左栏
@@ -39,6 +46,15 @@ class TimelinePage extends StatefulWidget {
 
   /// 设备状态机：供非默认风格的实时示波/录控与打点直连
   final DeviceStore? device;
+
+  /// 云端模型网关：供 Agent-App 数据渠道按包声明提取结构化内容
+  final ModelGateway? modelGateway;
+
+  /// 可注入的 Agent-App 包仓库（默认使用全局单例）
+  final AgentAppStore? agentAppStore;
+
+  /// 可注入的沙箱 WebView 构造器（测试用）
+  final AgentAppWebViewBuilder? agentAppWebViewBuilder;
 
   @override
   State<TimelinePage> createState() => _TimelinePageState();
@@ -52,6 +68,47 @@ class _TimelinePageState extends State<TimelinePage> {
   String? _stickyTargetId;
   int _stickyCount = 0;
   bool _rangeCheckScheduled = false;
+  bool _appliedDefaultApp = false;
+
+  AgentAppStore get _pkgStore =>
+      widget.agentAppStore ?? AgentAppStore.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _pkgStore.addListener(_onPkgStoreChanged);
+    unawaited(_initPkgStore());
+  }
+
+  @override
+  void dispose() {
+    _pkgStore.removeListener(_onPkgStoreChanged);
+    super.dispose();
+  }
+
+  Future<void> _initPkgStore() async {
+    await _pkgStore.ensureLoaded();
+    if (!mounted || _appliedDefaultApp) return;
+    _appliedDefaultApp = true;
+    final defId = _pkgStore.defaultTimelineAppId;
+    if (defId != null && _pkgStore.isInstalled(defId)) {
+      final store = StoreScope.maybeOf(context);
+      if (store != null && store.activeAgentAppId == null && !store.selMode) {
+        store.selectAgentApp(defId);
+      }
+    }
+  }
+
+  void _onPkgStoreChanged() {
+    if (!mounted) return;
+    final store = StoreScope.maybeOf(context);
+    if (store != null &&
+        store.activeAgentAppId != null &&
+        !_pkgStore.isInstalled(store.activeAgentAppId!)) {
+      store.setFilter(FeedFilter.all);
+    }
+    setState(() {});
+  }
 
   GlobalKey _itemKeyFor(String id) =>
       _itemKeys.putIfAbsent(id, () => GlobalKey(debugLabel: 'range-item-$id'));
@@ -230,7 +287,7 @@ class _TimelinePageState extends State<TimelinePage> {
       builder: (context, _) {
         final c = context.rc;
         final styleId = context.rcStyle.styleId;
-        if (styleId != RCUIStyleId.warmPaper) {
+        if (styleId != RCUIStyleId.warmPaper && store.activeAgentAppId == null) {
           return StyledTimelineView(
             store: store,
             recordingStatus: recordingStatus,
@@ -238,6 +295,25 @@ class _TimelinePageState extends State<TimelinePage> {
             onRefresh: () => _handlePullRefresh(context, store),
             onOpenTrivialCluster: (t) =>
                 _showTrivialClusterSheet(context, store, t),
+          );
+        }
+        final activeAppId = store.activeAgentAppId;
+        if (activeAppId != null) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _TabsBar(store: store, pkgStore: _pkgStore),
+              Expanded(
+                child: AgentAppContainer(
+                  key: Key('tl-proapp-pane-$activeAppId'),
+                  appId: activeAppId,
+                  appStore: store,
+                  pkgStore: _pkgStore,
+                  modelGateway: widget.modelGateway,
+                  webViewBuilder: widget.agentAppWebViewBuilder,
+                ),
+              ),
+            ],
           );
         }
         final entries = store.feedEntries;
@@ -277,7 +353,7 @@ class _TimelinePageState extends State<TimelinePage> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _TabsBar(store: store),
+            _TabsBar(store: store, pkgStore: _pkgStore),
             if (store.selMode) _RangeBar(store: store),
             Expanded(
               child: Stack(
@@ -530,15 +606,16 @@ class _PendingAudioBannerHost extends StatelessWidget {
 }
 
 class _TabsBar extends StatelessWidget {
-  const _TabsBar({required this.store});
+  const _TabsBar({required this.store, required this.pkgStore});
   final AppStore store;
+  final AgentAppStore pkgStore;
 
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
     Widget tab(String label, FeedFilter f, String keyName) {
       final locked = store.tabsLocked && f != FeedFilter.event;
-      final on = store.filter == f;
+      final on = store.activeAgentAppId == null && store.filter == f;
       return TextButton(
         key: Key('tab-$keyName'),
         onPressed: locked ? null : () => store.setFilter(f),
@@ -559,6 +636,74 @@ class _TabsBar extends StatelessWidget {
       );
     }
 
+    Widget appTab(String appId, String label) {
+      final locked = store.tabsLocked;
+      final on = store.activeAgentAppId == appId;
+      return TextButton(
+        key: Key('tl-tab-app-$appId'),
+        onPressed: locked ? null : () => store.selectAgentApp(appId),
+        style: TextButton.styleFrom(
+          foregroundColor: on ? c.label : c.sec,
+          disabledForegroundColor: c.ax,
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      );
+    }
+
+    final installed = pkgStore.installedPackages;
+    final tabsRow = Row(
+      children: [
+        tab('全部', FeedFilter.all, 'all'),
+        const SizedBox(width: 14),
+        tab('记录', FeedFilter.event, 'event'),
+        const SizedBox(width: 14),
+        tab('总结', FeedFilter.summary, 'summary'),
+        for (final pkg in installed) ...[
+          const SizedBox(width: 14),
+          appTab(pkg.id, pkg.manifest.tabName),
+        ],
+        const SizedBox(width: 10),
+        OutlinedButton(
+          key: const Key('tl-app-add'),
+          onPressed: store.tabsLocked
+              ? null
+              : () => showAgentAppStoreSheet(
+                  context,
+                  appStore: store,
+                  pkgStore: pkgStore,
+                ),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: c.label,
+            disabledForegroundColor: c.ax,
+            side: BorderSide(
+              color: store.tabsLocked ? c.ax : c.sep,
+            ),
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(
+              horizontal: 10,
+              vertical: 4,
+            ),
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            textStyle: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          child: const Text('+ 应用'),
+        ),
+      ],
+    );
+
     return Container(
       key: const Key('timeline-tabs-bar'),
       padding: const EdgeInsets.fromLTRB(22, 2, 22, 0),
@@ -568,16 +713,18 @@ class _TabsBar extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Row(
-              children: [
-                tab('全部', FeedFilter.all, 'all'),
-                const SizedBox(width: 18),
-                tab('记录', FeedFilter.event, 'event'),
-                const SizedBox(width: 18),
-                tab('总结', FeedFilter.summary, 'summary'),
-              ],
-            ),
+            child: installed.isEmpty
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: tabsRow,
+                  )
+                : SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: tabsRow,
+                  ),
           ),
+          const SizedBox(width: 8),
           // 原型 .btn-sum：透明底 + 深色描边胶囊
           OutlinedButton(
             key: const Key('summary-start'),

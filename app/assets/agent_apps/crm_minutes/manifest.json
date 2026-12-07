@@ -1,0 +1,35 @@
+{
+  "id": "crm_minutes",
+  "packageId": "com.reai.app.crm-minutes",
+  "name": "客户沟通与会议纪要",
+  "tabName": "客户纪要",
+  "version": "1.0.0",
+  "author": "ReAI 官方应用实验室",
+  "verified": true,
+  "tagline": "自动读取时间轴有效非媒体对话，生成结构化客户需求、明确决策、待办与原文溯源。",
+  "dataChannel": {
+    "scope": "all_valid",
+    "dispatchIntervalMinutes": 0,
+    "fields": ["transcript", "segments", "speakers"]
+  },
+  "cloud": {
+    "mode": "host_gateway",
+    "ingestUrl": "",
+    "extractionPrompt": "请基于真实录音转写片段提取结构化商务会议纪要。未提及明确客户姓名时 participants 保持空数组，严禁编造。严格输出 JSON：{\"outcomes\":[{\"id\":\"out-id\",\"recordingId\":\"录音ID\",\"title\":\"纪要标题\",\"participants\":[],\"needs\":[],\"decisions\":[],\"actions\":[{\"id\":\"a-id\",\"text\":\"\",\"owner\":\"\",\"due\":\"\"}],\"evidence\":[{\"recordingId\":\"\",\"second\":0,\"range\":\"\",\"quote\":\"\"}]}]}"
+  },
+  "uiEntry": "ui/index.html",
+  "uiBundle": "ui/index.html（离线沙箱 H5）",
+  "bridgePermissions": [
+    "rc:ready",
+    "rc:openRecording",
+    "rc:playAudio",
+    "rc:copyText",
+    "rc:shareText",
+    "rc:saveState",
+    "rc:requestExtract",
+    "rc:toast",
+    "rc:openDrawer",
+    "rc:closeDrawer"
+  ],
+  "userConfigSchema": []
+}

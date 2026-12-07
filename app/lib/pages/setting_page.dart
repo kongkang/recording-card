@@ -28,6 +28,7 @@ import '../core/store/membership_store.dart';
 import '../core/store/settings_store.dart';
 import '../core/store/ui_style_store.dart';
 import '../core/theme/tokens.dart';
+import '../services/agent_apps/agent_app_store.dart';
 import '../services/auth_service.dart';
 import '../services/external_data/external_data_hub_store.dart';
 import '../services/external_data/getnote_sync_store.dart';
@@ -670,6 +671,30 @@ class _SettingPageState extends State<SettingPage> {
                   value: voiceVal,
                   valueKey: const Key('sv-voiceprint'),
                   onTap: () => _openSub(context, 'voiceprint'),
+                ),
+                const _RowDivider(),
+                ListenableBuilder(
+                  listenable: AgentAppStore.instance,
+                  builder: (context, _) {
+                    final pkgStore = AgentAppStore.instance;
+                    final installed = pkgStore.installedPackages;
+                    final activeCount = installed
+                        .where((p) => pkgStore.stateFor(p.id).isActive)
+                        .length;
+                    final val = installed.isEmpty
+                        ? '可安装官方包'
+                        : (activeCount > 0
+                              ? '已启用 $activeCount 个包'
+                              : '已装 ${installed.length} 个 · 未启用');
+                    return _navRow(
+                      context,
+                      keyName: 'set-pro-apps',
+                      label: '专业应用管理',
+                      value: val,
+                      valueKey: const Key('sv-proapps'),
+                      onTap: () => _openSub(context, 'proapps'),
+                    );
+                  },
                 ),
                 const _RowDivider(),
                 _navRow(
