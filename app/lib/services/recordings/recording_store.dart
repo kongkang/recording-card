@@ -262,9 +262,32 @@ class RecordingStore {
     }
   }
 
+  /// 原生桥先原子改名，再把最终路径返回 Dart。恢复两步之间退出时留下的完整 APM。
+  Future<List<RecordingFile>> recoverPendingDownloads() async {
+    final all = await loadAll(refresh: true);
+    for (final file in all) {
+      if (file.stage == RecordingStage.ready ||
+          !file.deviceName.toLowerCase().endsWith('.apm') ||
+          (file.apmPath.isNotEmpty && await File(file.apmPath).exists())) {
+        continue;
+      }
+      final dir = await dirFor(file.deviceName);
+      final candidates = await dir
+          .list(followLinks: false)
+          .where((entry) => entry is File && entry.path.toLowerCase().endsWith('.apm'))
+          .cast<File>()
+          .toList();
+      if (candidates.length == 1 && await candidates.single.length() > 0) {
+        file.apmPath = candidates.single.path;
+        await save(file);
+      }
+    }
+    return all;
+  }
+
   /// 清理既无本地音频/转写内容、又不在当前录音卡文件列表里的历史残骸（如半截中断且卡上已删的空壳）。
   Future<int> pruneMissingGhosts(Set<String> deviceFileNames) async {
-    final all = await loadAll(refresh: true);
+    final all = await recoverPendingDownloads();
     var removed = 0;
     for (final file in all) {
       if (file.stage == RecordingStage.ready) continue;
@@ -280,6 +303,12 @@ class RecordingStore {
           file.wavPath!.isNotEmpty &&
           await File(file.wavPath!).exists();
       if (hasApm || hasWav) continue;
+      final dir = await dirFor(file.deviceName);
+      // 有未识别的音频或临时传输文件时保留现场，只回收确实为空的记录。
+      final hasOtherFiles = await dir
+          .list(followLinks: false)
+          .any((entry) => _dirBasename(entry.path) != 'meta.json');
+      if (hasOtherFiles) continue;
       await remove(file.deviceName);
       removed++;
     }

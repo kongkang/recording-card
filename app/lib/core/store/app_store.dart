@@ -1826,8 +1826,8 @@ class AppStore extends ChangeNotifier {
             ? localReport.failures.first
             : report.failures.first;
         syncError = '$totalFailed 条录音处理失败：$firstFailure';
-      } else if (report.pausedForLiveRecording) {
-        syncError = null;
+      } else if (report.pendingReason != null) {
+        syncError = report.pendingReason;
       }
       return syncError;
     } on Object catch (e) {
@@ -1848,7 +1848,7 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  /// 启动/切前台时继续处理本地未完成的录音（不访问设备）。
+  /// 启动、切前台或模型就绪时处理待办；断卡时只处理已在本机的音频。
   Future<void> processPendingRecordings() async {
     final pipeline = _pipeline;
     if (pipeline == null || pipeline.isBusy || _isActivelyRecording) return;
@@ -1886,12 +1886,16 @@ class AppStore extends ChangeNotifier {
 
       // 2) 没连卡时不要自动跑设备关联续跑：它需要读设备文件列表核对，
       // 跑起来只会把"暂缺音频"的条目全标成失败，白白刷出一堆红字。
-      if (!_deviceReady || _isActivelyRecording) return;
+      if (_isActivelyRecording) return;
       _status?.startSync(detail: '正在整理本地录音…');
       // 不设整批短时硬超时：底层下载带 75s 无进度看门狗，转码/VAD/切片均已按步拆块超时，
       // 避免长语音在 90s 时被假超时并把 pipeline.isBusy 长期锁死。
       touchedSyncBanner = true;
-      await pipeline.processPending(onProgress: _onPipelineProgress);
+      if (_deviceReady) {
+        await pipeline.processPending(onProgress: _onPipelineProgress);
+      } else {
+        await pipeline.transcribeLocalPendingOnly(onProgress: _onPipelineProgress);
+      }
       await pipeline.reconcileMultiTrack();
       await refreshFromStore();
       await syncPhotosAutomatically(recentOnly: false);

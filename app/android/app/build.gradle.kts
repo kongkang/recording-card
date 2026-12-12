@@ -156,6 +156,7 @@ val buildRustBridge = tasks.register<Exec>("buildRustBridge") {
     commandLine("bash", "build-android.sh")
     inputs.dir("../../rust/card_bridge/src")
     inputs.file("../../rust/card_bridge/Cargo.toml")
+    inputs.dir("../../rust/vendor/reai-card-sdk-0.0.9/src")
     inputs.file("../../rust/build-android.sh")
     outputs.dir("src/main/jniLibs")
     isIgnoreExitValue = false

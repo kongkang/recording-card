@@ -419,18 +419,11 @@ void main() {
         await tester.pump();
       }
       expect(v2Store.apFastSyncBusy, isFalse);
-      expect(v2Store.apFastSyncError, isNull);
-      expect(
-        v2Gw.callLog,
-        containsAllInOrder([
-          'ap.start',
-          'ap.files:192.168.4.1:80',
-          'ap.download:REC_01.APM',
-          'ap.stop',
-        ]),
-      );
+      expect(v2Store.apFastSyncError, contains('录音同步未就绪'));
+      expect(v2Gw.callLog, isNot(contains('ap.download:REC_01.APM')));
       expect(v2Gw.displayShowCalls, isNotEmpty);
-      expect(find.text('已同步'), findsOneWidget);
+      expect(find.text('待传 1 段'), findsOneWidget);
+      expect(find.text('录音同步未就绪，请稍后重试'), findsOneWidget);
 
       await tester.tap(find.byKey(const Key('card-v2-guard-row')));
       await tester.pump();

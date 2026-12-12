@@ -1557,7 +1557,7 @@
             <span data-i18n="heroPerk">早鸟福利：免费登记赠至少 1 个月会员 · 抽实体录音卡（价值 ¥1,000）</span>
           </div>
           <div class="hero-actions">
-            <a class="btn btn-ghost btn-lg" href="https://ai-card.app.reai.com/downloads/recording-card-2026120702.apk" data-i18n="androidDownload">下载 Android APK (v1.0.1)</a>
+            <a class="btn btn-ghost btn-lg" href="https://ai-card.app.reai.com/downloads/recording-card-2026121201.apk" data-i18n="androidDownload">下载 Android APK (v1.0.2)</a>
             <a class="btn btn-ghost btn-lg" href="https://testflight.apple.com/join/fMWkZSv5">iOS TestFlight</a>
             <a class="btn btn-lg" href="#waitlist" data-i18n="heroCtaPrimary">免费加入早鸟 →</a>
             <a class="btn btn-ghost btn-lg" href="#app" data-i18n="heroCtaSecondary">看 App 界面</a>
@@ -1943,9 +1943,21 @@
         <div class="cl-list">
           <article class="cl-card latest">
             <div class="cl-head">
+              <span class="cl-ver">Android v1.0.2 (2026121201)</span>
+              <span class="cl-date">2026-12-12</span>
+              <span class="cl-tag" data-i18n="clTagLatest">最新版本</span>
+            </div>
+            <h3 class="cl-title" data-i18n="cl102Title">ReAI-v2 录音取回与本地转写</h3>
+            <ul class="cl-items">
+              <li data-i18n="cl102Item1">修复旧固件的录音目录读取。使用主控 0.2.0 时，安卓会阻止可能提前删除原件的蓝牙取回，并在应用内提示。</li>
+              <li data-i18n="cl102Item2">取回中断后保留已接收的音频。模型就绪后，即使已断开录音卡，也可继续转写已完整保存在手机上的录音。</li>
+            </ul>
+          </article>
+
+          <article class="cl-card">
+            <div class="cl-head">
               <span class="cl-ver">v1.0.1 (2026120702)</span>
               <span class="cl-date">2026-12-07</span>
-              <span class="cl-tag" data-i18n="clTagLatest">最新版本</span>
             </div>
             <h3 class="cl-title" data-i18n="cl10102Title">专业应用（Agent-App）与「销售助手」上线</h3>
             <ul class="cl-items">
@@ -2108,6 +2120,6 @@
   </div>
 
   <script src="./assets/beta-signup.js?v=20261125a"></script>
-  <script src="./assets/app.js?v=20261207a"></script>
+  <script src="./assets/app.js?v=20261212a"></script>
 </body>
 </html>

@@ -4826,47 +4826,10 @@ class DeviceStore extends ChangeNotifier {
     final epoch = _epoch;
     try {
       final callback = onApFastSync;
-      if (callback != null) {
-        final err = await callback();
-        if (err != null && err.isNotEmpty) {
-          _apFastSyncError = err;
-        }
+      if (callback == null) {
+        _apFastSyncError = '录音同步未就绪，请稍后重试';
       } else {
-        final ap = await _gw.invokeBridgeCommand(
-          'ap.start',
-          const <String, dynamic>{},
-          const Duration(seconds: 20),
-        );
-        try {
-          final rawHost = (ap['ip'] as String?)?.trim();
-          final host =
-              (rawHost == null || rawHost.isEmpty) ? '192.168.4.1' : rawHost;
-          final list = await _gw.apFiles(host: host);
-          final tmp = await Directory.systemTemp.createTemp('rc_ap_');
-          try {
-            for (final f in list.where((x) => x.isAudioRecording)) {
-              await _gw.apDownload(
-                f.name,
-                tmp.path,
-                host: host,
-                expectedSize: f.size,
-                deleteAfterVerify: true,
-              );
-            }
-          } finally {
-            try {
-              await tmp.delete(recursive: true);
-            } on Object catch (_) {}
-          }
-        } finally {
-          try {
-            await _gw.invokeBridgeCommand(
-              'ap.stop',
-              const <String, dynamic>{},
-              const Duration(seconds: 10),
-            );
-          } on Object catch (_) {}
-        }
+        _apFastSyncError = await callback();
       }
     } on CardException catch (e) {
       _apFastSyncError = e.message;

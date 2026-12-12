@@ -1459,7 +1459,7 @@ async fn bootstrap_card_v2_ble_metadata_if_missing(device: &CardV2Device) {
     {
         return;
     }
-    let was_open = device.state().await.map(|s| s.wifi_open).unwrap_or(false);
+    let was_open = device.wifi_module_open().await.unwrap_or(false);
     let epoch_before_open = state().wifi_or_sd_epoch.load(Ordering::SeqCst);
     if !can_start_lazy_v2_bootstrap(&state().fg_ops_in_flight, is_realtime_active()) {
         return;
@@ -3185,7 +3185,7 @@ async fn record_action(active: &ActiveDevice, action: &str) -> Result<Value, Bri
 }
 
 async fn ensure_sd_on_nrf(device: &CardV2Device) {
-    if device.state().await.map(|s| s.wifi_open).unwrap_or(false) {
+    if device.wifi_module_open().await.unwrap_or(false) {
         let _ = tokio::time::timeout(Duration::from_secs(6), device.close_wifi()).await;
     }
 }
@@ -4106,6 +4106,19 @@ async fn take_card_v2_file_with_progress(
 ) -> Result<Value, BridgeError> {
     use tokio::io::AsyncWriteExt as _;
 
+    #[cfg(target_os = "android")]
+    let copy_before_delete = {
+        let info = device.raw_command("BASE_INFO", None).await?;
+        let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
+        if version.trim_start_matches('v') == "0.2.0" {
+            return Err(BridgeError::from(
+                "主控 0.2.0 蓝牙取回会在手机校验前删除卡内录音。已保留卡上原件，请先备份或升级至支持保留原件的主控固件（0.3.20 起）。".to_owned()
+            ));
+        }
+        requested_name.is_some() && info.get("versionCode").and_then(Value::as_u64).unwrap_or(0) >= 320
+    };
+    #[cfg(not(target_os = "android"))]
+    let copy_before_delete = false;
     ensure_sd_on_nrf(device).await;
     let dir_path = Path::new(dir);
     tokio::fs::create_dir_all(dir_path)
@@ -4116,12 +4129,21 @@ async fn take_card_v2_file_with_progress(
         Some(n) => clean_download_filename(n)?,
         None => "oldest.apm".to_string(),
     };
-    let part_path = dir_path.join(format!("{part_seed}.part"));
-    let _ = tokio::fs::remove_file(&part_path).await;
-
-    let file = tokio::fs::File::create(&part_path)
-        .await
-        .map_err(|e| BridgeError::from(format!("创建临时文件失败: {e}")))?;
+    // The firmware may remove its source even when a notification never reaches Android.
+    // Never truncate a previous attempt, including one left behind by a killed process.
+    let mut attempt = 0;
+    let (part_path, file) = loop {
+        let path = if attempt == 0 {
+            dir_path.join(format!("{part_seed}.ble.part"))
+        } else {
+            dir_path.join(format!("{part_seed}.{attempt}.ble.part"))
+        };
+        match tokio::fs::File::create_new(&path).await {
+            Ok(file) => break (path, file),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(e) => return Err(BridgeError::from(format!("创建临时文件失败: {e}"))),
+        }
+    };
     let progress_label = part_seed.clone();
     let mut writer = ProgressTrackingWriter::new(file, move |bytes_written| {
         if let Some(emitter) = out {
@@ -4134,29 +4156,44 @@ async fn take_card_v2_file_with_progress(
     });
 
     let taken_res = match requested_name {
+        Some(n) if copy_before_delete => device.copy_file_to(n, &mut writer).await,
         Some(n) => device.take_file_to(n, &mut writer).await,
         None => device.take_oldest_file_to(&mut writer).await,
     };
     let taken = match taken_res {
         Ok(t) => t,
         Err(e) => {
+            let received = writer.written();
+            let flush = writer.flush().await;
             drop(writer);
-            let _ = tokio::fs::remove_file(&part_path).await;
-            return Err(BridgeError::from(e));
+            if received == 0 {
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err(BridgeError::from(e));
+            }
+            if let Err(flush_error) = flush {
+                return Err(BridgeError::from(format!("{e}；写入临时文件失败: {flush_error}")));
+            }
+            return Err(BridgeError::from(format!(
+                "{e}；已保留收到的 {received} 字节（{}），录音不完整", part_path.display()
+            )));
         }
     };
-    if let Err(e) = writer.flush().await {
-        drop(writer);
-        let _ = tokio::fs::remove_file(&part_path).await;
-        return Err(BridgeError::from(format!("刷新临时文件失败: {e}")));
-    }
+    writer.flush().await.map_err(|e| BridgeError::from(format!("刷新临时文件失败: {e}")))?;
     drop(writer);
 
     let resolved = resolve_card_v2_taken_file_naming(requested_name, &taken.name, dev_name)?;
     let final_path = dir_path.join(&resolved.final_file_name);
-    if let Err(e) = tokio::fs::rename(&part_path, &final_path).await {
-        let _ = tokio::fs::remove_file(&part_path).await;
-        return Err(BridgeError::from(format!("重命名录音文件失败: {e}")));
+    tokio::fs::rename(&part_path, &final_path).await
+        .map_err(|e| BridgeError::from(format!("重命名录音文件失败: {e}")))?;
+
+    if let Some(name) = requested_name.filter(|_| copy_before_delete) {
+        // Keep the on-card copy if committing the verified local file fails.
+        let saved = tokio::fs::File::open(&final_path).await
+            .map_err(|e| BridgeError::from(format!("确认录音落盘失败: {e}")))?;
+        saved.sync_all().await.map_err(|e| BridgeError::from(format!("保存录音失败: {e}")))?;
+        if let Err(err) = device.delete_file(name).await {
+            log::warn!("本机录音已保存，卡端原件保留: {err}");
+        }
     }
 
     let seg = reai_card_sdk::RecordingSegmentName::parse(&taken.name);
@@ -7322,7 +7359,7 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
     let device = device.clone();
     drop(guard);
 
-    let was_open_now = device.state().await.map(|s| s.wifi_open).unwrap_or(false);
+    let was_open_now = device.wifi_module_open().await.unwrap_or(false);
     let prev_status = if was_open_now {
         device.wifi_status().await.ok()
     } else {
@@ -7352,7 +7389,7 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
         }
         close_wifi_quietly(&device).await;
     } else {
-        if !device.state().await.map(|s| s.wifi_open).unwrap_or(false) {
+        if !device.wifi_module_open().await.unwrap_or(false) {
             let _ = device.open_wifi().await;
             let _ = device.wait_for_ap_ready(Duration::from_secs(6)).await;
         }
