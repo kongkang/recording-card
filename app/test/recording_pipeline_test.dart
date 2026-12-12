@@ -10,6 +10,7 @@ import 'package:recording_card/core/store/app_store.dart';
 import 'package:recording_card/core/store/settings_store.dart';
 import 'package:recording_card/services/analysis/chat_completion.dart';
 import 'package:recording_card/services/audio/live_audio_recorder.dart';
+import 'package:recording_card/services/audio/recording_status.dart';
 import 'package:recording_card/services/polish/slice_polish_service.dart';
 import 'package:recording_card/services/recordings/recording_pipeline.dart';
 import 'package:recording_card/services/recordings/recording_store.dart';
@@ -234,6 +235,50 @@ void main() {
     expect(again.skipped, 1);
     expect(gateway.downloadCalls, 1);
     expect(gateway.transcodeCalls, 1);
+  });
+
+  test('蓝牙重连只在真正补传时清除旧错误，失败显示本次原因，成功后不重复取回', () async {
+    final status = RecordingStatusController();
+    addTearDown(status.dispose);
+    final app = AppStore(jsonStore: JsonStore(store: InMemoryStore()));
+    addTearDown(app.dispose);
+    app.attachPipeline(
+      pipeline: pipeline,
+      store: store,
+      generator: await SummaryModel().generator(),
+      status: status,
+    );
+    app.deviceConnected = () => true;
+    gateway.deviceFiles = [apm()];
+    gateway.failDownload = CardException.timeout('首次取回超时');
+    expect(await app.syncRecordings(), contains('首次取回超时'));
+    await app.syncAfterBleReconnect(pullBleFiles: false);
+    expect(app.syncError, contains('首次取回超时'));
+
+    final errorsDuringDownload = <String?>[];
+    app.addListener(() {
+      if (app.syncText.contains('正在取回')) {
+        errorsDuringDownload.add(app.syncError);
+      }
+    });
+    gateway.failDownload = CardException.disconnected('补传时断开');
+    await app.syncAfterBleReconnect();
+    expect(errorsDuringDownload, isNotEmpty);
+    expect(errorsDuringDownload, everyElement(isNull));
+    expect(app.syncError, contains('补传时断开'));
+    expect(status.phase, RecordingPhase.error);
+    expect(status.lastError, app.syncError);
+
+    gateway.failDownload = null;
+    await app.syncAfterBleReconnect();
+    expect(app.syncError, isNull);
+    expect(status.phase, RecordingPhase.idle);
+    expect(status.lastError, isNull);
+    final file = (await store.loadAll(refresh: true)).single;
+    expect(file.stage, RecordingStage.ready);
+    await app.syncAfterBleReconnect();
+    expect(gateway.downloadCalls, 3);
+    expect(app.syncError, isNull);
   });
 
   test('模型未就绪：音频入库但不切片；模型就绪后 processPending 续跑', () async {

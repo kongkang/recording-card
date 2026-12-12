@@ -512,6 +512,7 @@ Float32List conditionSpeechSamples(
 bool hasAcousticSpeechCandidate(
   Float32List raw, {
   int sampleRate = 16000,
+  bool requireModulation = false,
 }) {
   final n = raw.length;
   if (n < sampleRate ~/ 4) return false;
@@ -548,11 +549,38 @@ bool hasAcousticSpeechCandidate(
   final p10 = rmsList[((rmsList.length - 1) * 0.10).floor()];
   final p95 = rmsList[((rmsList.length - 1) * 0.95).floor()];
   if (p95 < 0.00085) return false;
+  if (requireModulation && p95 < p10 * 1.6) return false;
   // 排除无直流偏置且 100% 恒幅无包络起伏的低幅稳态底噪/测试载波（p95 < 0.010 且无调制）
   if (dcMean < 0.02 && p95 < 0.010 && p95 <= p10 * 1.08) {
     return false;
   }
   return true;
+}
+
+/// 首次检出人声前可能已有轻声说话。只向前跟随连续、有起伏的声学活动，
+/// 不跨越整秒静音，也不把长录音的每个 VAD 分块边界当成录音开头。
+int recoverSpeechStart(
+  Float32List raw, {
+  required int firstSample,
+  required int sampleRate,
+}) {
+  if (sampleRate <= 0 || firstSample <= 0 || firstSample > raw.length) {
+    return firstSample;
+  }
+  var start = firstSample;
+  final limit = math.max(0, firstSample - 10 * sampleRate);
+  while (start > limit) {
+    final previous = math.max(limit, start - sampleRate);
+    if (!hasAcousticSpeechCandidate(
+      Float32List.sublistView(raw, previous, start),
+      sampleRate: sampleRate,
+      requireModulation: true,
+    )) {
+      break;
+    }
+    start = previous;
+  }
+  return start;
 }
 
 double _percentile95FrameRms(Float32List samples, {required int sampleRate}) {
