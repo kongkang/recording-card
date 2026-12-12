@@ -502,7 +502,14 @@ class RecordingPipeline {
         sampleRate: header.sampleRate,
       );
       for (final s in chunkSpans) {
-        allSpans.add(SpeechSpan(s.startSample + start, s.endSample + start));
+        final onset = start == 0 && allSpans.isEmpty
+            ? recoverSpeechStart(
+                rawChunk,
+                firstSample: s.startSample,
+                sampleRate: header.sampleRate,
+              )
+            : s.startSample;
+        allSpans.add(SpeechSpan(onset + start, s.endSample + start));
       }
       if (hasMultipleChunks && end < totalFrames) {
         await Future<void>.delayed(Duration.zero);

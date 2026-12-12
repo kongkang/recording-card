@@ -573,6 +573,56 @@ void main() {
       expect(peakTwice, closeTo(peakOnce, 1e-6));
     });
 
+    test('首段 VAD 晚到时保留连续的轻声开场，遇到静音停止回溯', () async {
+      final samples = Float32List(12 * _rate);
+      for (var i = 2 * _rate; i < samples.length; i++) {
+        final env = (i ~/ (_rate ~/ 4)).isEven ? 0.003 : 0.0003;
+        samples[i] = env * math.sin(2 * math.pi * 240 * i / _rate);
+      }
+      final gateway = _SpeechWavFakeGateway(wavSamples: samples)
+        ..writeDownload = true
+        ..deviceFiles = const [
+          CardFile(name: 'OPENING.APM', size: 96000, startAtSec: 1795000000),
+        ];
+      final store = RecordingStore(
+        root: Directory('${tmp.path}/store'),
+        jsonStore: JsonStore(store: InMemoryStore()),
+      );
+      final engine = _TrackingSpeechEngine()
+        ..spans = const [SpeechSpan(7 * _rate, 11 * _rate)];
+      final pipeline = RecordingPipeline(
+        gateway: gateway,
+        store: store,
+        engine: engine,
+        models: const _FixedModels(_defaultPaths),
+      );
+      expect((await pipeline.sync()).ready, 1);
+      final slice = (await store.load('OPENING.APM'))!.slices.single;
+      expect(slice.startMs, 1700); // 开头两秒静音，保留常规 300ms 余量。
+      expect(slice.endMs, 11300);
+      expect(engine.transcribeCalls, 1);
+    });
+
+    test('首段回溯不纳入稳定噪声、不跨越静音、最多补十秒', () {
+      final samples = Float32List(15 * _rate);
+      int onset() => recoverSpeechStart(
+        samples,
+        firstSample: samples.length,
+        sampleRate: _rate,
+      );
+      expect(onset(), samples.length);
+      for (var i = 0; i < samples.length; i++) {
+        samples[i] = 0.04 * math.sin(2 * math.pi * 220 * i / _rate);
+      }
+      expect(onset(), samples.length);
+      for (var i = 0; i < samples.length; i++) {
+        if ((i ~/ (_rate ~/ 4)).isEven) samples[i] *= 0.1;
+      }
+      expect(onset(), 5 * _rate);
+      samples.fillRange(10 * _rate, 11 * _rate, 0);
+      expect(onset(), 11 * _rate);
+    });
+
     test('RecordingPipeline 默认 language=auto 零模型颠簸，且 _processFile 具备 30s 声学能量兜底', () async {
       // 45s 含清晰人声包络的录音，模拟 VAD 漏检返回空 spans
       final samples = Float32List(_rate * 45);

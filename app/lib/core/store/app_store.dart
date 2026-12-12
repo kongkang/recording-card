@@ -339,6 +339,7 @@ class AppStore extends ChangeNotifier {
     final pipeline = _pipeline;
     if (pipeline == null) return;
     var touchedSyncBanner = false;
+    String? retryError;
     try {
       if (flushWatch != null) {
         await flushWatch();
@@ -351,29 +352,41 @@ class AppStore extends ChangeNotifier {
       await _liveIngestTail;
       if (pullBleFiles && !pipeline.isBusy && _deviceReady) {
         touchedSyncBanner = true;
-        await pipeline.transcribeLocalPendingOnly(
+        syncError = null;
+        if (!_isActivelyRecording) {
+          _status?.startSync(detail: '正在读取录音卡文件列表…');
+        }
+        if (!_disposed) notifyListeners();
+        final localReport = await pipeline.transcribeLocalPendingOnly(
           onProgress: _onPipelineProgress,
         );
-        await pipeline.sync(
+        final report = await pipeline.sync(
           onProgress: _onPipelineProgress,
           onFileReady: (_) async {
             if (!_disposed) await refreshFromStore();
           },
         );
+        retryError = _recordingSyncError(localReport, report);
       }
       await pipeline.reconcileMultiTrack();
       await refreshFromStore();
       unawaited(evaluateTopicSegmentationAndRefresh());
     } on Object catch (e) {
+      retryError = '同步失败：$e';
       debugPrint('[store] syncAfterBleReconnect failed: $e');
     } finally {
       if (touchedSyncBanner) {
+        syncError = retryError;
         syncStage = null;
         syncProgress = 0;
         syncText = '';
       }
       if (!_isActivelyRecording) {
-        _status?.updateQueue(remaining: 0, active: false);
+        if (touchedSyncBanner && retryError != null) {
+          _status?.onError(retryError);
+        } else {
+          _status?.updateQueue(remaining: 0, active: false);
+        }
       }
       if (!_disposed) {
         notifyListeners();
@@ -1785,6 +1798,20 @@ class AppStore extends ChangeNotifier {
     return _syncWithPipeline(pipeline, useApFast: true);
   }
 
+  String? _recordingSyncError(
+    PipelineSyncResult localReport,
+    PipelineSyncResult report,
+  ) {
+    final failed = localReport.failed + report.failed;
+    if (failed > 0) {
+      final first = localReport.failures.isNotEmpty
+          ? localReport.failures.first
+          : report.failures.first;
+      return '$failed 条录音处理失败：$first';
+    }
+    return localReport.error ?? report.error ?? report.pendingReason;
+  }
+
   Future<String?> _syncWithPipeline(
     RecordingPipeline pipeline, {
     bool useApFast = false,
@@ -1820,15 +1847,7 @@ class AppStore extends ChangeNotifier {
           gatewayOverride: pipeline.gateway,
         ),
       );
-      final totalFailed = localReport.failed + report.failed;
-      if (totalFailed > 0) {
-        final firstFailure = localReport.failures.isNotEmpty
-            ? localReport.failures.first
-            : report.failures.first;
-        syncError = '$totalFailed 条录音处理失败：$firstFailure';
-      } else if (report.pendingReason != null) {
-        syncError = report.pendingReason;
-      }
+      syncError = _recordingSyncError(localReport, report);
       return syncError;
     } on Object catch (e) {
       syncError = '同步失败：$e';
