@@ -13,7 +13,7 @@
 | TestFlight 公开邀请链接 | https://testflight.apple.com/join/fMWkZSv5 （`publicLinkId`: `fMWkZSv5`） |
 | Android applicationId / namespace | `com.reai.recordingcard` |
 | 显示名 | 录音卡 |
-| 版本 | pubspec `version: 1.0.1+2026120702` → iOS `1.0.1 (2026120702)`（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.1` / versionCode `2026120702`（当前 Android 分发包：`1.0.1 (2026120702)` · TestFlight 内部测试：`1.0.1 (2026120702)` · TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
+| 版本 | pubspec `version: 1.0.2+2026121201` → iOS 构建参数与 pubspec 共用（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.2` / versionCode `2026121201`（当前 Android 分发包：`1.0.2 (2026121201)` · TestFlight 内部测试：`1.0.1 (2026120702)` · TestFlight 外部测试构建：`1.0.0 (2026120101)`） |
 | 隐私政策 / 技术支持网页 | 隐私政策 `https://ai-card.app.reai.com/privacy.html` · 技术支持 `https://ai-card.app.reai.com/support.html` |
 | 最低系统 | iOS 15.0、Android 7.0（minSdk 24） |
 | 目标系统 | Android targetSdk 36（Play 新应用要求 ≥ 35） |
@@ -96,6 +96,8 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 - release 已开启 `isMinifyEnabled` + `isShrinkResources`：若线上出现插件相关的 `ClassNotFoundException`，优先在 `app/android/app/proguard-rules.pro` 补规则，不要直接关掉压缩。
 
 #### Android 官网分发记录
+
+- **`1.0.2 (2026121201)`**（`2026-12-12`）：`https://ai-card.app.reai.com/downloads/recording-card-2026121201.apk`，修复 ReAI-v2 录音目录读取、中断恢复和断卡后补转写，保护主控 0.2.0 的卡上原件。
 
 - **`1.0.1 (2026120702)`**（`2026-12-07`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120702.apk`，新增解耦专业应用（Agent-App）扩展平台与「销售助手」官方应用包（待办/客户/日历/秒级回听 + 宿主级原生 Drawer）、优化二级页返回滚动位置保持及时间轴首屏结论卡片，并同步更新官网更新日志。
 - **`1.0.1 (2026120501)`**（`2026-12-05`）：`https://ai-card.app.reai.com/downloads/recording-card-2026120501.apk`，修复长语音与大文件转录中途中断/超时、锁屏与后台批处理被释放、Android 系统语音识别长段截断等问题，同步上线官网更新日志。

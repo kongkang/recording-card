@@ -1692,7 +1692,6 @@ dependencies = [
 [[package]]
 name = "reai-card-sdk"
 version = "0.0.9"
-source = "git+https://github.com/ReAI-com/reai-card-sdk.git?rev=3b7a5c59dcaf31ca531fc1cd7de33ffebd7a1bcb#3b7a5c59dcaf31ca531fc1cd7de33ffebd7a1bcb"
 dependencies = [
  "async-trait",
  "base64 0.22.1",

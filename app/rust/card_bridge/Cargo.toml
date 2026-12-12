@@ -15,7 +15,8 @@ async-trait = "0.1"
 uuid = "1"
 # unified_scan 泵 btleplug CentralEvent 事件流用（btleplug 本身依赖 futures 0.3，lock 不新增版本）。
 futures = "0.3"
-reai-card-sdk = { git = "https://github.com/ReAI-com/reai-card-sdk.git", rev = "3b7a5c59dcaf31ca531fc1cd7de33ffebd7a1bcb" }
+# Based on 3b7a5c59. The SD/Wi-Fi preflight also supports 0.2.0 STATE_INFO.
+reai-card-sdk = { path = "../vendor/reai-card-sdk-0.0.9" }
 reai-dyj-sdk = { git = "https://github.com/ReAI-com/dyj-v1-sdk.git" }
 reai-board-sdk = { git = "https://github.com/ReAI-com/reai-board-sdk.git", default-features = false, features = ["ble"] }
 reai-ext-sdk = { path = "../sdks/reai-ext-sdk" }

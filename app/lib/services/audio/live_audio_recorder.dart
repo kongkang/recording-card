@@ -174,17 +174,15 @@ class LiveSession {
   bool coversCardFile(CardFile cardFile) {
     if (!isHealthy) return false;
     const toleranceMs = 8000;
-    final cardStartSec = cardFile.startAtSec ?? cardFile.createdAtSec;
-    if (cardStartSec == null || cardStartSec <= 0) {
-      return deviceSessionId != null &&
-          deviceSessionId!.isNotEmpty &&
-          cardFile.session == deviceSessionId;
+    final cardStartSec = cardFile.startAtSec;
+    final cardEndSec = cardFile.createdAtSec;
+    // FAT 修改时间是段尾。没有完整的起止时间就保留卡端文件进入补传。
+    if (cardStartSec == null || cardStartSec <= 0 ||
+        cardEndSec == null || cardEndSec <= cardStartSec) {
+      return false;
     }
     final cardStartMs = cardStartSec * 1000;
-    final cardEndMs = cardFile.createdAtSec != null &&
-            cardFile.createdAtSec! >= cardStartSec
-        ? cardFile.createdAtSec! * 1000
-        : cardStartMs;
+    final cardEndMs = cardEndSec * 1000;
     if (deviceSessionId != null &&
         deviceSessionId!.isNotEmpty &&
         cardFile.session != null &&

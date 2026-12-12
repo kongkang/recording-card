@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recording_card/core/device/card_gateway.dart';
 import 'package:recording_card/core/models/recording.dart';
 import 'package:recording_card/core/storage/storage.dart';
+import 'package:recording_card/core/store/app_store.dart';
 import 'package:recording_card/core/store/settings_store.dart';
 import 'package:recording_card/services/analysis/chat_completion.dart';
 import 'package:recording_card/services/audio/live_audio_recorder.dart';
@@ -21,6 +22,7 @@ import 'package:recording_card/services/transcribe/speech_models.dart';
 import 'package:recording_card/services/transcribe/wav_io.dart';
 
 import 'support/fake_gateway.dart';
+import 'support/model_stub.dart';
 
 class _FakeEngine implements SpeechEngine {
   List<SpeechSpan>? spans;
@@ -252,6 +254,62 @@ void main() {
     file = (await store.loadAll(refresh: true)).single;
     expect(file.stage, RecordingStage.ready);
     expect(file.utterances, isNotEmpty);
+  });
+
+  test('模型装好后断卡也能自动补转已取回的录音', () async {
+    final app = AppStore(jsonStore: JsonStore(store: InMemoryStore()));
+    app.attachPipeline(
+      pipeline: pipeline,
+      store: store,
+      generator: await SummaryModel().generator(),
+    );
+    var connected = true;
+    app.deviceConnected = () => connected;
+    gateway.deviceFiles = [apm()];
+    models.paths = null;
+
+    expect(await app.syncRecordings(), contains('模型未就绪'));
+    connected = false;
+    models.paths = _paths;
+    await app.processPendingRecordings();
+    final file = (await store.load('A.APM'))!;
+    expect(file.stage, RecordingStage.ready);
+    expect(file.utterances, isNotEmpty);
+    expect(gateway.downloadCalls, 1);
+  });
+
+  test('下载改名后中断，保留完整原件、续跑转写，半截文件不会误入库', () async {
+    for (final name in ['FULL.APM', 'PART.APM']) {
+      await store.save(RecordingFile(
+        deviceName: name, session: 's', seq: 1, startAtMs: 1700000000000,
+        apmPath: '', createdAtMs: 1700000000000, stage: RecordingStage.downloading,
+      ));
+      final dir = await store.dirFor(name);
+      final path = name == 'FULL.APM' ? 'date_FULL.apm' : 'PART.APM.part';
+      await File('${dir.path}/$path').writeAsBytes(List.filled(8000, 1));
+    }
+    await pipeline.sync();
+    final resumed = await pipeline.transcribeLocalPendingOnly();
+    expect(resumed.ready, 1);
+    final full = (await store.load('FULL.APM'))!;
+    expect(await File(full.apmPath).length(), 8000);
+    expect(full.utterances, isNotEmpty);
+    expect((await store.load('PART.APM'))!.apmPath, isEmpty);
+    expect(gateway.downloadCalls, 0);
+  });
+
+  test('快传读取桥返回的热点地址并在热点未就绪时终止', () async {
+    var ready = true;
+    gateway.onBridgeCommand = (kind, payload) async => {
+      if (kind == 'ap.start')
+        'data': {'ready': ready, 'ssid': 'DYJ', 'ip': '192.168.4.9', 'port': 8080},
+    };
+    await pipeline.syncViaApFast();
+    expect(gateway.callLog, contains('ap.files:192.168.4.9:8080'));
+    ready = false;
+    await expectLater(pipeline.syncViaApFast(), throwsA(isA<PipelineException>()));
+    expect(gateway.apFilesCalls, 1);
+    expect(gateway.callLog.last, 'ap.stop');
   });
 
   test('失败隔离：一个文件下载失败不影响另一个', () async {
@@ -534,6 +592,21 @@ void main() {
     expect(gateway.downloadCalls, 1);
     expect(await store.load('3600E239.APM'), isNull, reason: '已覆盖卡文件不重复入库');
     expect((await store.load('OFFLINE.APM'))?.stage, RecordingStage.ready);
+
+    gateway.deviceFiles = [
+      CardFile(name: 'LONG.APM', size: 4800000, session: '1ABE9622',
+          startAtSec: sessionStartSec),
+    ];
+    expect((await livePipeline.sync()).downloaded, 1,
+        reason: '仅收到开头两秒且缺少卡端结束时间，必须取回整段');
+
+    await File(f1.wavPath!).delete();
+    gateway.deviceFiles = [
+      CardFile(name: '3600E239.APM', size: 64000, session: '1ABE9622',
+          startAtSec: sessionStartSec, createdAtSec: sessionStartSec + 2),
+    ];
+    expect((await livePipeline.sync()).downloaded, 1,
+        reason: '缺少一个本地切片时仍可取回卡端原件');
   });
 
   test('直流偏置去除 + 远场弱语音兜底 + 历史误判空切片一次性重检', () async {

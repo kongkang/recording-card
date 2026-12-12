@@ -98,6 +98,7 @@ class PipelineSyncResult {
     required this.failures,
     this.error,
     this.pausedForLiveRecording = false,
+    this.pendingReason,
   });
 
   final int downloaded;
@@ -107,6 +108,7 @@ class PipelineSyncResult {
   final List<String> failures;
   final String? error;
   final bool pausedForLiveRecording;
+  final String? pendingReason;
 
   bool get hasFailure => failed > 0 || error != null;
 }
@@ -558,25 +560,13 @@ class RecordingPipeline {
   ) {
     for (final session in liveSessions) {
       if (!session.coversCardFile(source)) continue;
-      final hasLocalSlice = localFiles.any((f) {
-        if (f.resolvedSourceLane != RecordingSourceLane.ble) return false;
-        final hasLocalWav =
-            f.stage == RecordingStage.ready ||
-            (f.wavPath != null &&
-                f.wavPath!.isNotEmpty &&
-                File(f.wavPath!).existsSync());
-        if (!hasLocalWav) return false;
-        if (session.sliceKeys.contains(f.deviceName)) return true;
-        if (session.deviceSessionId != null &&
-            session.deviceSessionId!.isNotEmpty &&
-            f.session == session.deviceSessionId &&
-            f.deviceName.startsWith('LIVE_') &&
-            !f.deviceName.startsWith('LIVE_PHONE_')) {
-          return true;
-        }
-        return f.session == session.id;
-      });
-      if (hasLocalSlice) return true;
+      if (session.sliceKeys.isEmpty) continue;
+      final saved = {
+        for (final f in localFiles)
+          if (f.resolvedSourceLane == RecordingSourceLane.ble &&
+              f.wavPath != null && File(f.wavPath!).existsSync()) f.deviceName,
+      };
+      if (session.sliceKeys.every(saved.contains)) return true;
     }
     return false;
   }
@@ -1316,16 +1306,29 @@ class RecordingPipeline {
       );
       final List<CardFile> files;
       if (useApFast) {
-        final ap = await gateway.invokeBridgeCommand(
+        final response = await gateway.invokeBridgeCommand(
           'ap.start',
           const <String, dynamic>{},
-          const Duration(seconds: 20),
+          const Duration(seconds: 55),
         );
         apOpened = true;
+        final ap = response['data'] is Map ? response['data'] as Map : response;
+        final ssid = ap['ssid'] as String? ?? 'DYJ-HD-AP';
+        if (ap['ready'] == false) {
+          throw const PipelineException('卡片热点未就绪，请稍后重试');
+        }
+        if (Platform.isAndroid) {
+          onProgress?.call(PipelineProgress(
+            stage: PipelineStage.listing,
+            fileIndex: 0,
+            fileTotal: 0,
+            text: '请在系统 Wi-Fi 设置中连接「$ssid」，连接后将继续取回',
+          ));
+        }
         final rawHost = (ap['ip'] as String?)?.trim() ?? '';
         if (rawHost.isNotEmpty) apHost = rawHost;
         apPort = (ap['port'] as num?)?.toInt() ?? 80;
-        files = await _listApFilesWithRetry(host: apHost, port: apPort);
+        files = await _listApFilesWithRetry(host: apHost, port: apPort, ssid: ssid);
       } else {
         await _ensureSdCardOnMcu();
         files = await gateway.files();
@@ -1364,6 +1367,7 @@ class RecordingPipeline {
       var failed = 0;
       var pausedForLiveRecording = false;
       var ringAdvancementBlocked = false;
+      String? pendingReason;
       final failures = <String>[];
 
       for (var i = 0; i < apms.length; i++) {
@@ -1398,7 +1402,11 @@ class RecordingPipeline {
             apPort: apPort,
           );
           if (didDownload) downloaded++;
-          if (file.stage == RecordingStage.ready) ready++;
+          if (file.stage == RecordingStage.ready) {
+            ready++;
+          } else if (file.error != null) {
+            pendingReason ??= '${source.name}：${file.error}';
+          }
           if (isRingChunk && !didDownload && file.stage == RecordingStage.queued) {
             ringAdvancementBlocked = true;
           }
@@ -1422,6 +1430,7 @@ class RecordingPipeline {
         failed: failed,
         failures: failures,
         pausedForLiveRecording: pausedForLiveRecording,
+        pendingReason: pendingReason,
       );
     } finally {
       if (apOpened) {
@@ -1443,17 +1452,22 @@ class RecordingPipeline {
   Future<List<CardFile>> _listApFilesWithRetry({
     required String host,
     required int port,
+    required String ssid,
   }) async {
+    final deadline = DateTime.now().add(const Duration(minutes: 1));
     Object? lastErr;
-    for (var attempt = 0; attempt < 3; attempt++) {
+    for (var attempt = 0; attempt < 3 || (Platform.isAndroid && DateTime.now().isBefore(deadline)); attempt++) {
       try {
         return await gateway.apFiles(host: host, port: port);
       } on Object catch (e) {
         lastErr = e;
-        if (attempt < 2) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
+        if (attempt < 2 || Platform.isAndroid) {
+          await Future<void>.delayed(Platform.isAndroid ? const Duration(seconds: 2) : const Duration(milliseconds: 200));
         }
       }
+    }
+    if (Platform.isAndroid) {
+      throw PipelineException('无法读取卡片热点「$ssid」的目录：$lastErr');
     }
     throw lastErr!;
   }
@@ -1467,7 +1481,7 @@ class RecordingPipeline {
     }
     _enterBusy();
     try {
-      var all = await store.loadAll(refresh: true);
+      var all = await store.recoverPendingDownloads();
       var pending = all
           .where((f) => f.stage != RecordingStage.ready)
           .toList()
@@ -1601,7 +1615,7 @@ class RecordingPipeline {
           true,
           subtitle: '正在本地批量转写录音…',
         );
-        final all = await store.loadAll(refresh: true);
+        final all = await store.recoverPendingDownloads();
         final pending = <RecordingFile>[];
         for (final f in all) {
           if (f.stage == RecordingStage.ready) continue;
