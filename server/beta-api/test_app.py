@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit and HTTP integration tests for ai-card-beta-api."""
 
+import http.cookiejar
 import json
 import os
 import tempfile
@@ -8,8 +9,9 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+import uuid
 
-from app import AscClient, BetaService, BetaStore, Config, MailError, create_server
+from app import AscClient, BetaService, BetaStore, Config, FeedbackService, MailError, create_server
 
 
 class FakeMailer:
@@ -456,6 +458,214 @@ class AscClientUnitTests(unittest.TestCase):
         tid, status = client.invite_external_tester("installed@example.com")
         self.assertEqual(tid, "tester-existing-1")
         self.assertEqual(status, "already_installed")
+
+
+class FeedbackApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        db_path = os.path.join(self.tmpdir.name, "test.sqlite3")
+        files_dir = os.path.join(self.tmpdir.name, "feedback_files")
+        self.cfg = Config(
+            host="127.0.0.1",
+            port=0,
+            db_path=db_path,
+            code_pepper="test-pepper-123",
+            ip_hash_salt="test-salt-456",
+            code_ttl_seconds=600,
+            cooldown_seconds=60,
+            max_verify_attempts=5,
+            feedback_files_dir=files_dir,
+            feedback_admin_token="secret-admin-tok-999",
+            feedback_admin_emails=("admin@reai.chat",),
+        )
+        self.store = BetaStore(db_path)
+        self.mailer = FakeMailer()
+        self.mailer.send_admin_login_code = lambda email, code: self.mailer.otp_calls.append(  # type: ignore[attr-defined]
+            (email, code, "admin_feedback", "zh-Hans")
+        )
+        self.asc = FakeAscClient(review_state="WAITING_FOR_BETA_REVIEW")
+        self.beta_service = BetaService(self.cfg, self.store, self.mailer, self.asc)
+        self.fb_service = FeedbackService(self.cfg, self.store, self.mailer)
+        self.server = create_server(self.cfg, self.beta_service, self.fb_service)
+        self.base_url = f"http://127.0.0.1:{self.server.server_port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.cj = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.cj))
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.store.close()
+        self.tmpdir.cleanup()
+
+    def _multipart(self, fields: dict[str, str], files: list[tuple[str, str, str, bytes]]):
+        boundary = f"----WebKitFormBoundary{uuid.uuid4().hex}"
+        chunks: list[bytes] = []
+        for k, v in fields.items():
+            chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+            chunks.append(
+                f'Content-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8")
+            )
+        for field, filename, ctype, data in files:
+            chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+            chunks.append(
+                f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                f"Content-Type: {ctype}\r\n\r\n".encode("utf-8")
+            )
+            chunks.append(data + b"\r\n")
+        chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(chunks)
+        req = urllib.request.Request(
+            f"{self.base_url}/api/feedback/submit",
+            data=body,
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            method="POST",
+        )
+        try:
+            with self.opener.open(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read().decode("utf-8"))
+
+    def _http(self, method: str, path: str, body=None, headers=None):
+        req_headers = {"Content-Type": "application/json"}
+        if headers:
+            req_headers.update(headers)
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(
+            f"{self.base_url}{path}", data=data, headers=req_headers, method=method
+        )
+        try:
+            with self.opener.open(req, timeout=5) as resp:
+                return resp.status, resp.read(), resp.headers
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read(), exc.headers
+
+    def test_bug_requires_logs(self) -> None:
+        st, data = self._multipart(
+            {
+                "payload": json.dumps(
+                    {
+                        "type": "bug",
+                        "description": "蓝牙连接卡死",
+                        "platform": "ios",
+                        "appVersion": "1.0.4 (2026121601)",
+                        "triggerSource": "shake",
+                    }
+                )
+            },
+            [],
+        )
+        self.assertEqual(st, 400)
+        self.assertEqual(data["code"], "LOGS_REQUIRED")
+
+    def test_bug_with_logs_and_raw_data_and_feature_with_voice_audio(self) -> None:
+        raw_meta = [{"kind": "raw_transcript", "title": "客户沟通记录"}, {"kind": "raw_audio", "title": "原始录音"}]
+        st1, d1 = self._multipart(
+            {
+                "payload": json.dumps(
+                    {
+                        "type": "bug",
+                        "description": "转写卡住",
+                        "contact": "vip@client.com",
+                        "platform": "ios",
+                        "appVersion": "1.0.4 (2026121601)",
+                        "triggerSource": "shake",
+                        "rawDataMeta": raw_meta,
+                    }
+                ),
+                "logs": "2026-12-16 10:00:01 [ERROR] [ble] GATT timeout",
+            },
+            [
+                ("raw_data", "rec_meta.json", "application/json", b'{"title":"test"}'),
+                ("raw_data", "rec_raw.wav", "audio/wav", b"RIFF\x00\x00\x00\x00WAVEfmt "),
+            ],
+        )
+        self.assertEqual(st1, 201)
+        self.assertTrue(d1["ok"])
+        self.assertEqual(d1["attachmentCount"], 2)
+        bug_id = d1["id"]
+
+        fake_wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"
+        st2, d2 = self._multipart(
+            {
+                "payload": json.dumps(
+                    {
+                        "type": "feature",
+                        "description": "希望能按客户自动归档周报",
+                        "transcript": "希望能按客户自动归档周报，最好每周五推送",
+                        "platform": "android",
+                        "appVersion": "1.0.4 (2026121601)",
+                        "triggerSource": "settings",
+                        "voiceDurationMs": 12400,
+                    }
+                )
+            },
+            [("voice_audio", "feature_voice.wav", "audio/wav", fake_wav)],
+        )
+        self.assertEqual(st2, 201)
+        feat_id = d2["id"]
+
+        # Unauthenticated admin request fails
+        st_unauth, _, _ = self._http("GET", "/api/feedback/admin/items")
+        self.assertEqual(st_unauth, 401)
+
+        # Login with admin token cookie
+        st_bad, _, _ = self._http("POST", "/api/feedback/admin/login", {"token": "wrong"})
+        self.assertEqual(st_bad, 401)
+        st_ok, login_raw, _ = self._http(
+            "POST", "/api/feedback/admin/login", {"token": "secret-admin-tok-999"}
+        )
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(json.loads(login_raw)["ok"])
+
+        # List and filter
+        st_list, list_raw, _ = self._http("GET", "/api/feedback/admin/items?type=feature")
+        self.assertEqual(st_list, 200)
+        list_json = json.loads(list_raw)
+        self.assertEqual(list_json["total"], 1)
+        self.assertEqual(list_json["items"][0]["id"], feat_id)
+        self.assertEqual(list_json["stats"]["bug"], 1)
+        self.assertEqual(list_json["stats"]["feature"], 1)
+
+        # Detail & attachment streaming
+        st_det, det_raw, _ = self._http("GET", f"/api/feedback/admin/items/{feat_id}")
+        self.assertEqual(st_det, 200)
+        det = json.loads(det_raw)["item"]
+        self.assertEqual(len(det["attachments"]), 1)
+        att_id = det["attachments"][0]["id"]
+        st_att, att_bytes, att_hdrs = self._http(
+            "GET", f"/api/feedback/admin/attachments/{att_id}"
+        )
+        self.assertEqual(st_att, 200)
+        self.assertEqual(att_bytes, fake_wav)
+        self.assertIn("audio/wav", att_hdrs.get("Content-Type", ""))
+
+        # Update status & note
+        st_upd, upd_raw, _ = self._http(
+            "POST",
+            f"/api/feedback/admin/items/{bug_id}/update",
+            {"status": "triaging", "adminNote": "正在排查 BLE 超时"},
+        )
+        self.assertEqual(st_upd, 200)
+        upd_item = json.loads(upd_raw)["item"]
+        self.assertEqual(upd_item["status"], "triaging")
+        self.assertEqual(upd_item["admin_note"], "正在排查 BLE 超时")
+
+        # Admin email OTP login flow
+        st_req_otp, _, _ = self._http(
+            "POST", "/api/feedback/admin/request-otp", {"email": "admin@reai.chat"}
+        )
+        self.assertEqual(st_req_otp, 200)
+        admin_code = self.mailer.otp_calls[-1][1]
+        st_ver_otp, ver_raw, _ = self._http(
+            "POST",
+            "/api/feedback/admin/verify-otp",
+            {"email": "admin@reai.chat", "code": admin_code},
+        )
+        self.assertEqual(st_ver_otp, 200)
+        self.assertEqual(json.loads(ver_raw)["principal"], "admin@reai.chat")
 
 
 if __name__ == "__main__":

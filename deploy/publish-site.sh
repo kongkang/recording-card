@@ -16,7 +16,7 @@ rsync -avz --delay-updates --delete-delay \
   "${REPO_ROOT}/site/" "${HOST}:${WEB_ROOT}/"
 
 echo "==> [2/4] Syncing ai-card-beta-api & ensuring systemd service..."
-ssh "${HOST}" "mkdir -p /opt/ai-card-beta-api /var/lib/ai-card-beta-api && chmod 700 /var/lib/ai-card-beta-api"
+ssh "${HOST}" "mkdir -p /opt/ai-card-beta-api /var/lib/ai-card-beta-api/feedback_files && chmod 700 /var/lib/ai-card-beta-api /var/lib/ai-card-beta-api/feedback_files"
 rsync -avz --delay-updates --delete-delay \
   --exclude='.DS_Store' --exclude='__pycache__/' --exclude='*.pyc' \
   --exclude='test_*.py' --exclude='.env*' \
@@ -59,11 +59,14 @@ echo "==> [4/4] Verifying live HTTPS endpoints..."
 for URL in \
   "https://${DOMAIN}/" \
   "https://${DOMAIN}/assets/beta-signup.js?v=20261125a" \
-  "https://${DOMAIN}/assets/app.js?v=20261212b" \
+  "https://${DOMAIN}/assets/app.js?v=20261216a" \
+  "https://${DOMAIN}/assets/admin-feedback.js" \
+  "https://${DOMAIN}/admin/feedback.html" \
   "https://${DOMAIN}/privacy.html" \
   "https://${DOMAIN}/support.html" \
   "https://${DOMAIN}/link/" \
-  "https://${DOMAIN}/api/beta/health"
+  "https://${DOMAIN}/api/beta/health" \
+  "https://${DOMAIN}/api/feedback/health"
 do
   CODE=$(curl -sS -o /dev/null -w "%{http_code}" "${URL}")
   echo "GET ${URL} -> HTTP ${CODE}"

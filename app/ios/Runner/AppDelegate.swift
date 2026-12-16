@@ -120,6 +120,8 @@ import StoreKit
     if let localNotifRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "RCLocalNotifications") {
       LocalNotificationBridge.shared.register(with: localNotifRegistrar.messenger())
     }
+    ShakeDetectorBridge.shared.register(with: registrar.messenger())
+    FeedbackAudioBridge.shared.register(with: registrar.messenger())
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

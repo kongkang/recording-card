@@ -32,6 +32,7 @@ import '../services/agent_apps/agent_app_store.dart';
 import '../services/auth_service.dart';
 import '../services/external_data/external_data_hub_store.dart';
 import '../services/external_data/getnote_sync_store.dart';
+import '../services/feedback/feedback_api_client.dart';
 import '../services/health/health_signal_controller.dart';
 import '../services/media/media_backup_service.dart';
 import '../services/net/model_gateway.dart';
@@ -41,6 +42,7 @@ import '../services/transcribe/asr_models.dart';
 import '../services/transcribe/model_manager_controller.dart';
 import '../widgets/rc_switch.dart';
 import '../widgets/store_scope.dart';
+import 'feedback_sheet.dart';
 import 'privacy_page.dart';
 import 'settings/setting_sub_page.dart';
 import 'styles/styled_chrome.dart';
@@ -68,6 +70,7 @@ class SettingPage extends StatefulWidget {
     this.uiStyle,
     this.membership,
     this.onClearAllLocalData,
+    this.onOpenFeedback,
   });
 
   final SettingsStore? settings;
@@ -116,6 +119,9 @@ class SettingPage extends StatefulWidget {
 
   /// 清空本机全部用户数据的全量编排回调（由 `AppShell` 注入，空时回落内置清理）。
   final Future<void> Function()? onClearAllLocalData;
+
+  /// 顶部「内容反馈」回调（由 `AppShell` 注入；空时直接弹出 [FeedbackSheet]）。
+  final VoidCallback? onOpenFeedback;
 
   @override
   State<SettingPage> createState() => _SettingPageState();
@@ -346,6 +352,25 @@ class _SettingPageState extends State<SettingPage> {
 
   void _toggle(String key) => unawaited(_store.toggle(key));
 
+  void _openFeedback(BuildContext context) {
+    final cb = widget.onOpenFeedback;
+    if (cb != null) {
+      cb();
+      return;
+    }
+    unawaited(
+      FeedbackSheet.show(
+        context,
+        triggerSource: FeedbackTriggerSource.settings,
+        device: widget.device,
+        auth: widget.authService,
+        modelManager: widget.modelManager,
+        modelGateway: widget.modelGateway,
+        crashStore: widget.crashStore,
+      ),
+    );
+  }
+
   void _openSub(BuildContext context, String subId) {
     final appStore = StoreScope.maybeOf(context);
     if (appStore != null) {
@@ -565,9 +590,24 @@ class _SettingPageState extends State<SettingPage> {
             bottomInset: MediaQuery.paddingOf(context).bottom,
           ),
         ),
-        child: Column(
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _GroupCard(
+                children: <Widget>[
+                  _navRow(
+                    context,
+                    keyName: 'set-feedback-entry',
+                    label: '内容反馈',
+                    value: '摇一摇亦可唤起',
+                    valueKey: const Key('sv-feedback'),
+                    onTap: () => _openFeedback(context),
+                  ),
+                ],
+              ),
+            ),
             const _GroupTitle(text: '账号与云端鉴权'),
             _GroupCard(
               children: <Widget>[

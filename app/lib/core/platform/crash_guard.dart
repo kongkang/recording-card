@@ -15,6 +15,7 @@ import 'dart:ui' show PlatformDispatcher;
 import 'package:flutter/foundation.dart'
     show FlutterError, FlutterErrorDetails, debugPrint;
 
+import '../../services/feedback/app_diagnostics_log.dart';
 import '../storage/key_value_store.dart';
 
 /// 本地键名（沿用项目 `rc.` 前缀习惯）。
@@ -133,6 +134,7 @@ void _record(String kind, String message, StackTrace? stack) {
   if (trimmedStack != null) {
     debugPrint('[crash] stack:\n$trimmedStack');
   }
+  AppDiagnosticsLog.instance.logError('crash', '$kind: $trimmedMessage', stack: stack);
 
   final record = CrashRecord(
     time: DateTime.now(),

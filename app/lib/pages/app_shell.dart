@@ -30,6 +30,9 @@ import '../services/audio/recording_status.dart';
 import '../services/auth_service.dart';
 import '../services/external_data/external_data_hub_store.dart';
 import '../services/external_data/getnote_sync_store.dart';
+import '../services/feedback/feedback_api_client.dart';
+import '../services/feedback/feedback_voice_recorder.dart';
+import '../services/feedback/shake_detector_service.dart';
 import '../services/health/health_signal_controller.dart';
 import '../services/keyboard/voice_keyboard_ipc.dart';
 import '../services/keyboard/voice_keyboard_pipeline.dart';
@@ -38,6 +41,7 @@ import '../services/memory/memory_search_scope.dart';
 import '../services/memory/memory_search_service.dart';
 import '../services/net/model_gateway.dart';
 import '../services/photos/photo_library_service.dart';
+import '../services/recordings/recording_store.dart';
 import '../services/transcribe/asr_models.dart';
 import '../services/transcribe/local_asr_service.dart';
 import '../services/transcribe/model_manager_controller.dart';
@@ -48,6 +52,7 @@ import '../widgets/legacy_upgrade_sheet.dart';
 import '../widgets/os1_ai_space.dart';
 import '../widgets/store_scope.dart';
 import 'detail_page.dart';
+import 'feedback_sheet.dart';
 import 'setting_page.dart';
 import 'settings/setting_sub_page.dart';
 import 'status_sheet.dart';
@@ -194,6 +199,12 @@ class AppShell extends StatefulWidget {
     this.localLlm,
     this.voiceKeyboardPipeline,
     this.onClearAllLocalData,
+    this.showShakeFeedbackGuide = false,
+    this.shakeBackend,
+    this.feedbackApiClient,
+    this.feedbackAudioBackend,
+    this.prefs,
+    this.recordingStore,
   });
 
   final AppStore store;
@@ -228,6 +239,12 @@ class AppShell extends StatefulWidget {
   final LocalLlmService? localLlm;
   final VoiceKeyboardPipelineService? voiceKeyboardPipeline;
   final Future<void> Function()? onClearAllLocalData;
+  final bool showShakeFeedbackGuide;
+  final ShakeBackend? shakeBackend;
+  final FeedbackApiClient? feedbackApiClient;
+  final FeedbackAudioBackend? feedbackAudioBackend;
+  final KeyValueStore? prefs;
+  final RecordingStore? recordingStore;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -286,6 +303,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late RootTab _lastRootTab = widget.store.rootTab;
   bool _ownsBleReconnectSyncCb = false;
   final _primaryScrollProxy = _DelegatingPrimaryScrollController();
+  late final ShakeDetectorService _shakeDetector = ShakeDetectorService(
+    backend: widget.shakeBackend,
+  );
+  bool _feedbackOpen = false;
+  bool _shakeGuideChecked = false;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -505,6 +527,129 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_device.isLinkBusy &&
         !_device.isRestoreInFlight) {
       unawaited(_device.restoreLink());
+    }
+    if (widget.shakeBackend != null ||
+        !Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_shakeDetector.start(_onShakeTriggered));
+    }
+    if (widget.showShakeFeedbackGuide) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_maybeShowShakeGuide());
+      });
+    }
+  }
+
+  static const String _shakeGuideKey = 'rc.feedback.shakeGuideShown.v104';
+
+  void _onShakeTriggered() {
+    if (!mounted || _feedbackOpen) return;
+    RCHaptics.medium();
+    unawaited(
+      _openFeedbackSheet(triggerSource: FeedbackTriggerSource.shake),
+    );
+  }
+
+  Future<void> _openFeedbackSheet({
+    required FeedbackTriggerSource triggerSource,
+  }) async {
+    if (!mounted || _feedbackOpen) return;
+    _feedbackOpen = true;
+    try {
+      await FeedbackSheet.show(
+        context,
+        triggerSource: triggerSource,
+        apiClient: widget.feedbackApiClient,
+        audioBackend: widget.feedbackAudioBackend,
+        device: _device,
+        auth: widget.authService,
+        modelManager: widget.modelManager,
+        modelGateway: widget.modelGateway,
+        recordingStore: widget.recordingStore,
+        crashStore: widget.crashStore,
+      );
+    } finally {
+      _feedbackOpen = false;
+    }
+  }
+
+  Future<void> _maybeShowShakeGuide() async {
+    if (_shakeGuideChecked || !mounted || !widget.showShakeFeedbackGuide) {
+      return;
+    }
+    _shakeGuideChecked = true;
+    KeyValueStore? kv = widget.prefs;
+    if (kv == null && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      try {
+        kv = await PrefsStore.open();
+      } catch (_) {
+        kv = null;
+      }
+    }
+    try {
+      if (await kv?.getBool(_shakeGuideKey) == true) return;
+    } catch (_) {}
+    if (!mounted) return;
+
+    var openNow = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final c = ctx.rc;
+        return AlertDialog(
+          key: const Key('shake-feedback-guide-dialog'),
+          backgroundColor: c.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: Row(
+            children: [
+              Icon(Icons.vibration_rounded, color: c.label, size: 22),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '遇到问题？使劲摇一摇手机',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: c.label,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            '使用过程中如果遇到报错、转写异常或有新需求想法，使劲摇一摇手机即可随时弹出反馈界面并带上诊断日志。\n\n你也可以随时在「设置」顶部点击「内容反馈」提交。',
+            style: TextStyle(fontSize: 13.5, height: 1.55, color: c.ink),
+          ),
+          actions: [
+            TextButton(
+              key: const Key('shake-guide-try-btn'),
+              onPressed: () {
+                openNow = true;
+                Navigator.of(ctx).pop();
+              },
+              child: Text('去试试反馈', style: TextStyle(color: c.info)),
+            ),
+            FilledButton(
+              key: const Key('shake-guide-confirm'),
+              style: FilledButton.styleFrom(
+                backgroundColor: c.label,
+                foregroundColor: c.card,
+              ),
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('我知道了'),
+            ),
+          ],
+        );
+      },
+    );
+    try {
+      await kv?.setBool(_shakeGuideKey, true);
+    } catch (_) {}
+    if (openNow && mounted) {
+      unawaited(
+        _openFeedbackSheet(triggerSource: FeedbackTriggerSource.settings),
+      );
     }
   }
 
@@ -1008,6 +1153,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_ownsMediaBackup) _mediaBackup.dispose();
     if (widget.agentConfig == null) _agentConfig.dispose();
     _primaryScrollProxy.dispose();
+    _shakeDetector.dispose();
     super.dispose();
   }
 
@@ -1063,6 +1209,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 _resolvedSupportsDynamicIsland,
                             crashStore: widget.crashStore,
                             onClearAllLocalData: _clearAllLocalData,
+                            onOpenFeedback: () => unawaited(
+                              _openFeedbackSheet(
+                                triggerSource: FeedbackTriggerSource.settings,
+                              ),
+                            ),
                           )
                         else
                           _NarrowLayout(
@@ -1086,6 +1237,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 _resolvedSupportsDynamicIsland,
                             crashStore: widget.crashStore,
                             onClearAllLocalData: _clearAllLocalData,
+                            onOpenFeedback: () => unawaited(
+                              _openFeedbackSheet(
+                                triggerSource: FeedbackTriggerSource.settings,
+                              ),
+                            ),
                           ),
                       ListenableBuilder(
                         listenable: _hwAgent,
@@ -1854,6 +2010,7 @@ class _NarrowLayout extends StatelessWidget {
     this.supportsDynamicIsland = false,
     this.crashStore,
     this.onClearAllLocalData,
+    this.onOpenFeedback,
   });
   final DeviceStore device;
   final RecordingStatusController recordingStatus;
@@ -1874,6 +2031,7 @@ class _NarrowLayout extends StatelessWidget {
   final bool supportsDynamicIsland;
   final KeyValueStore? crashStore;
   final Future<void> Function()? onClearAllLocalData;
+  final VoidCallback? onOpenFeedback;
 
   @override
   Widget build(BuildContext context) {
@@ -1917,6 +2075,7 @@ class _NarrowLayout extends StatelessWidget {
                   supportsDynamicIsland: supportsDynamicIsland,
                   crashStore: crashStore,
                   onClearAllLocalData: onClearAllLocalData,
+                  onOpenFeedback: onOpenFeedback,
                 ),
               },
             ),
@@ -2076,6 +2235,7 @@ class _WideLayout extends StatelessWidget {
     this.supportsDynamicIsland = false,
     this.crashStore,
     this.onClearAllLocalData,
+    this.onOpenFeedback,
   });
   final DeviceStore device;
   final RecordingStatusController recordingStatus;
@@ -2096,6 +2256,7 @@ class _WideLayout extends StatelessWidget {
   final bool supportsDynamicIsland;
   final KeyValueStore? crashStore;
   final Future<void> Function()? onClearAllLocalData;
+  final VoidCallback? onOpenFeedback;
 
   @override
   Widget build(BuildContext context) {
@@ -2145,6 +2306,7 @@ class _WideLayout extends StatelessWidget {
                       supportsDynamicIsland: supportsDynamicIsland,
                       crashStore: crashStore,
                       onClearAllLocalData: onClearAllLocalData,
+                      onOpenFeedback: onOpenFeedback,
                     ),
                   },
                 ),

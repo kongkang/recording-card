@@ -23,6 +23,7 @@ import '../../services/ai/summary_checkpoint_store.dart';
 import '../../services/ai/summary_generator.dart';
 import '../../services/audio/live_audio_recorder.dart';
 import '../../services/audio/recording_status.dart';
+import '../../services/feedback/app_diagnostics_log.dart';
 import '../../services/media/media_backup_service.dart';
 import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/photos/photo_library_service.dart';
@@ -1622,6 +1623,10 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<String?> syncRecordings() async {
+    AppDiagnosticsLog.instance.logAction(
+      'sync',
+      'syncRecordings triggered (live=$_isActivelyRecording)',
+    );
     // 场景 A · 录音进行中（硬件实时流 / 本机麦克风）：
     // 不停录、不请求蓝牙 FILE_LIST；若之前在拉取离线切片则先礼让暂停，
     // 防止实时刷新在 pipeline._waitUntilIdle() 上无限等待。
@@ -1964,6 +1969,7 @@ class AppStore extends ChangeNotifier {
 
   // ── 根导航 ──────────────────────────────────────────────
   void go(RootTab tab) {
+    AppDiagnosticsLog.instance.logAction('nav', 'tab -> ${tab.name}');
     rootTab = tab;
     subStack = [];
     _persist();
@@ -2008,8 +2014,10 @@ class AppStore extends ChangeNotifier {
     navSub(RouteEntry('sum', id), fresh: fresh);
   }
 
-  void openSettingSub(String id, {bool fresh = true}) =>
-      navSub(RouteEntry('setsub', id), fresh: fresh);
+  void openSettingSub(String id, {bool fresh = true}) {
+    AppDiagnosticsLog.instance.logAction('nav', 'setting_sub -> $id');
+    navSub(RouteEntry('setsub', id), fresh: fresh);
+  }
 
   void openUnclassified(int dayOffset, {bool fresh = true}) {
     if (selMode) return;

@@ -34,6 +34,8 @@
 		AD1122330003000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AD1122330001000000000001 /* PrivacyInfo.xcprivacy */; };
 		BC1122330003000000000001 /* RecordingCardActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000001 /* RecordingCardActivityAttributes.swift */; };
 		BC1122330003000000000002 /* PhoneMicBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000002 /* PhoneMicBridge.swift */; };
+		FB2026121600030000000001 /* ShakeDetectorBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2026121600010000000001 /* ShakeDetectorBridge.swift */; };
+		FB2026121600030000000002 /* FeedbackAudioBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2026121600010000000002 /* FeedbackAudioBridge.swift */; };
 		BC1122330003000000000003 /* LiveActivityBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000003 /* LiveActivityBridge.swift */; };
 		BC1122330003000000000004 /* RecordingCardActionIntent.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000004 /* RecordingCardActionIntent.swift */; };
 		BC1122330003000000000005 /* RecordingCardActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC1122330001000000000001 /* RecordingCardActivityAttributes.swift */; };
@@ -223,6 +225,8 @@
 		B1CBA369C00A920EDD200801 /* llama.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; name = llama.xcframework; path = Frameworks/llama.xcframework; sourceTree = "<group>"; };
 		BC1122330001000000000001 /* RecordingCardActivityAttributes.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RecordingCardActivityAttributes.swift; sourceTree = "<group>"; };
 		BC1122330001000000000002 /* PhoneMicBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = PhoneMicBridge.swift; sourceTree = "<group>"; };
+		FB2026121600010000000001 /* ShakeDetectorBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = ShakeDetectorBridge.swift; sourceTree = "<group>"; };
+		FB2026121600010000000002 /* FeedbackAudioBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = FeedbackAudioBridge.swift; sourceTree = "<group>"; };
 		BC1122330001000000000003 /* LiveActivityBridge.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = LiveActivityBridge.swift; sourceTree = "<group>"; };
 		BC1122330001000000000004 /* RecordingCardActionIntent.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RecordingCardActionIntent.swift; sourceTree = "<group>"; };
 		BC1122330001000000000005 /* RecordingCardLiveActivityBundle.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = RecordingCardLiveActivityBundle.swift; sourceTree = "<group>"; };
@@ -424,6 +428,8 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				AA11BB22CC33DD44EE55FF66 /* SceneDelegate.swift */,
 				BC1122330001000000000002 /* PhoneMicBridge.swift */,
+				FB2026121600010000000001 /* ShakeDetectorBridge.swift */,
+				FB2026121600010000000002 /* FeedbackAudioBridge.swift */,
 				BC1122330001000000000003 /* LiveActivityBridge.swift */,
 				BC1122330001000000000004 /* RecordingCardActionIntent.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -946,6 +952,8 @@
 				AA11BB22CC33DD44EE55FF77 /* SceneDelegate.swift in Sources */,
 				BC1122330003000000000001 /* RecordingCardActivityAttributes.swift in Sources */,
 				BC1122330003000000000002 /* PhoneMicBridge.swift in Sources */,
+				FB2026121600030000000001 /* ShakeDetectorBridge.swift in Sources */,
+				FB2026121600030000000002 /* FeedbackAudioBridge.swift in Sources */,
 				BC1122330003000000000003 /* LiveActivityBridge.swift in Sources */,
 				BC1122330003000000000004 /* RecordingCardActionIntent.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
