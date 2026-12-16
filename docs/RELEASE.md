@@ -164,6 +164,8 @@ App Store Connect 需要填：
 
 #### 当前测试构建记录
 
+- **`1.0.4 (2026121601)`**：Build ID `590821d3-7ba5-44fa-86cf-ef73933522da`，上传日期 `2026-12-16`，有效期至 `2027-03-16`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已开启 `autoNotifyEnabled=true` 全员自动通知并写入 `zh-Hans` / `en-US` `whatsNew`（摇一摇快速反馈与首次引导、设置顶部「内容反馈」入口、Bug 必带脱敏运行与报错日志及可选原始数据上传、新需求长语音录制转写与原始音频/文本同传），内部测试已配置自动分发，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已提交审核（`WAITING_FOR_REVIEW`，过审后将自动向全员推送更新通知）。
+
 - **`1.0.1 (2026120702)`**：Build ID `b4265897-9001-46de-9dc6-c529dfd5424d`，上传日期 `2026-12-07`，有效期至 `2027-03-07`，`processingState: VALID`，内部测试 `IN_BETA_TESTING`（`autoNotifyEnabled=true`），已写入 `zh-Hans` `whatsNew`（专业应用扩展平台、「销售助手」、宿主级原生 Drawer、二级页滚动保留与设置优化）并加入外部测试组（`READY_FOR_BETA_SUBMISSION`，同版本下前序 `2026120601` 正处于 `WAITING_FOR_REVIEW` 队列），出口合规 `usesNonExemptEncryption=false`。
 - **`1.0.0 (2026120101)`**：Build ID `31e58f83-0b80-4994-9280-661815929855`，上传日期 `2026-12-01`，有效期至 `2027-02-28`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明点一机 V1 按键行为设置写入设备并持久保存、断连或手机不在身边也能本地起停录音并在重连后自动同步，以及修复设备端已执行录音开关时 App 重复翻转录音），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
 - **`1.0.0 (2026112902)`**：Build ID `3b1a0b3c-3cb1-4927-b289-b8342d5e33b9`，上传日期 `2026-11-29`，有效期至 `2027-02-27`，状态 `VALID` / `APPROVED` / `IN_BETA_TESTING`（内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true` 全员自动通知，已写入 `zh-Hans` `whatsNew` 说明修复点一机 V1 历史断连事件引发的第 2/3 次反复重连、连拍断连与切换环境重连卡死、拍照 180° 倒置自动摆正以及最新第三方硬件适配），出口合规 `usesNonExemptEncryption=false`（统一主端 + Watch 包）。
