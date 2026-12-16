@@ -9,6 +9,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'core/dev/dev_driver.dart';
 import 'core/platform/crash_guard.dart';
 import 'core/storage/storage.dart';
+import 'services/feedback/app_diagnostics_log.dart';
 import 'core/store/agent_config_store.dart';
 import 'core/store/app_store.dart';
 import 'core/store/device_store.dart';
@@ -65,7 +66,8 @@ Future<void> main() async {
   // 限制图片解码缓存上限，避免长 Timeline 相册缩略图堆积触发 iOS Jetsam 杀后台
   PaintingBinding.instance.imageCache.maximumSize = 80;
   PaintingBinding.instance.imageCache.maximumSizeBytes = 32 << 20;
-  // 崩溃兜底要在 runApp 之前装好，否则启动期异常会直接白屏且无迹可查
+  // 全局日志与崩溃兜底要在 runApp 之前装好，否则启动期异常与日志无迹可查
+  AppDiagnosticsLog.instance.install();
   installCrashHandlers();
   KeyValueStore? prefs;
   SettingsStore settings;
@@ -802,6 +804,9 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
               membership: _membership,
               memoryGuard: _memoryGuard,
               localLlm: _localLlm,
+              showShakeFeedbackGuide: true,
+              prefs: widget.prefs,
+              recordingStore: _recordingStore,
             );
           }
           return LoginPage(

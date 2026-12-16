@@ -59,6 +59,8 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private var speechChannel: MethodChannel? = null
     private var systemSpeechBridge: SystemSpeechBridge? = null
     private var phoneMicBridge: PhoneMicBridge? = null
+    private var shakeDetectorBridge: ShakeDetectorBridge? = null
+    private var feedbackAudioBridge: FeedbackAudioBridge? = null
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
@@ -139,6 +141,14 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         val micBridge = PhoneMicBridge(this)
         micBridge.register(messenger)
         phoneMicBridge = micBridge
+
+        val shakeBridge = ShakeDetectorBridge(this)
+        shakeBridge.register(messenger)
+        shakeDetectorBridge = shakeBridge
+
+        val fbAudioBridge = FeedbackAudioBridge(this)
+        fbAudioBridge.register(messenger)
+        feedbackAudioBridge = fbAudioBridge
 
         MethodChannel(messenger, BLUETOOTH_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -528,6 +538,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         if (phoneMicBridge?.onRequestPermissionsResult(requestCode, grantResults) == true) {
             return
         }
+        if (feedbackAudioBridge?.onRequestPermissionsResult(requestCode, grantResults) == true) {
+            return
+        }
         if (requestCode == REQ_BLE_PERM) {
             val res = pendingBlePermResult
             pendingBlePermResult = null
@@ -622,7 +635,21 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         result.success(true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        shakeDetectorBridge?.onResume()
+    }
+
+    override fun onPause() {
+        shakeDetectorBridge?.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        shakeDetectorBridge?.destroy()
+        shakeDetectorBridge = null
+        feedbackAudioBridge?.destroy()
+        feedbackAudioBridge = null
         phoneMicBridge?.destroy()
         phoneMicBridge = null
         systemSpeechBridge?.destroy()

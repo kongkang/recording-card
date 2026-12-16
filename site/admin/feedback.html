@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>用户反馈管理后台 · 录音卡</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" type="image/svg+xml" href="../assets/icon.svg">
+  <style>
+    :root {
+      --bg: #FAFAF8;
+      --surface: #FFFFFF;
+      --well: #F2F2ED;
+      --ink: #1D1D1F;
+      --ink-2: #48484D;
+      --muted: #7A7A80;
+      --rule: #E4E4E0;
+      --rule-strong: #C9C9C4;
+      --accent: #1D1D1F;
+      --bug: #D93025;
+      --bug-bg: #FDECEA;
+      --feat: #0F62FE;
+      --feat-bg: #EDF4FF;
+      --ok: #1F7A34;
+      --ok-bg: #EAF7ED;
+      --warn: #B26A00;
+      --warn-bg: #FFF5E5;
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    [hidden] { display: none !important; }
+
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(250, 250, 248, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--rule);
+    }
+
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .brand img { width: 26px; height: 26px; border-radius: 6px; }
+    .brand-sub { font-weight: 500; color: var(--muted); font-size: 13px; }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 14px;
+      border-radius: 8px;
+      border: 1px solid var(--ink);
+      background: var(--ink);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-ghost {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--rule-strong);
+    }
+    .btn-sm { height: 30px; padding: 0 10px; font-size: 12px; }
+
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* Login Card */
+    .login-wrap {
+      max-width: 440px;
+      margin: 56px auto;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+    }
+    .login-wrap h1 { font-size: 20px; margin-bottom: 6px; }
+    .login-desc { color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: var(--well);
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .auth-tab {
+      border: none;
+      background: transparent;
+      padding: 7px 10px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-2);
+      cursor: pointer;
+    }
+    .auth-tab.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+    }
+
+    .field { margin-bottom: 14px; }
+    .field label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+      margin-bottom: 6px;
+    }
+    .input, select, textarea {
+      width: 100%;
+      border: 1px solid var(--rule-strong);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 13.5px;
+      padding: 8px 11px;
+    }
+    .input:focus, select:focus, textarea:focus {
+      outline: 2px solid rgba(29, 29, 31, 0.16);
+      border-color: var(--ink);
+    }
+    .otp-row {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 8px;
+    }
+    .msg-line {
+      margin-top: 10px;
+      font-size: 12.5px;
+      min-height: 18px;
+      color: var(--bug);
+    }
+    .msg-line.ok { color: var(--ok); }
+
+    /* Stats */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat-val { font-size: 24px; font-weight: 700; margin-top: 2px; }
+
+    /* Filters */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 16px;
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-md);
+      padding: 12px;
+    }
+    .filter-bar select { width: auto; min-width: 130px; }
+    .filter-bar .search-input { flex: 1; min-width: 200px; }
+
+    /* Split layout */
+    .workspace {
+      display: grid;
+      grid-template-columns: 420px minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .list-panel, .detail-panel {
+      background: var(--surface);
+      border: 1px solid var(--rule);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .list-panel { max-height: calc(100vh - 230px); overflow-y: auto; }
+    .fb-row {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--rule);
+      cursor: pointer;
+      transition: background 0.12s ease;
+    }
+    .fb-row:last-child { border-bottom: none; }
+    .fb-row:hover { background: var(--bg); }
+    .fb-row.active { background: var(--well); }
+
+    .fb-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--well);
+      color: var(--ink-2);
+    }
+    .badge-bug { background: var(--bug-bg); color: var(--bug); }
+    .badge-feature { background: var(--feat-bg); color: var(--feat); }
+    .badge-new { background: var(--warn-bg); color: var(--warn); }
+    .badge-resolved { background: var(--ok-bg); color: var(--ok); }
+    .fb-time { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+    .fb-title { font-weight: 600; font-size: 14px; color: var(--ink); margin-bottom: 4px; }
+    .fb-meta { font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+
+    .detail-panel { padding: 22px; min-height: 460px; }
+    .empty-state {
+      padding: 72px 24px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .det-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--rule);
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+    }
+    .det-title { font-size: 18px; font-weight: 700; margin-top: 6px; }
+    .det-id { font-family: var(--font-mono); font-size: 12px; color: var(--muted); }
+
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      padding: 12px;
+      background: var(--bg);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      margin-bottom: 16px;
+      font-size: 12.5px;
+    }
+    .meta-k { color: var(--muted); font-size: 11.5px; }
+    .meta-v { font-weight: 600; word-break: break-word; }
+
+    .sec-block { margin-bottom: 18px; }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .sec-head h3 { font-size: 13.5px; font-weight: 700; }
+
+    .text-box {
+      background: var(--bg);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      padding: 12px 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 13.5px;
+    }
+
+    .log-box {
+      background: #17181A;
+      color: #EAECEF;
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.55;
+      max-height: 320px;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .att-list { display: flex; flex-direction: column; gap: 10px; }
+    .att-card {
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      padding: 12px;
+      background: var(--bg);
+    }
+    .att-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .att-name { font-weight: 600; font-size: 13px; }
+    .att-sub { font-size: 12px; color: var(--muted); }
+    audio { width: 100%; margin-top: 8px; height: 36px; }
+
+    .triage-box {
+      border-top: 1px solid var(--rule);
+      padding-top: 16px;
+      margin-top: 18px;
+      display: grid;
+      grid-template-columns: 180px 1fr auto;
+      gap: 10px;
+      align-items: start;
+    }
+
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; }
+      .list-panel { max-height: 340px; }
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .meta-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .triage-box { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="../index.html">
+        <img src="../assets/icon.svg" alt="录音卡">
+        <span>录音卡</span>
+        <span class="brand-sub">· 用户反馈后台</span>
+      </a>
+      <div class="top-actions">
+        <span id="admin-principal" class="brand-sub" hidden></span>
+        <button id="btn-refresh" class="btn btn-ghost btn-sm" type="button" hidden>刷新</button>
+        <button id="btn-logout" class="btn btn-ghost btn-sm" type="button" hidden>退出登录</button>
+        <a class="btn btn-ghost btn-sm" href="../index.html">返回官网</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="login-view" class="login-wrap" hidden>
+      <h1>反馈管理后台登录</h1>
+      <p class="login-desc">查看 App 提交的 Bug 报错日志、原始数据与语音需求反馈。</p>
+
+      <div class="auth-tabs" role="tablist">
+        <button id="tab-otp" class="auth-tab active" type="button">邮箱验证码登录</button>
+        <button id="tab-token" class="auth-tab" type="button">管理员口令登录</button>
+      </div>
+
+      <form id="form-otp">
+        <div class="field">
+          <label for="otp-email">管理员邮箱</label>
+          <div class="otp-row">
+            <input id="otp-email" class="input" type="email" placeholder="support@reai.chat" autocomplete="email" required>
+            <button id="btn-send-otp" class="btn btn-ghost" type="button">发送验证码</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="otp-code">6 位验证码</label>
+          <input id="otp-code" class="input" type="text" inputmode="numeric" maxlength="6" placeholder="输入邮件验证码">
+        </div>
+        <button id="btn-verify-otp" class="btn" type="submit" style="width:100%">登录后台</button>
+      </form>
+
+      <form id="form-token" hidden>
+        <div class="field">
+          <label for="admin-token">管理员口令</label>
+          <input id="admin-token" class="input" type="password" placeholder="输入 FEEDBACK_ADMIN_TOKEN" autocomplete="current-password">
+        </div>
+        <button id="btn-login-token" class="btn" type="submit" style="width:100%">口令登录</button>
+      </form>
+
+      <div id="login-msg" class="msg-line" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="dashboard-view" hidden>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">全部反馈</div>
+          <div id="stat-all" class="stat-val">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Bug 反馈</div>
+          <div id="stat-bug" class="stat-val">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">新需求</div>
+          <div id="stat-feature" class="stat-val">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">待处理</div>
+          <div id="stat-new" class="stat-val">0</div>
+        </div>
+      </div>
+
+      <div class="filter-bar">
+        <select id="filter-type" aria-label="筛选类型">
+          <option value="">全部类型</option>
+          <option value="bug">Bug 反馈</option>
+          <option value="feature">新需求</option>
+        </select>
+        <select id="filter-status" aria-label="筛选状态">
+          <option value="">全部状态</option>
+          <option value="new">待处理</option>
+          <option value="triaging">排查中</option>
+          <option value="resolved">已解决</option>
+          <option value="closed">已关闭</option>
+        </select>
+        <input id="filter-query" class="input search-input" type="search" placeholder="搜索标题、描述、联系方式、设备型号或日志关键词…">
+        <button id="btn-search" class="btn btn-sm" type="button">查询</button>
+      </div>
+
+      <div class="workspace">
+        <div id="feedback-list" class="list-panel">
+          <div class="empty-state">加载中…</div>
+        </div>
+        <div id="feedback-detail" class="detail-panel">
+          <div class="empty-state">在左侧选择一条反馈查看日志、原始数据与语音内容</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="../assets/admin-feedback.js"></script>
+</body>
+</html>
