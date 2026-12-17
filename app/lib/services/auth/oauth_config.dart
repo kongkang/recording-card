@@ -29,6 +29,9 @@ class OAuthConfig {
     required this.revokeUrl,
     this.socialProvidersUrl,
     this.socialProvidersOverride,
+    this.wechatMiniProgramStartUrl,
+    this.wechatWebStatusUrl,
+    this.oauthPublicAppUrl,
     required this.clientId,
     required this.redirectUri,
     required this.scope,
@@ -101,6 +104,8 @@ class OAuthConfig {
       revokeUrl: sibling('/oauth/revoke'),
       socialProvidersUrl: sibling('/auth/social/providers'),
       socialProvidersOverride: _resolveSocialProvidersOverride(),
+      wechatMiniProgramStartUrl: sibling('/auth/wechat/miniprogram/start'),
+      wechatWebStatusUrl: sibling('/auth/wechat/web/status'),
       clientId: cfg.normalizedOAuthClientId,
       redirectUri: redirect,
       scope: scope,
@@ -194,6 +199,15 @@ class OAuthConfig {
   /// 编译期覆盖社会化登录渠道白名单（null = 以服务端查询为准）。
   final Set<String>? socialProvidersOverride;
 
+  /// 手机浏览器/客户端唤起外脑AI小程序免扫码登录端点（`/auth/wechat/miniprogram/start`）。
+  final String? wechatMiniProgramStartUrl;
+
+  /// 微信网页/小程序登录状态轮询端点（`/auth/wechat/web/status`）。
+  final String? wechatWebStatusUrl;
+
+  /// OAuth 公开应用元数据端点覆盖值（缺省按 [authUrl] 同源与 [clientId] 派生）。
+  final String? oauthPublicAppUrl;
+
   /// public client id（空 = 未配置登录服务）。
   final String clientId;
 
@@ -244,6 +258,27 @@ class OAuthConfig {
     return uri?.scheme ?? '';
   }
 
+  /// 小程序免扫码登录启动端点（显式覆盖优先，缺省按 [authUrl] 同源派生）。
+  String? get resolvedWechatMiniProgramStartUrl =>
+      wechatMiniProgramStartUrl ?? _siblingPath('/auth/wechat/miniprogram/start');
+
+  /// 微信登录状态轮询端点（显式覆盖优先，缺省按 [authUrl] 同源派生）。
+  String? get resolvedWechatWebStatusUrl =>
+      wechatWebStatusUrl ?? _siblingPath('/auth/wechat/web/status');
+
+  /// OAuth 公开应用元数据端点（用于获取定义版本与 scope 版本）。
+  String? get resolvedOAuthPublicAppUrl {
+    if (oauthPublicAppUrl != null) return oauthPublicAppUrl;
+    final trimmed = clientId.trim();
+    if (trimmed.isEmpty) return null;
+    return _siblingPath('/oauth/apps/${Uri.encodeComponent(trimmed)}/public');
+  }
+
+  String? _siblingPath(String path) {
+    final origin = authUrl == null ? null : _originOf(authUrl!);
+    return origin == null ? null : '$origin$path';
+  }
+
   /// 派生一份新配置（测试 / 联调覆盖字段用，避免到处 new 长构造）。
   OAuthConfig copyWith({
     String? baseUrl,
@@ -253,6 +288,9 @@ class OAuthConfig {
     String? revokeUrl,
     String? socialProvidersUrl,
     Set<String>? socialProvidersOverride,
+    String? wechatMiniProgramStartUrl,
+    String? wechatWebStatusUrl,
+    String? oauthPublicAppUrl,
     String? clientId,
     String? redirectUri,
     String? scope,
@@ -273,6 +311,12 @@ class OAuthConfig {
       socialProvidersUrl: socialProvidersUrl ?? this.socialProvidersUrl,
       socialProvidersOverride:
           socialProvidersOverride ?? this.socialProvidersOverride,
+      wechatMiniProgramStartUrl: wechatMiniProgramStartUrl ??
+          (authUrl != null ? null : this.wechatMiniProgramStartUrl),
+      wechatWebStatusUrl: wechatWebStatusUrl ??
+          (authUrl != null ? null : this.wechatWebStatusUrl),
+      oauthPublicAppUrl: oauthPublicAppUrl ??
+          (authUrl != null || clientId != null ? null : this.oauthPublicAppUrl),
       clientId: clientId ?? this.clientId,
       redirectUri: redirectUri ?? this.redirectUri,
       scope: scope ?? this.scope,

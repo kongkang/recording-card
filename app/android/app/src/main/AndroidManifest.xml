@@ -135,6 +135,11 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="weixin" />
+        </intent>
+        <package android:name="com.tencent.mm" />
         <package android:name="com.google.android.tts" />
         <package android:name="com.google.android.as" />
         <package android:name="com.google.android.aicore" />

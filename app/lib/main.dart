@@ -689,6 +689,7 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _auth.notifyAppResumed();
       _store.setAppBackgrounded(false);
       _taskRunner?.start();
       _device.handleAppResumed();

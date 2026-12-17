@@ -80,17 +80,22 @@ class AuthService extends ChangeNotifier {
     ClientConfig? config,
     OAuthConfig? oauthConfig,
     WebAuthLauncher? launcher,
+    ExternalUrlLauncher? externalUrlLauncher,
     WechatLoginGateway? wechatGateway,
     OAuthClient? oauthClient,
     OAuthTokenStore? tokenStore,
     SecureStore? secureStore,
     Set<String>? initialSocialProviders,
+    Duration wechatMiniProgramPollInterval = const Duration(seconds: 3),
     DateTime Function()? clock,
   })  : _config = config ?? ClientConfig.instance,
         _oauthConfig = oauthConfig ??
             OAuthConfig.fromEnvironment(clientConfig: config),
+        _wechatMiniProgramPollInterval = wechatMiniProgramPollInterval,
         _clock = clock ?? DateTime.now {
     _launcher = launcher ?? const FlutterWebAuthLauncher();
+    _externalUrlLauncher =
+        externalUrlLauncher ?? const MethodChannelExternalUrlLauncher();
     final preset = initialSocialProviders ?? _oauthConfig.socialProvidersOverride;
     if (preset != null) {
       _cachedSocialProviders = Set<String>.unmodifiable(preset);
@@ -117,11 +122,13 @@ class AuthService extends ChangeNotifier {
 
   final ClientConfig _config;
   final OAuthConfig _oauthConfig;
+  final Duration _wechatMiniProgramPollInterval;
   late final OAuthClient _client;
   late final OAuthTokenStore _tokens;
   final DateTime Function() _clock;
 
   late final WebAuthLauncher _launcher;
+  late final ExternalUrlLauncher _externalUrlLauncher;
   late final WechatLoginGateway _wechat;
   bool _ownsOAuthClient = false;
 
@@ -130,6 +137,7 @@ class AuthService extends ChangeNotifier {
   bool _busy = false;
   bool _disposed = false;
   _PendingAuthorization? _pending;
+  Completer<void>? _wechatMiniProgramWakeup;
 
   /// 当前在途流程的通道（none = 空闲）；UI 据此决定哪个按钮转圈。
   AuthChannel _activeChannel = AuthChannel.none;
@@ -249,8 +257,11 @@ class AuthService extends ChangeNotifier {
   /// 走完真实 OAuth 登录：拉起浏览器授权 → 校验 state → 换 token → 拉 profile →
   /// 落密钥库 → 建立会话。
   ///
-  /// [loginType] 透传外脑 `/oauth/authorize` 白名单（如 `'apple'` / `'google'`），
-  /// 用于在授权页直接聚焦单一登录入口；[channel] 决定 UI 哪个按钮显示转圈。
+  /// [loginType] 透传外脑 `/oauth/authorize` 白名单（如 `'apple'` / `'google'` / `'wechat'`），
+  /// 用于在授权页直接聚焦单一登录入口；当 `loginType == 'wechat'` 且未指定 `loginHint` 时，
+  /// 优先尝试 `/auth/wechat/miniprogram/start` 同机拉起外脑AI小程序并轮询回调，
+  /// 若服务端返回 `available: false` 或无法拉起则优雅降级为既有网页 OAuth。
+  /// [channel] 决定 UI 哪个按钮显示转圈。
   /// 返回 null 表示登录成功；非 null 是可直接展示的错误文案。
   /// 不论成功失败都会 `notifyListeners()`。
   Future<String?> signInWithOAuth({
@@ -259,51 +270,66 @@ class AuthService extends ChangeNotifier {
     AuthChannel channel = AuthChannel.oauth,
   }) async {
     if (_busy) return '登录正在进行中，请稍候';
+    final normalizedType = loginType?.trim().toLowerCase();
+    final preferMiniProgram = normalizedType == 'wechat' &&
+        (loginHint == null || loginHint.trim().isEmpty);
+    if (preferMiniProgram) {
+      if (!kIsOAuthAuthMode) return _fail('当前构建未启用登录服务');
+      if (!_oauthConfig.isConfigured) return _fail('未配置登录服务，暂时无法登录');
+      return _executeAuthFlow(
+        channel: channel == AuthChannel.none ? AuthChannel.wechat : channel,
+        run: (epoch) => _runWechatMiniProgramFlow(epoch: epoch),
+      );
+    }
+
     final blocked = signInBlockedReason;
     if (blocked != null) return _fail(blocked);
 
+    return _executeAuthFlow(
+      channel: channel == AuthChannel.none ? AuthChannel.oauth : channel,
+      run: (epoch) => _runWebOAuthFlow(
+        epoch: epoch,
+        loginHint: loginHint,
+        loginType: loginType,
+      ),
+    );
+  }
+
+  /// 通过「外脑AI」微信小程序 URL Scheme 发起微信 OAuth 登录：
+  /// 1. 调 `POST /auth/wechat/miniprogram/start`；
+  /// 2. 若 `available: true` 且成功拉起微信，轮询 `GET /auth/wechat/web/status`（切回前台时立即唤醒轮询）；
+  /// 3. 确认后用会话 JWT 换取 OAuth PKCE 授权码与长期 `wno-` token；
+  /// 4. 若服务端返回 `available: false` 或无法拉起微信，优雅降级为既有网页 OAuth / 扫码流程。
+  Future<String?> signInWithWechatMiniProgram() async {
+    if (_busy) return '登录正在进行中，请稍候';
+    if (!kIsOAuthAuthMode) return _fail('当前构建未启用登录服务');
+    if (!_oauthConfig.isConfigured) return _fail('未配置登录服务，暂时无法登录');
+    return _executeAuthFlow(
+      channel: AuthChannel.wechat,
+      run: (epoch) => _runWechatMiniProgramFlow(epoch: epoch),
+    );
+  }
+
+  /// App 切回前台时唤醒在途的微信小程序授权状态轮询，避免无谓等待下一轮定时器。
+  void notifyAppResumed() {
+    final wakeup = _wechatMiniProgramWakeup;
+    if (wakeup != null && !wakeup.isCompleted) {
+      wakeup.complete();
+    }
+  }
+
+  Future<String?> _executeAuthFlow({
+    required AuthChannel channel,
+    required Future<String?> Function(int epoch) run,
+  }) async {
     final epoch = ++_authFlowEpoch;
     _busy = true;
-    _activeChannel = channel == AuthChannel.none ? AuthChannel.oauth : channel;
+    _activeChannel = channel;
     _lastError = null;
     _notify();
 
     try {
-      final request = _client.createAuthorizationRequest(
-        loginHint: loginHint,
-        loginType: loginType,
-      );
-      _pending = _PendingAuthorization(
-        state: request.state,
-        codeVerifier: request.pkce.codeVerifier,
-        startedAt: _clock(),
-      );
-
-      final callback = await _launcher.launch(
-        authorizeUrl: request.url,
-        callbackScheme: _oauthConfig.callbackScheme,
-      );
-      if (epoch != _authFlowEpoch) return null; // 期间已登出 / 已有新流程
-
-      final code = _extractAuthorizationCode(callback);
-      final tokenResponse = await _client.exchangeCodeForToken(
-        code: code,
-        codeVerifier: request.pkce.codeVerifier,
-      );
-      if (epoch != _authFlowEpoch) return null;
-
-      // 换到 token 后立刻用 /profile 确认身份（也验证 token 真的可用）。
-      final account = await _client.fetchProfile(tokenResponse.accessToken);
-      if (epoch != _authFlowEpoch) {
-        // 期间登出：把刚拿到的 token 落库反而会「复活」会话，直接丢弃。
-        unawaited(_revokeQuietly(tokenResponse.refreshToken ?? tokenResponse.accessToken));
-        return null;
-      }
-
-      await _tokens.saveTokens(tokenResponse, account: account);
-      _applySession(account);
-      _lastError = null;
-      return null;
+      return await run(epoch);
     } on OAuthCancelledException {
       // 用户主动取消：不当错误提示，UI 静默留在登录页并清空旧错误。
       _lastError = null;
@@ -322,11 +348,211 @@ class AuthService extends ChangeNotifier {
       return message;
     } finally {
       _pending = null;
+      _cancelMiniProgramPolling();
       if (epoch == _authFlowEpoch) {
         _busy = false;
         _activeChannel = AuthChannel.none;
       }
       _notify();
+    }
+  }
+
+  Future<String?> _runWebOAuthFlow({
+    required int epoch,
+    String? loginHint,
+    String? loginType,
+  }) async {
+    if (!_launcher.isSupported) {
+      return _fail(signInBlockedReason ?? '当前构建未内置浏览器授权组件，暂时无法完成登录');
+    }
+    final request = _client.createAuthorizationRequest(
+      loginHint: loginHint,
+      loginType: loginType,
+    );
+    _pending = _PendingAuthorization(
+      state: request.state,
+      codeVerifier: request.pkce.codeVerifier,
+      startedAt: _clock(),
+    );
+
+    final callback = await _launcher.launch(
+      authorizeUrl: request.url,
+      callbackScheme: _oauthConfig.callbackScheme,
+    );
+    if (epoch != _authFlowEpoch) return null; // 期间已登出 / 已有新流程
+
+    return _completeAuthorizationCodeLogin(
+      epoch,
+      request: request,
+      callback: callback,
+    );
+  }
+
+  Future<String?> _runWechatMiniProgramFlow({required int epoch}) async {
+    WechatMiniProgramStartResult? start;
+    try {
+      start = await _client.startWechatMiniProgramLogin();
+    } on OAuthServerException catch (e) {
+      debugPrint('[AuthService] 小程序免扫码启动不可用 (${e.code})，降级网页 OAuth');
+      start = null;
+    }
+    if (epoch != _authFlowEpoch) return null;
+
+    final openlink = start?.openlink;
+    final state = start?.state;
+    if (start == null ||
+        !start.available ||
+        openlink == null ||
+        state == null ||
+        !_externalUrlLauncher.isSupported) {
+      return _runWebOAuthFlow(epoch: epoch, loginType: 'wechat');
+    }
+
+    final launched = await _externalUrlLauncher.launch(openlink);
+    if (epoch != _authFlowEpoch) return null;
+    if (!launched) {
+      debugPrint('[AuthService] 无法拉起微信客户端，降级网页 OAuth');
+      return _runWebOAuthFlow(epoch: epoch, loginType: 'wechat');
+    }
+
+    final ttl = start.expiresIn > Duration.zero &&
+            start.expiresIn <= const Duration(minutes: 10)
+        ? start.expiresIn
+        : const Duration(minutes: 5);
+    final deadline = _clock().add(ttl);
+
+    while (epoch == _authFlowEpoch) {
+      await _waitForMiniProgramPollTick(_wechatMiniProgramPollInterval);
+      if (epoch != _authFlowEpoch) return null;
+      if (_clock().isAfter(deadline)) {
+        return _fail('微信登录超时，请重试');
+      }
+
+      WechatWebLoginStatusResult status;
+      try {
+        status = await _client.pollWechatWebLoginStatus(state);
+      } on OAuthNetworkException {
+        if (_clock().isAfter(deadline)) rethrow;
+        continue;
+      } on OAuthServerException catch (e) {
+        if ((e.statusCode ?? 0) >= 500 && !_clock().isAfter(deadline)) {
+          continue;
+        }
+        rethrow;
+      }
+      if (epoch != _authFlowEpoch) return null;
+
+      switch (status.status) {
+        case WechatWebLoginStatus.pending:
+          continue;
+        case WechatWebLoginStatus.expired:
+        case WechatWebLoginStatus.consumed:
+          return _fail('微信登录已过期，请重试');
+        case WechatWebLoginStatus.bindingRequired:
+          return _fail('该微信尚未绑定外脑账号，请先使用外脑账号登录');
+        case WechatWebLoginStatus.confirmed:
+          final userToken = status.sessionAccessToken;
+          if (userToken == null || userToken.isEmpty) {
+            return _fail('微信登录结果缺少会话凭证，请重试');
+          }
+          return _completeMiniProgramSessionAuthorization(
+            epoch: epoch,
+            userSessionToken: userToken,
+          );
+      }
+    }
+    return null;
+  }
+
+  Future<String?> _completeMiniProgramSessionAuthorization({
+    required int epoch,
+    required String userSessionToken,
+  }) async {
+    try {
+      final metadata = await _client.fetchPublicAppMetadata();
+      if (epoch != _authFlowEpoch) return null;
+      final request = _client.createAuthorizationRequest();
+      _pending = _PendingAuthorization(
+        state: request.state,
+        codeVerifier: request.pkce.codeVerifier,
+        startedAt: _clock(),
+      );
+      final callback = await _client.authorizeWithUserSession(
+        userSessionToken: userSessionToken,
+        authorizationRequest: request,
+        appMetadata: metadata,
+      );
+      if (epoch != _authFlowEpoch) return null;
+      return await _completeAuthorizationCodeLogin(
+        epoch,
+        request: request,
+        callback: callback,
+      );
+    } on OAuthServerException catch (e) {
+      if (epoch != _authFlowEpoch) return null;
+      if ((e.code == 'oauth_app_not_found' ||
+              e.code == 'oauth_public_release_not_published' ||
+              e.statusCode == 404) &&
+          _launcher.isSupported) {
+        return await _runWebOAuthFlow(epoch: epoch, loginType: 'wechat');
+      }
+      rethrow;
+    }
+  }
+
+  Future<String?> _completeAuthorizationCodeLogin(
+    int epoch, {
+    required OAuthAuthorizationRequest request,
+    required Uri callback,
+  }) async {
+    final code = _extractAuthorizationCode(callback);
+    final tokenResponse = await _client.exchangeCodeForToken(
+      code: code,
+      codeVerifier: request.pkce.codeVerifier,
+    );
+    if (epoch != _authFlowEpoch) {
+      unawaited(
+        _revokeQuietly(tokenResponse.refreshToken ?? tokenResponse.accessToken),
+      );
+      return null;
+    }
+
+    // 换到 token 后立刻用 /profile 确认身份（也验证 token 真的可用）。
+    final account = await _client.fetchProfile(tokenResponse.accessToken);
+    if (epoch != _authFlowEpoch) {
+      // 期间登出：把刚拿到的 token 落库反而会「复活」会话，直接丢弃。
+      unawaited(
+        _revokeQuietly(tokenResponse.refreshToken ?? tokenResponse.accessToken),
+      );
+      return null;
+    }
+
+    await _tokens.saveTokens(tokenResponse, account: account);
+    _applySession(account);
+    _lastError = null;
+    return null;
+  }
+
+  Future<void> _waitForMiniProgramPollTick(Duration interval) async {
+    final completer = Completer<void>();
+    _wechatMiniProgramWakeup = completer;
+    final timer = Timer(interval, () {
+      if (!completer.isCompleted) completer.complete();
+    });
+    try {
+      await completer.future;
+    } finally {
+      timer.cancel();
+      if (identical(_wechatMiniProgramWakeup, completer)) {
+        _wechatMiniProgramWakeup = null;
+      }
+    }
+  }
+
+  void _cancelMiniProgramPolling() {
+    final wakeup = _wechatMiniProgramWakeup;
+    if (wakeup != null && !wakeup.isCompleted) {
+      wakeup.complete();
     }
   }
 
@@ -546,6 +772,7 @@ class AuthService extends ChangeNotifier {
     _authFlowEpoch++;
     _busy = false;
     _activeChannel = AuthChannel.none;
+    _cancelMiniProgramPolling();
     _wechat.cancelPendingAuthorization();
     _dropSessionLocally();
     unawaited(_revokeAndClearRemote());
@@ -569,6 +796,7 @@ class AuthService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelMiniProgramPolling();
     _wechat.cancelPendingAuthorization();
     _apiClient?.close();
     _apiClient = null;
