@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
@@ -261,22 +262,46 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
         MethodChannel(messenger, OAUTH_CHANNEL)
             .setMethodCallHandler { call, result ->
-                if (call.method != "authenticate") {
-                    result.notImplemented()
-                    return@setMethodCallHandler
+                when (call.method) {
+                    "authenticate" -> {
+                        val url = call.argument<String>("url")
+                        if (url.isNullOrBlank()) {
+                            result.error("BAD_URL", "missing url", null)
+                            return@setMethodCallHandler
+                        }
+                        pendingAuth?.error("CANCELED", "replaced", null)
+                        pendingAuth = result
+                        startActivityForResult(
+                            Intent(this, OAuthWebActivity::class.java)
+                                .putExtra(OAuthWebActivity.EXTRA_URL, url),
+                            AUTH_REQUEST,
+                        )
+                    }
+                    "openExternalUrl" -> {
+                        val rawUrl = call.argument<String>("url")?.trim()
+                        val uri = if (rawUrl.isNullOrEmpty()) null else try {
+                            Uri.parse(rawUrl)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val scheme = uri?.scheme?.lowercase()
+                        if (uri == null || scheme !in setOf("weixin", "wechat", "https", "http")) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            startActivity(
+                                Intent(Intent.ACTION_VIEW, uri).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                },
+                            )
+                            result.success(true)
+                        } catch (_: Throwable) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
                 }
-                val url = call.argument<String>("url")
-                if (url.isNullOrBlank()) {
-                    result.error("BAD_URL", "missing url", null)
-                    return@setMethodCallHandler
-                }
-                pendingAuth?.error("CANCELED", "replaced", null)
-                pendingAuth = result
-                startActivityForResult(
-                    Intent(this, OAuthWebActivity::class.java)
-                        .putExtra(OAuthWebActivity.EXTRA_URL, url),
-                    AUTH_REQUEST,
-                )
             }
 
         MethodChannel(messenger, LOCAL_NOTIF_CHANNEL)

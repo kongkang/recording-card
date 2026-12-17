@@ -1,6 +1,7 @@
 package com.reai.recordingcard
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -10,6 +11,7 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 
 /// 在 App 内打开授权页，并在跳到 reai-mobile://callback 时把结果交回登录流程。
 /// 系统浏览器处理这个 scheme 时，外脑 App 也注册了同一回调，会弹出选择框，回不到本 App。
@@ -47,11 +49,23 @@ class OAuthWebActivity : Activity() {
                 request: WebResourceRequest,
                 error: WebResourceError,
             ) {
-                if (request.isForMainFrame) intercept(request.url)
+                if (request.isForMainFrame && isCallbackUri(request.url)) {
+                    completeCallback(request.url)
+                }
             }
         }
         setContentView(view)
         view.loadUrl(url)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView?.onResume()
+    }
+
+    override fun onPause() {
+        webView?.onPause()
+        super.onPause()
     }
 
     @Deprecated("Deprecated in Java")
@@ -71,10 +85,49 @@ class OAuthWebActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun intercept(uri: Uri): Boolean {
-        if (uri.scheme != CALLBACK_SCHEME || uri.host != CALLBACK_HOST) return false
+    private fun isCallbackUri(uri: Uri): Boolean =
+        uri.scheme == CALLBACK_SCHEME && uri.host == CALLBACK_HOST
+
+    private fun completeCallback(uri: Uri) {
         setResult(RESULT_OK, Intent().setData(uri))
         finish()
+    }
+
+    private fun intercept(uri: Uri): Boolean {
+        if (isCallbackUri(uri)) {
+            completeCallback(uri)
+            return true
+        }
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme == "http" || scheme == "https") return false
+
+        // 外脑登录页在手机端会通过 weixin://dl/business/?t=... 拉起「外脑AI」小程序；
+        // WebView 自身无法处理自定义 scheme，必须交给系统唤起微信并保留当前页等待回跳轮询。
+        try {
+            val externalIntent = if (scheme == "intent") {
+                Intent.parseUri(uri.toString(), Intent.URI_INTENT_SCHEME).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    component = null
+                    selector = null
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            } else {
+                Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            startActivity(externalIntent)
+        } catch (_: ActivityNotFoundException) {
+            if (scheme == "weixin" || scheme == "wechat") {
+                Toast.makeText(
+                    this,
+                    "未检测到微信，请使用扫码或验证码登录",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        } catch (_: Throwable) {
+            // 忽略异常 scheme，防止 WebView 跳到 ERR_UNKNOWN_URL_SCHEME 错误页。
+        }
         return true
     }
 

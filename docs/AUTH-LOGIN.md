@@ -103,6 +103,19 @@
    - **回跳后页面提示「登录已过期，请重新登录」**：客户端把后端 OAuth 错误 `invalid_grant` 映射为此文案，**并非时间问题**；常见根因是微信开放平台 `AppSecret` 未生成/重置未同步，或 `block2.wainao.chat/admin/site-secrets` 中缺少/写错了 `WECHAT_LOGIN_MOBILE_SECRET_WX929549126F19F795`（服务端日志表现为 `wechat access_token 微信错误 errcode=40029 errmsg=invalid code`）。
    - **刚改好 AASA 仍无法回跳**：确认 `app-site-association.cdn-apple.com` 是否还在 3600s 边缘 404 缓存期内；等刷新后重装 App 验证。
 
+### 4.1 微信小程序 URL Scheme 免扫码 OAuth 登录（2026-12-17 对接）
+
+配合外脑平台 PR #2277（`71809d68f`），移动端已补齐对「外脑AI」微信小程序 URL Scheme 免扫码登录及优雅降级支持：
+
+1. **网页 OAuth 授权页路径（`signInWithOAuth`）**：
+   - iOS `ASWebAuthenticationSession` 与 Android `OAuthWebActivity` 均已打通 `weixin://dl/business/?t=...` 外部唤起；其中 `OAuthWebActivity` 会拦截 `weixin://` / `wechat://` / `intent://` 并交给系统拉起微信、透传 `onResume`/`onPause` 以保持回跳轮询，未装微信时留在授权页并提示改用扫码或验证码。
+   - `AndroidManifest.xml` `<queries>` 已声明 `weixin` scheme 与 `com.tencent.mm`。
+2. **原生端直连小程序 OAuth 路径（`AuthService.signInWithWechatMiniProgram` / `signInWithOAuth(loginType: 'wechat')`）**：
+   - 先请求 `POST /auth/wechat/miniprogram/start`；
+   - 若服务端返回 `available: true` 且成功通过系统通道（`com.reai.recordingcard/oauth` → `openExternalUrl`）拉起 `openlink`，进入 `GET /auth/wechat/web/status?state=...` 轮询，并在 `main.dart` `AppLifecycleState.resumed` 时通过 `AuthService.notifyAppResumed()` 立即唤醒轮询；
+   - 确认后携会话 JWT 调 `GET /oauth/apps/:clientId/public` 与 `POST /oauth/authorize`（PKCE S256）换取授权码与长期 `wno-` token；
+   - 若服务端返回 `available: false`（如 `miniprogram_not_configured`）或无法拉起微信，则**自动优雅降级**到既有网页 OAuth（`login_type=wechat`）/ 扫码流程，不破坏现有登录。
+
 ---
 
 ## 5. Google 登录启用方式

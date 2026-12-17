@@ -26,6 +26,7 @@ import StoreKit
   private var bluetoothChannel: FlutterMethodChannel?
   private var appleAssetBridge: AppleAssetPackBridge?
   private var photoChannel: FlutterMethodChannel?
+  private var oauthChannel: FlutterMethodChannel?
 
   private var centralManager: CBCentralManager?
   private var pendingResult: FlutterResult?
@@ -122,6 +123,34 @@ import StoreKit
     }
     ShakeDetectorBridge.shared.register(with: registrar.messenger())
     FeedbackAudioBridge.shared.register(with: registrar.messenger())
+
+    let authChannel = FlutterMethodChannel(
+      name: "com.reai.recordingcard/oauth",
+      binaryMessenger: registrar.messenger()
+    )
+    authChannel.setMethodCallHandler { call, result in
+      guard call.method == "openExternalUrl" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let args = call.arguments as? [String: Any]
+      let rawUrl = (args?["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      guard
+        !rawUrl.isEmpty,
+        let url = URL(string: rawUrl),
+        let scheme = url.scheme?.lowercased(),
+        ["weixin", "wechat", "https", "http"].contains(scheme)
+      else {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async {
+        UIApplication.shared.open(url, options: [:]) { success in
+          result(success)
+        }
+      }
+    }
+    oauthChannel = authChannel
   }
 
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

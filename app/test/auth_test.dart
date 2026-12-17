@@ -1230,6 +1230,491 @@ void main() {
       expect(tester.widget<OutlinedButton>(find.byKey(const Key('login-google'))).onPressed, isNull);
     });
   });
+
+  group('AuthService（微信小程序 URL Scheme OAuth 链路与降级）', () {
+    test('OAuthConfig 派生小程序登录、状态轮询与公开应用元数据端点', () {
+      final cfg = OAuthConfig.fromEnvironment();
+      expect(
+        cfg.resolvedWechatMiniProgramStartUrl,
+        'https://block2-api.wainao.chat/auth/wechat/miniprogram/start',
+      );
+      expect(
+        cfg.resolvedWechatWebStatusUrl,
+        'https://block2-api.wainao.chat/auth/wechat/web/status',
+      );
+      expect(
+        cfg.resolvedOAuthPublicAppUrl,
+        'https://block2-api.wainao.chat/oauth/apps/${ClientConfig.defaultOAuthClientId}/public',
+      );
+
+      final copied = cfg.copyWith(clientId: 'custom-client');
+      expect(
+        copied.resolvedOAuthPublicAppUrl,
+        'https://block2-api.wainao.chat/oauth/apps/custom-client/public',
+      );
+    });
+
+    test('OAuthClient 解析小程序启动（不可用与可用）、轮询状态与公开应用授权', () async {
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': false,
+                  'reason': 'miniprogram_not_configured',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/auth/wechat/web/status')) {
+            final state = request.url.queryParameters['state'];
+            if (state == 's-missing') return http.Response('{}', 404);
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'status': 'confirmed',
+                  'session': {
+                    'accessToken': 'supabase-jwt-1',
+                    'tokenType': 'bearer',
+                    'expiresIn': 3600,
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/apps/test-client/public')) {
+            return http.Response(
+              jsonEncode({
+                'app_definition_version': 3,
+                'redirect_uri_allowed': true,
+                'scopes': ['profile:read', 'mobile:full'],
+                'scope_descriptions': [
+                  {'scope': 'profile:read', 'definition_version': 1},
+                  {'scope': 'mobile:full', 'definition_version': 4},
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/authorize') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            expect(
+              request.headers['Authorization'],
+              'Bearer supabase-jwt-1',
+            );
+            expect(body['expected_app_definition_version'], 3);
+            expect(body['expected_scope_versions'], {
+              'mobile:full': 4,
+              'profile:read': 1,
+            });
+            return http.Response(
+              jsonEncode({
+                'redirectTo':
+                    'recording-card://callback?code=mp-oauth-code&state=${body['state']}',
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      addTearDown(client.close);
+
+      final unavailable = await client.startWechatMiniProgramLogin();
+      expect(unavailable.available, isFalse);
+      expect(unavailable.reason, 'miniprogram_not_configured');
+
+      final missingStatus = await client.pollWechatWebLoginStatus('s-missing');
+      expect(missingStatus.status, WechatWebLoginStatus.expired);
+
+      final confirmedStatus = await client.pollWechatWebLoginStatus('s-ok');
+      expect(confirmedStatus.status, WechatWebLoginStatus.confirmed);
+      expect(confirmedStatus.sessionAccessToken, 'supabase-jwt-1');
+
+      final metadata = await client.fetchPublicAppMetadata();
+      expect(metadata.appDefinitionVersion, 3);
+      expect(metadata.redirectUriAllowed, isTrue);
+
+      final authReq = client.createAuthorizationRequest();
+      final redirectUri = await client.authorizeWithUserSession(
+        userSessionToken: confirmedStatus.sessionAccessToken!,
+        authorizationRequest: authReq,
+        appMetadata: metadata,
+      );
+      expect(redirectUri.queryParameters['code'], 'mp-oauth-code');
+      expect(redirectUri.queryParameters['state'], authReq.state);
+    });
+
+    test('完整成功闭环：/miniprogram/start → 拉起微信 Scheme → 前台恢复唤醒轮询 → POST /oauth/authorize → 换 OAuth token', () async {
+      final requests = <http.Request>[];
+      var pollCount = 0;
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': true,
+                  'state': 'mp-state-1',
+                  'openlink': 'weixin://dl/business/?t=mp_scheme_1',
+                  'expiresIn': 300,
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/auth/wechat/web/status')) {
+            pollCount++;
+            if (pollCount == 1) {
+              return http.Response(
+                jsonEncode({'success': true, 'data': {'status': 'pending'}}),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'status': 'confirmed',
+                  'session': {
+                    'accessToken': 'supabase-jwt-ok',
+                    'tokenType': 'bearer',
+                    'expiresIn': 3600,
+                  },
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/apps/test-client/public')) {
+            return http.Response(
+              jsonEncode({
+                'app_definition_version': 1,
+                'redirect_uri_allowed': true,
+                'scopes': ['profile:read', 'mobile:full'],
+                'scope_descriptions': [
+                  {'scope': 'profile:read', 'definition_version': 1},
+                  {'scope': 'mobile:full', 'definition_version': 4},
+                ],
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/authorize') &&
+              request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response(
+              jsonEncode({
+                'redirectTo':
+                    'recording-card://callback?code=oauth-code-mp&state=${body['state']}',
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/token')) {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'wno-mp-access',
+                'refresh_token': 'wno-mp-refresh',
+                'token_type': 'Bearer',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/profile')) {
+            return _FakeAuthServer._json({
+              'user_id': 'u-mp',
+              'display_name': '小程序登录用户',
+            });
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      final webLauncher = _EchoLauncher();
+      final externalLauncher = FakeExternalUrlLauncher();
+      final secure = InMemorySecureStore();
+      final auth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: webLauncher,
+        externalUrlLauncher: externalLauncher,
+        secureStore: secure,
+        // 故意设长间隔，验证 notifyAppResumed() 能在切回前台时立即唤醒轮询
+        wechatMiniProgramPollInterval: const Duration(seconds: 30),
+      );
+      addTearDown(auth.dispose);
+      addTearDown(client.close);
+
+      final future = auth.signInWithWechatMiniProgram();
+      await Future<void>.delayed(Duration.zero);
+      expect(auth.isBusy, isTrue);
+      expect(auth.activeChannel, AuthChannel.wechat);
+      expect(
+        externalLauncher.lastLaunchedUrl.toString(),
+        'weixin://dl/business/?t=mp_scheme_1',
+      );
+
+      // 第一次唤醒：拿到 pending
+      auth.notifyAppResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect(pollCount, 1);
+      expect(auth.isSignedIn, isFalse);
+
+      // 第二次唤醒：拿到 confirmed → 换 OAuth token → 建会话
+      auth.notifyAppResumed();
+      expect(await future, isNull);
+      expect(auth.isSignedIn, isTrue);
+      expect(auth.session!.account, '小程序登录用户');
+      expect(webLauncher.lastAuthorizeUrl, isNull, reason: '走通小程序链路时不得弹网页');
+      expect(secure.snapshot['rc_oauth_token_bundle'], contains('wno-mp-access'));
+    });
+
+    test('优雅降级：服务端返回 available: false（miniprogram_not_configured）→ 自动降级网页 OAuth（login_type=wechat）', () async {
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': false,
+                  'reason': 'miniprogram_not_configured',
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/token')) {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'wno-fallback-access',
+                'refresh_token': 'wno-fallback-refresh',
+                'token_type': 'Bearer',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/profile')) {
+            return _FakeAuthServer._json({
+              'user_id': 'u-fallback',
+              'display_name': '降级用户',
+            });
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      final webLauncher = _EchoLauncher();
+      final externalLauncher = FakeExternalUrlLauncher();
+      final auth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: webLauncher,
+        externalUrlLauncher: externalLauncher,
+        secureStore: InMemorySecureStore(),
+      );
+      addTearDown(auth.dispose);
+      addTearDown(client.close);
+
+      final err = await auth.signInWithWechatMiniProgram();
+      expect(err, isNull);
+      expect(auth.isSignedIn, isTrue);
+      expect(auth.session!.account, '降级用户');
+      expect(externalLauncher.launchCount, 0, reason: 'available=false 时不得拉起微信 Scheme');
+      expect(
+        webLauncher.lastAuthorizeUrl?.queryParameters['login_type'],
+        'wechat',
+        reason: '降级应打开既有外脑网页 OAuth 并透传 login_type=wechat',
+      );
+    });
+
+    test('优雅降级：微信 Scheme 无法拉起或 signInWithOAuth(loginType: wechat) 均平稳降级网页 OAuth', () async {
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': true,
+                  'state': 'mp-state-2',
+                  'openlink': 'weixin://dl/business/?t=mp_2',
+                  'expiresIn': 300,
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/oauth/token')) {
+            return http.Response(
+              jsonEncode({
+                'access_token': 'wno-web-2',
+                'token_type': 'Bearer',
+                'expires_in': 3600,
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/profile')) {
+            return _FakeAuthServer._json({
+              'user_id': 'u-web-2',
+              'display_name': '网页回退用户',
+            });
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      final webLauncher = _EchoLauncher();
+      final externalLauncher = FakeExternalUrlLauncher(launchResult: false);
+      final auth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: webLauncher,
+        externalUrlLauncher: externalLauncher,
+        secureStore: InMemorySecureStore(),
+      );
+      addTearDown(auth.dispose);
+      addTearDown(client.close);
+
+      final err = await auth.signInWithOAuth(loginType: 'wechat');
+      expect(err, isNull);
+      expect(auth.isSignedIn, isTrue);
+      expect(externalLauncher.launchCount, 1);
+      expect(webLauncher.lastAuthorizeUrl?.queryParameters['login_type'], 'wechat');
+    });
+
+    test('优雅降级：available: false 且无浏览器授权组件 → 返回明确的阻塞文案，不崩溃', () async {
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': false,
+                  'reason': 'miniprogram_not_configured',
+                },
+              }),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      final auth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: _EchoLauncher(supported: false),
+        externalUrlLauncher: FakeExternalUrlLauncher(),
+        secureStore: InMemorySecureStore(),
+      );
+      addTearDown(auth.dispose);
+      addTearDown(client.close);
+
+      expect(
+        await auth.signInWithWechatMiniProgram(),
+        '当前构建未内置浏览器授权组件，暂时无法完成登录',
+      );
+      expect(auth.isSignedIn, isFalse);
+    });
+
+    test('轮询终态（binding_required / expired / 超时）与中途 signOut 代次取消', () async {
+      var statusPayload = <String, dynamic>{'status': 'binding_required'};
+      var now = DateTime(2026, 12, 17, 12, 0, 0);
+      final client = OAuthClient(
+        config: kStubOAuthConfig,
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/auth/wechat/miniprogram/start')) {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'available': true,
+                  'state': 'mp-state-term',
+                  'openlink': 'weixin://dl/business/?t=mp_term',
+                  'expiresIn': 60,
+                },
+              }),
+              200,
+            );
+          }
+          if (request.url.path.endsWith('/auth/wechat/web/status')) {
+            return http.Response(
+              jsonEncode({'success': true, 'data': statusPayload}),
+              200,
+            );
+          }
+          return http.Response('{}', 404);
+        }),
+      );
+      final auth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: _EchoLauncher(),
+        externalUrlLauncher: FakeExternalUrlLauncher(),
+        secureStore: InMemorySecureStore(),
+        wechatMiniProgramPollInterval: const Duration(milliseconds: 1),
+        clock: () => now,
+      );
+      addTearDown(auth.dispose);
+      addTearDown(client.close);
+
+      // 1) binding_required
+      expect(
+        await auth.signInWithWechatMiniProgram(),
+        '该微信尚未绑定外脑账号，请先使用外脑账号登录',
+      );
+      expect(auth.isSignedIn, isFalse);
+
+      // 2) expired
+      statusPayload = {'status': 'expired'};
+      expect(await auth.signInWithWechatMiniProgram(), '微信登录已过期，请重试');
+      expect(auth.isSignedIn, isFalse);
+
+      // 3) 超时
+      statusPayload = {'status': 'pending'};
+      final timeoutFuture = auth.signInWithWechatMiniProgram();
+      await Future<void>.delayed(Duration.zero);
+      now = now.add(const Duration(seconds: 120));
+      expect(await timeoutFuture, '微信登录超时，请重试');
+      expect(auth.isSignedIn, isFalse);
+
+      // 4) 轮询挂起期间 signOut → 立即退出且不再建会话
+      final slowAuth = AuthService(
+        oauthConfig: kStubOAuthConfig,
+        oauthClient: client,
+        launcher: _EchoLauncher(),
+        externalUrlLauncher: FakeExternalUrlLauncher(),
+        secureStore: InMemorySecureStore(),
+        wechatMiniProgramPollInterval: const Duration(seconds: 30),
+        clock: () => now,
+      );
+      addTearDown(slowAuth.dispose);
+
+      final inflight = slowAuth.signInWithWechatMiniProgram();
+      await Future<void>.delayed(Duration.zero);
+      expect(slowAuth.isBusy, isTrue);
+
+      slowAuth.signOut();
+      expect(await inflight, isNull);
+      expect(slowAuth.isBusy, isFalse);
+      expect(slowAuth.isSignedIn, isFalse);
+    });
+  });
 }
 
 /// 登录门等价装配（与 main.AppGate 同构）。

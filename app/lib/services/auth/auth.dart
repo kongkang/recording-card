@@ -4,6 +4,7 @@
 /// `import 'package:recording_card/services/auth/auth.dart';`
 library;
 
+export 'external_url_launcher.dart';
 export 'oauth_account.dart';
 export 'oauth_client.dart';
 export 'oauth_config.dart';
