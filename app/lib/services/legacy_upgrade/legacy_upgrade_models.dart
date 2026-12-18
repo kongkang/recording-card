@@ -33,12 +33,17 @@ class LegacyUpgradeMismatch {
   static const _prefix = 'LEGACY_UPGRADE_REQUIRED|';
 
   /// 解析结构化前缀：`LEGACY_UPGRADE_REQUIRED|<deviceKind>|<currentVer>|<minVer>|<message>`。
-  static LegacyUpgradeMismatch? tryParse(CardDevice device, CardException error) {
+  static LegacyUpgradeMismatch? tryParse(
+    CardDevice device,
+    CardException error,
+  ) {
     final raw = error.message.trim();
     if (!raw.startsWith(_prefix)) return null;
     final parts = raw.split('|');
     if (parts.length < 5) return null;
-    final kind = parts[1].trim().isEmpty ? device.deviceKind.code : parts[1].trim();
+    final kind = parts[1].trim().isEmpty
+        ? device.deviceKind.code
+        : parts[1].trim();
     final current = parts[2].trim();
     final minVer = parts[3].trim().isEmpty ? '0.8.12' : parts[3].trim();
     final msg = parts.sublist(4).join('|').trim();
@@ -72,7 +77,7 @@ class LegacyUpgradeSessionInfo {
       name: (json['name'] as String?) ?? '',
       deviceKind: (json['deviceKind'] as String?) ?? 'dyj_v1',
       currentVersion: (json['currentVersion'] as String?) ?? '',
-      targetVersion: (json['targetVersion'] as String?) ?? '0.8.15',
+      targetVersion: (json['targetVersion'] as String?) ?? '',
       wifiEnabled: json['wifiEnabled'] == true,
       wifiConnected: json['wifiConnected'] == true,
       currentSsid: (rawSsid == null || rawSsid.isEmpty) ? null : rawSsid,
@@ -130,7 +135,7 @@ class LegacyUpgradeResult {
       LegacyUpgradeResult(
         deviceId: (json['deviceId'] as String?) ?? '',
         name: (json['name'] as String?) ?? '',
-        targetVersion: (json['targetVersion'] as String?) ?? '0.8.15',
+        targetVersion: (json['targetVersion'] as String?) ?? '',
       );
 
   final String deviceId;
@@ -150,27 +155,21 @@ class LegacyTargetOtaSpec {
     final data = raw['data'] is Map<String, dynamic>
         ? raw['data'] as Map<String, dynamic>
         : raw;
-    final url =
-        (data['url'] as String? ?? data['downloadUrl'] as String? ?? '').trim();
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      return null;
-    }
+    final url = (data['url'] as String? ?? data['downloadUrl'] as String? ?? '')
+        .trim();
     final ver =
         (data['versionName'] as String? ?? data['version'] as String? ?? '')
             .trim()
             .replaceFirst(RegExp(r'^[vV]'), '');
-    final codeNum = data['versionCode'];
-    final code = codeNum is num
-        ? codeNum.toInt()
-        : int.tryParse(codeNum?.toString().trim() ?? '') ?? 0;
-    if (ver.isEmpty || code <= 0) {
+    final code = data['versionCode'];
+    if (code is! int || code < 815 || code > 0x7fffffff) return null;
+    final expected = '${code ~/ 10000}.${code ~/ 100 % 100}.${code % 100}';
+    if (ver != expected ||
+        (data['version'] != null && data['version'] != expected) ||
+        url != 'https://hdd.dev.reai.com/ota/dyj1/app-$code.apk') {
       return null;
     }
-    return LegacyTargetOtaSpec(
-      versionName: ver,
-      versionCode: code,
-      url: url,
-    );
+    return LegacyTargetOtaSpec(versionName: ver, versionCode: code, url: url);
   }
 
   final String versionName;

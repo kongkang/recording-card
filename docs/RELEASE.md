@@ -1,5 +1,13 @@
 # 录音卡 · 上架发布手册
 
+## 二代录音卡 OTA 发布检查
+
+正式版直接从 https://block2-api.wainao.chat/api/ota/info 查询 main 和 wifi，仅接受 https://hdd.dev.reai.com/ota/dyj2/ 下与清单版本一致的正式文件。主站不可用时提示重试。旧站只为存量客户端转发，禁止把它写回新版。客户的录音接收地址单独配置。
+
+- Android 的 Release 构建在合并原生库前检查每个 ABI，iOS 的真机构建检查静态库。两者均使用 Python 3。Android 复用预编译库时，修改桥接代码后先在 app 目录执行 `bash rust/build-android.sh`，一并提交更新的库。
+- 官网发布前对**实际分发包**运行 `python3 app/rust/verify_ota.py 路径/app-release.apk` 或传入 AAB。iOS 导出后对 IPA 执行同一检查，同时检查原生桥和 Flutter 业务代码。若发现旧域名或缺少主站地址，停止发布并重建。
+- 版本和发布附件以固件仓库两个模块各自最新的非草稿、非预发布 Release 为准。按 [固件发布说明](https://github.com/ReAI-com/dyj-hd-v2/blob/main/docs/OTA.md) 核对主站与发布文件的版本、长度和 SHA-256。现有设备只在版本码更高时正常升级，DFU 恢复使用当前正式包。
+
 面向要把 `app/` 打包并提交 App Store / Google Play 的工程师。**本文只处理发布相关的事**（签名、版本、图标、商店材料）；功能验收见 `app/test/` 与 `prototype/verify.cjs` 的 62 项对照。
 
 固定身份信息（改之前先同步另一平台与商店后台）：
@@ -96,6 +104,8 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 - release 已开启 `isMinifyEnabled` + `isShrinkResources`：若线上出现插件相关的 `ClassNotFoundException`，优先在 `app/android/app/proguard-rules.pro` 补规则，不要直接关掉压缩。
 
 #### Android 官网分发记录
+
+- **`1.0.5 (2026121801)`**（`2026-12-18`）采用主站固件清单，清单不可用时停止升级，下载前核对版本与地址。Android 官网文件名为 `recording-card-2026121801.apk`。iOS 对应同一构建号，分发状态以 TestFlight 实际处理结果为准。
 
 - **`1.0.4 (2026121601)`**（`2026-12-16`）：`https://ai-card.app.reai.com/downloads/recording-card-2026121601.apk`，新增摇一摇快速反馈与首次打开引导、设置顶部「内容反馈」入口、Bug 必带运行/报错日志与可选原始数据上传、新需求长语音录制转写及官网反馈后台同步上线。
 

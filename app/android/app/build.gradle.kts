@@ -163,5 +163,17 @@ val buildRustBridge = tasks.register<Exec>("buildRustBridge") {
     enabled = !skipRustBuild && (forceRustBuild || !rustSo.exists())
 }
 
+// Release 可能复用提交的预编译库。即使指定 rust.skip，也要校验每个实际打包的 ABI。
+val verifyReleaseOtaBridge = tasks.register<Exec>("verifyReleaseOtaBridge") {
+    dependsOn(buildRustBridge)
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    commandLine(python, file("../../rust/verify_ota.py"), file("src/main/jniLibs"))
+    inputs.file("../../rust/verify_ota.py")
+    inputs.dir("src/main/jniLibs")
+}
+
 tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }
-    .configureEach { dependsOn(buildRustBridge) }
+    .configureEach {
+        dependsOn(buildRustBridge)
+        if (name.endsWith("ReleaseJniLibFolders")) dependsOn(verifyReleaseOtaBridge)
+    }

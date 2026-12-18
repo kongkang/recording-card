@@ -6768,38 +6768,21 @@ fn parse_dyj_ota_info_response(chk: &Value) -> Value {
     })
 }
 
-async fn dyj_v1_ota_check_with_fallback(device: &DyjV1Session) -> Result<Value, BridgeError> {
-    match device.ota_check().await {
-        Ok(chk) => {
-            let parsed = parse_dyj_ota_info_response(&chk);
-            let remote_code = parsed.get("versionCode").and_then(Value::as_u64).unwrap_or(0);
-            if remote_code >= 815 {
-                return Ok(parsed);
-            }
-            let _ = device
-                .ota_config_set(legacy_upgrade::default_target_ota_info_url())
-                .await;
-            if let Ok(chk2) = device.ota_check().await {
-                let parsed2 = parse_dyj_ota_info_response(&chk2);
-                if parsed2.get("versionCode").and_then(Value::as_u64).unwrap_or(0) >= remote_code {
-                    return Ok(parsed2);
-                }
-            }
-            Ok(parsed)
-        }
-        Err(first_err) => {
-            if device
-                .ota_config_set(legacy_upgrade::default_target_ota_info_url())
-                .await
-                .is_ok()
-            {
-                if let Ok(chk2) = device.ota_check().await {
-                    return Ok(parse_dyj_ota_info_response(&chk2));
-                }
-            }
-            Err(BridgeError::from(first_err))
+async fn dyj_v1_ota_check_primary(device: &DyjV1Session) -> Result<Value, BridgeError> {
+    let primary = legacy_upgrade::default_target_ota_info_url();
+    let config = device.ota_config_get().await?;
+    if config.get("url").and_then(Value::as_str) != Some(primary) {
+        // 仅调整升级地址，保持录音接收地址独立。
+        let updated = device.ota_config_set(primary).await?;
+        if updated.get("url").and_then(Value::as_str) != Some(primary) {
+            return Err(BridgeError::from("设备未确认主站升级地址，请重试".to_string()));
         }
     }
+    let parsed = parse_dyj_ota_info_response(&device.ota_check().await?);
+    if legacy_upgrade::parse_target_ota_spec(&parsed).is_none() {
+        return Err(BridgeError::from("设备返回的主站固件清单无效，请重新检查更新".to_string()));
+    }
+    Ok(parsed)
 }
 
 async fn ota_info(payload: &Value) -> Result<Value, BridgeError> {
@@ -6820,7 +6803,7 @@ async fn ota_info(payload: &Value) -> Result<Value, BridgeError> {
                     "点一机检查固件更新需要先连接 Wi-Fi 网络".to_string(),
                 ));
             }
-            return dyj_v1_ota_check_with_fallback(&device).await;
+            return dyj_v1_ota_check_primary(&device).await;
         }
         Ok(dev @ (ActiveDevice::BoardV21 { .. } | ActiveDevice::External { .. })) => {
             let kind = dev.kind().display_model();
@@ -6840,12 +6823,7 @@ async fn ota_info(payload: &Value) -> Result<Value, BridgeError> {
         Some("wifi") => OtaModule::Wifi,
         _ => OtaModule::Main,
     };
-    let api_base = payload
-        .get("apiBase")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| reai_card_sdk::OTA_DEFAULT_API_BASE_URL.to_owned());
-    let info = OtaInfo::fetch(&api_base, module).await?;
+    let info = OtaInfo::latest(module).await?;
     Ok(to_value(info)?)
 }
 
@@ -6859,7 +6837,7 @@ async fn enter_dfu_mode_tolerating_reboot(device: &CardV2Device) -> Result<(), C
     }
 }
 
-async fn ota_main(payload: Value, out: Emitter) -> Result<(), BridgeError> {
+async fn ota_main(_payload: Value, out: Emitter) -> Result<(), BridgeError> {
     let current_active = match active_device().await {
         Ok(a) => Some(a),
         Err(_) => state().device.lock().await.clone(),
@@ -6875,20 +6853,23 @@ async fn ota_main(payload: Value, out: Emitter) -> Result<(), BridgeError> {
         return Ok(());
     }
 
-    let api_base = payload
-        .get("apiBase")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| reai_card_sdk::OTA_DEFAULT_API_BASE_URL.to_owned());
-
     out.progress(json!({"stage": "checking", "percent": 0, "text": "正在检查主控固件版本…"}));
-    let info = match OtaInfo::fetch(&api_base, OtaModule::Main).await {
+    let info = match OtaInfo::latest(OtaModule::Main).await {
         Ok(info) => info,
         Err(error) => {
             out.fail(error);
             return Ok(());
         }
     };
+
+    // 正常连接时以实时版本为准。DFU 恢复模式无法读取 BASE_INFO，继续使用主站最新包。
+    if let Some(ActiveDevice::CardV2 { device, .. }) = &current_active {
+        let installed = device.device_info().await?.version_code;
+        if !info.is_newer_than(installed) {
+            out.ok(json!({"module": "main", "upToDate": true, "versionCode": installed}));
+            return Ok(());
+        }
+    }
 
     out.progress(json!({"stage": "downloading", "percent": 2, "text": "正在下载主控固件…", "version": info.version}));
     let bytes = match info.download().await {
@@ -7146,7 +7127,7 @@ async fn ota_main_dyj_v1(
         out.fail("点一机升级固件需要先连接 Wi-Fi 网络");
         return Ok(());
     }
-    let parsed = match dyj_v1_ota_check_with_fallback(&device).await {
+    let parsed = match dyj_v1_ota_check_primary(&device).await {
         Ok(p) => p,
         Err(e) => {
             out.fail(e.message);
@@ -7338,11 +7319,6 @@ fn should_restore_wifi_open(payload: &Value, was_open_now: bool) -> bool {
 }
 
 async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
-    let api_base = payload
-        .get("apiBase")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .unwrap_or_else(|| reai_card_sdk::OTA_DEFAULT_API_BASE_URL.to_owned());
     let wait = Duration::from_secs(
         payload
             .get("waitSecs")
@@ -7372,8 +7348,7 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
         .filter(|s| !s.trim().is_empty());
     let restore_wifi_open = should_restore_wifi_open(&payload, was_open_now);
 
-    let outcome =
-        ota_wifi_with_device(&device, &api_base, wait, was_open_now, prev_status, out).await;
+    let outcome = ota_wifi_with_device(&device, wait, was_open_now, prev_status, out).await;
     let esp32_rebooted = outcome.as_ref().map(|(_, rebooted)| *rebooted).unwrap_or(false);
 
     // 务必在 emit 终态（final: true）之前把硬件 Wi-Fi 开关改回升级前模式：
@@ -7407,13 +7382,14 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
 
 async fn ota_wifi_with_device(
     device: &CardV2Device,
-    api_base: &str,
     wait: Duration,
     was_open_now: bool,
     prev_status: Option<reai_card_sdk::WifiStatus>,
     out: Emitter,
 ) -> Result<(Value, bool), String> {
-    let server_info = OtaInfo::fetch(api_base, OtaModule::Wifi).await.ok();
+    let server_info = OtaInfo::latest(OtaModule::Wifi)
+        .await
+        .map_err(|error| format!("无法核对主站 Wi-Fi 正式版本，请检查手机网络后重试。{error}"))?;
 
     let mut status = match prev_status {
         Some(s) => Some(s),
@@ -7440,8 +7416,8 @@ async fn ota_wifi_with_device(
             .ok()
             .and_then(|info| info.wifi_version_code),
     };
-    if let (Some(code), Some(info)) = (live_code, server_info.as_ref()) {
-        if !info.is_newer_than(code) {
+    if let Some(code) = live_code {
+        if !server_info.is_newer_than(code) {
             out.progress(json!({"stage": "wifi", "percent": 100, "text": "Wi-Fi 模块固件已是最新"}));
             return Ok((
                 json!({
@@ -7482,6 +7458,9 @@ async fn ota_wifi_with_device(
     out.progress(json!({"stage": "wifi", "percent": 12, "text": "正在向服务器检查 Wi-Fi 固件…"}));
     let check = device.check_wifi_ota().await.map_err(|e| e.to_string())?;
     if !check.update_available {
+        if live_code.is_some() {
+            return Err("录音卡与主站查到的 Wi-Fi 版本不一致，请检查卡端升级地址后重试".to_owned());
+        }
         return Ok((
             json!({"module": "wifi", "upToDate": true, "check": check}),
             false,

@@ -295,6 +295,28 @@ void main() {
     expect(gw.callLog, contains('legacy_upgrade_close'));
   });
 
+  test('一代固件只接受新站清单里与版本匹配的正式包', () {
+    final item = {
+      'version': '0.8.16',
+      'versionCode': 816,
+      'url': 'https://hdd.dev.reai.com/ota/dyj1/app-816.apk',
+    };
+    expect(LegacyTargetOtaSpec.tryParseManifestJson(item), isNotNull);
+    for (final override in [
+      {'versionCode': 815},
+      {'versionCode': 816.5},
+      {'version': '0.8.15'},
+      {'url': 'https://example.org/ota/dyj1/app-816.apk'},
+      {'url': 'https://hdd.dev.reai.com/ota/dyj1/app-815.apk'},
+      {'url': 'https://hdd.dev.reai.com/ota/dyj1/app-816.apk?old=1'},
+    ]) {
+      expect(
+        LegacyTargetOtaSpec.tryParseManifestJson({...item, ...override}),
+        isNull,
+      );
+    }
+  });
+
   test('Gen-1 广播名 DYJ-AB12CD 识别、targetOta 清单解析与透传至 bridge', () async {
     expect(DeviceKind.fromBleName('DYJ-AB12CD'), DeviceKind.dyjV1);
     expect(DeviceKind.fromBleName('DYJ-V1'), DeviceKind.dyjV1);
