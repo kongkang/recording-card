@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from app import AscClient, BetaService, BetaStore, Config, FeedbackService, MailError, create_server
+from app import AscClient, BetaService, BetaStore, Config, FeedbackService, MailError, SmtpMailer, create_server
 
 
 class FakeMailer:
@@ -666,6 +666,56 @@ class FeedbackApiTests(unittest.TestCase):
         )
         self.assertEqual(st_ver_otp, 200)
         self.assertEqual(json.loads(ver_raw)["principal"], "admin@reai.chat")
+
+
+class SmtpMailerUnitTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tf_url = "https://testflight.apple.com/join/fMWkZSv5"
+        self.cfg = Config(public_testflight_url=self.tf_url)
+        self.mailer = SmtpMailer(self.cfg)
+        self.sent: list[tuple[str, str, str, str]] = []
+
+        def fake_send(to_email: str, subject: str, text_body: str, html_body: str) -> None:
+            self.sent.append((to_email, subject, text_body, html_body))
+
+        self.mailer._send_message = fake_send  # type: ignore[method-assign]
+
+    def test_send_verification_code_all_variants(self) -> None:
+        for platform in ("ios", "android"):
+            for locale in ("zh-Hans", "en"):
+                self.mailer.send_verification_code("u@example.com", "123456", platform, locale)
+                _, subject, text_body, html_body = self.sent[-1]
+                self.assertIn("123456", subject)
+                self.assertIn("123456", text_body)
+                self.assertIn("123456", html_body)
+
+    def test_send_confirmation_renders_direct_link_and_no_code_note(self) -> None:
+        cases = [
+            ("ios", "invited", True),
+            ("ios", "already_installed", True),
+            ("ios", "queued_pending_review", False),
+            ("android", "android_waitlist", False),
+        ]
+        for platform, status, expects_direct_link in cases:
+            for locale in ("zh-Hans", "en"):
+                self.mailer.send_confirmation("tester@example.com", platform, status, locale)
+                to_email, subject, text_body, html_body = self.sent[-1]
+                self.assertEqual(to_email, "tester@example.com")
+                self.assertTrue(subject)
+                self.assertTrue(text_body)
+                self.assertTrue(html_body)
+                if expects_direct_link:
+                    self.assertIn(self.tf_url, text_body)
+                    self.assertIn(f"href='{self.tf_url}'", html_body)
+                    if status == "invited":
+                        self.assertIn("View in TestFlight", text_body)
+                        self.assertIn("View in TestFlight", html_body)
+                    if locale == "en":
+                        self.assertIn("redeem code", html_body.lower())
+                    else:
+                        self.assertIn("兑换码", html_body)
+                else:
+                    self.assertNotIn("testflight.apple.com/join/", html_body)
 
 
 if __name__ == "__main__":
