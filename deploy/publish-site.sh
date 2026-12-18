@@ -58,8 +58,9 @@ REMOTE_NGX
 echo "==> [4/4] Verifying live HTTPS endpoints..."
 for URL in \
   "https://${DOMAIN}/" \
-  "https://${DOMAIN}/assets/beta-signup.js?v=20261125a" \
-  "https://${DOMAIN}/assets/app.js?v=20261216a" \
+  "https://${DOMAIN}/assets/beta-signup.js?v=20261218a" \
+  "https://${DOMAIN}/assets/app.js?v=20261218a" \
+  "https://${DOMAIN}/assets/testflight-qr.svg" \
   "https://${DOMAIN}/assets/admin-feedback.js" \
   "https://${DOMAIN}/admin/feedback.html" \
   "https://${DOMAIN}/privacy.html" \

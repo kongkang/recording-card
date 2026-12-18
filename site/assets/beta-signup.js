@@ -2,6 +2,7 @@
   'use strict';
 
   var STORAGE_KEY = 'aicard_beta_verified_v2';
+  var DEFAULT_PUBLIC_TF_URL = 'https://testflight.apple.com/join/fMWkZSv5';
   var mountedControllers = [];
 
   var COPY = {
@@ -12,7 +13,7 @@
       androidOption: 'Android (优先通知)',
       sendCode: '获取验证码',
       sending: '发送中…',
-      step1Note: '验证邮箱后：iOS 自动触发苹果 TestFlight 邀请邮件 · Android 登记优先通知 · 均享早鸟福利',
+      step1Note: '验证邮箱后：iOS 立即显示免兑换码 TestFlight 安装链接/二维码，并同步发送指引邮件与苹果邀请 · Android 登记优先通知',
       codeSentTo: '验证码已发送至 {email}（{platform}），10 分钟内有效。',
       codePlaceholder: '输入 6 位数字验证码',
       verifyBtn: '验证并获取邀请',
@@ -23,19 +24,22 @@
       errEmail: '请输入有效的邮箱地址',
       errCode: '请输入 6 位数字验证码',
       errNetwork: '网络异常，请稍后重试',
-      doneTitleInvited: '✓ 邮箱已验证 · TestFlight 邀请已发送',
-      doneDescInvited: '已向 {email} 发送苹果官方 TestFlight 邀请邮件（请留意收件箱或垃圾箱），并使用 iPhone 打开邮件接受安装；至少 1 个月会员与抽奖资格已为你保留。',
+      doneTitleInvited: '✓ 邮箱已验证 · 立即打开 TestFlight 安装',
+      doneDescInvited: '无需邀请码或兑换码！请先在 iPhone 安装官方「TestFlight」App，直接点击下方按钮或用 iPhone 扫码即可加入安装；早鸟福利（至少 1 个月会员 + 实体录音卡抽奖资格）已为 {email} 保留。',
+      doneHintAppleMail: '提示：我们已同步向 {email} 发送含直达链接的指引邮件，并触发苹果官方 TestFlight 邀请。苹果邮件正文默认不显示兑换码，如通过邮件安装，直接点击其中的「View in TestFlight」按钮即可。',
       doneTitleAlreadyInstalled: '✓ 邮箱已验证 · 已在 TestFlight 测试名单中',
-      doneDescAlreadyInstalled: '检测到 {email} 已在录音卡 TestFlight 测试名单中，可直接在 iPhone 的「TestFlight」App 中安装，或点击下方公开链接加入（早鸟福利已保留）。',
+      doneDescAlreadyInstalled: '无需邀请码或兑换码！检测到 {email} 已在录音卡 TestFlight 测试名单中，可直接在 iPhone 的「TestFlight」App 中安装，或点击下方按钮 / 扫码直达加入（早鸟福利已保留）。',
       doneTitleQueued: '✓ 邮箱已验证 · 已加入 TestFlight 测试名单',
       doneDescQueued: '已验证并登记 {email}（第 {pos} 位）。当前构建正等待苹果外测审核，通过后苹果会自动发送安装邀请邮件。',
       doneTitleRetry: '! 邮箱已验证 · TestFlight 同步待重试',
       doneDescRetry: '你的邮箱 {email} 已验证，但连接苹果接口时暂时超时，请点击下方按钮重新发送邀请。',
       doneTitleAndroid: '✓ 邮箱已验证 · Android 优先通知已登记',
       doneDescAndroid: '已验证并登记 {email}（第 {pos} 位），并已发送确认邮件。Android 版本发布后第一时间通知你，早鸟福利已保留。',
-      resendInvite: '重发 TestFlight 邀请',
+      resendInvite: '重发邮件指引与苹果邀请',
       resendingInvite: '重发中…',
-      publicLinkLabel: 'TestFlight 公开链接 ↗',
+      publicLinkLabel: '直接打开 TestFlight 安装（免兑换码）↗',
+      qrCaption: '电脑端？用 iPhone 相机扫码直达 TestFlight',
+      qrAlt: 'TestFlight 公开安装二维码',
       resetBtn: '更换邮箱重新登记'
     },
     en: {
@@ -45,7 +49,7 @@
       androidOption: 'Android (Priority Waitlist)',
       sendCode: 'Send Verification Code',
       sending: 'Sending…',
-      step1Note: 'After verifying: iOS automatically sends your Apple TestFlight invite · Android joins priority list · Early-bird perks included',
+      step1Note: 'After verifying: iOS unlocks a direct no-code TestFlight install link & QR right away plus email guide · Android joins priority list',
       codeSentTo: 'Sent a 6-digit code to {email} ({platform}). Valid for 10 minutes.',
       codePlaceholder: '6-digit verification code',
       verifyBtn: 'Verify & Get Invite',
@@ -56,19 +60,22 @@
       errEmail: 'Please enter a valid email address.',
       errCode: 'Please enter the 6-digit numeric code.',
       errNetwork: 'Network error, please try again shortly.',
-      doneTitleInvited: '✓ Email Verified · TestFlight Invite Sent',
-      doneDescInvited: 'Apple has been triggered to send your TestFlight invite to {email} (check Spam/Junk too). Please accept it on your iPhone; your 1+ month membership & giveaway entry are locked in.',
+      doneTitleInvited: '✓ Email Verified · Install via TestFlight',
+      doneDescInvited: 'No invite code or redeem code is needed! First install Apple\'s official TestFlight app on your iPhone, then tap the button below or scan the QR code to join and install. Your 1+ month membership & giveaway entry are locked in for {email}.',
+      doneHintAppleMail: 'Tip: We also sent a direct-link guide email to {email} and triggered Apple\'s official TestFlight invite. Apple\'s email body does not include a redeem code — if installing from Apple\'s email, simply tap "View in TestFlight" on your iPhone.',
       doneTitleAlreadyInstalled: '✓ Email Verified · Already in TestFlight Tester List',
-      doneDescAlreadyInstalled: '{email} is already in the AI Card TestFlight tester list. Open TestFlight on your iPhone to install, or tap the public TestFlight link below.',
+      doneDescAlreadyInstalled: 'No invite code or redeem code is needed! {email} is already in the AI Card TestFlight tester list. Open TestFlight on your iPhone to install, or tap the button / scan the QR below.',
       doneTitleQueued: '✓ Email Verified · Registered for TestFlight',
       doneDescQueued: 'Verified {email} (#{pos}). The latest build is awaiting Apple Beta App Review; Apple will email your invite automatically once approved.',
       doneTitleRetry: '! Email Verified · Retry TestFlight Sync',
       doneDescRetry: 'Your email {email} is verified, but syncing with App Store Connect timed out. Click below to retry.',
       doneTitleAndroid: '✓ Email Verified · Android Waitlist Confirmed',
       doneDescAndroid: 'Verified {email} (#{pos}) and sent confirmation. We will email you as soon as the Android build is ready; early-bird perks are locked in.',
-      resendInvite: 'Resend TestFlight Invite',
+      resendInvite: 'Resend Invite Email',
       resendingInvite: 'Resending…',
-      publicLinkLabel: 'Public TestFlight Link ↗',
+      publicLinkLabel: 'Open in TestFlight (No Code Needed) ↗',
+      qrCaption: 'On desktop? Scan with iPhone camera',
+      qrAlt: 'TestFlight Install QR Code',
       resetBtn: 'Use a different email'
     }
   };
@@ -193,11 +200,21 @@
       '<div class="rc-beta-step rc-beta-done" data-step="done" hidden>' +
         '<div class="rc-beta-done-title"></div>' +
         '<div class="rc-beta-done-desc"></div>' +
+        '<div class="rc-beta-install-box" hidden>' +
+          '<div class="rc-beta-install-main">' +
+            '<a class="rc-beta-btn rc-beta-public-link" target="_blank" rel="noopener noreferrer"></a>' +
+            '<div class="rc-beta-public-url-text"></div>' +
+          '</div>' +
+          '<div class="rc-beta-qr-wrap">' +
+            '<img class="rc-beta-qr" src="./assets/testflight-qr.svg" alt="TestFlight QR" width="96" height="96">' +
+            '<div class="rc-beta-qr-caption"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="rc-beta-done-hint" hidden></div>' +
         '<div class="rc-beta-info" aria-live="polite"></div>' +
         '<div class="rc-beta-err" aria-live="polite"></div>' +
         '<div class="rc-beta-actions">' +
-          '<button class="rc-beta-btn rc-beta-btn--sm rc-beta-resend-invite" type="button" hidden></button>' +
-          '<a class="rc-beta-link rc-beta-public-link" target="_blank" rel="noopener noreferrer" hidden></a>' +
+          '<button class="rc-beta-link rc-beta-resend-invite" type="button" hidden></button>' +
           '<button class="rc-beta-link rc-beta-reset" type="button"></button>' +
         '</div>' +
       '</div>';
@@ -224,10 +241,15 @@
 
     var doneTitleEl = stepDoneEl.querySelector('.rc-beta-done-title');
     var doneDescEl = stepDoneEl.querySelector('.rc-beta-done-desc');
+    var installBoxEl = stepDoneEl.querySelector('.rc-beta-install-box');
+    var publicLinkEl = stepDoneEl.querySelector('.rc-beta-public-link');
+    var publicUrlTextEl = stepDoneEl.querySelector('.rc-beta-public-url-text');
+    var qrImgEl = stepDoneEl.querySelector('.rc-beta-qr');
+    var qrCaptionEl = stepDoneEl.querySelector('.rc-beta-qr-caption');
+    var doneHintEl = stepDoneEl.querySelector('.rc-beta-done-hint');
     var doneInfoEl = stepDoneEl.querySelector('.rc-beta-info');
     var doneErrEl = stepDoneEl.querySelector('.rc-beta-err');
     var resendInviteBtn = stepDoneEl.querySelector('.rc-beta-resend-invite');
-    var publicLinkEl = stepDoneEl.querySelector('.rc-beta-public-link');
     var resetBtn = stepDoneEl.querySelector('.rc-beta-reset');
 
     var timerId = null;
@@ -318,18 +340,39 @@
           doneDescEl.textContent = t('doneDescQueued').replace('{email}', state.email).replace('{pos}', pos);
         }
 
+        var installUrl = '';
+        if (!androidMode && (state.status === 'invited' || state.status === 'already_installed')) {
+          installUrl = state.publicUrl || DEFAULT_PUBLIC_TF_URL;
+        }
+        if (installUrl) {
+          installBoxEl.hidden = false;
+          publicLinkEl.href = installUrl;
+          publicLinkEl.textContent = t('publicLinkLabel');
+          publicUrlTextEl.textContent = installUrl;
+          qrImgEl.alt = t('qrAlt');
+          qrCaptionEl.textContent = t('qrCaption');
+        } else {
+          installBoxEl.hidden = true;
+        }
+
+        if (!androidMode && state.status === 'invited') {
+          doneHintEl.hidden = false;
+          doneHintEl.textContent = t('doneHintAppleMail').replace('{email}', state.email);
+        } else {
+          doneHintEl.hidden = true;
+          doneHintEl.textContent = '';
+        }
+
         var showResend = !androidMode && state.canResendInvite;
         resendInviteBtn.hidden = !showResend;
         resendInviteBtn.disabled = state.busy;
         resendInviteBtn.textContent = state.busy ? t('resendingInvite') : t('resendInvite');
-
-        if (!androidMode && state.publicUrl) {
-          publicLinkEl.hidden = false;
-          publicLinkEl.href = state.publicUrl;
-          publicLinkEl.textContent = t('publicLinkLabel');
+        if (state.status === 'invite_failed') {
+          resendInviteBtn.className = 'rc-beta-btn rc-beta-btn--sm rc-beta-resend-invite';
         } else {
-          publicLinkEl.hidden = true;
+          resendInviteBtn.className = 'rc-beta-link rc-beta-resend-invite';
         }
+
         resetBtn.textContent = t('resetBtn');
         resetBtn.disabled = state.busy;
       }
