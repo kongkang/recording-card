@@ -77,9 +77,8 @@ class LegacyUpgradeController extends ChangeNotifier {
   }
 
   String get targetVersionLabel {
-    final v = sessionInfo?.targetVersion.isNotEmpty == true
-        ? sessionInfo!.targetVersion
-        : '0.8.15';
+    final v = sessionInfo?.targetVersion ?? '';
+    if (v.isEmpty) return '最新正式版';
     return v.startsWith('v') ? v : 'v$v';
   }
 
@@ -387,7 +386,8 @@ class LegacyUpgradeController extends ChangeNotifier {
   /// 重试失败阶段。
   Future<void> retryFailedStep() async {
     if (isBusy) return;
-    if (_retryOrigin == _RetryOrigin.otaPipeline && _lastSubmittedSsid != null) {
+    if (_retryOrigin == _RetryOrigin.otaPipeline &&
+        _lastSubmittedSsid != null) {
       await submitWifiAndUpgrade(
         ssid: _lastSubmittedSsid!,
         password: _lastSubmittedPassword ?? '',
@@ -451,8 +451,12 @@ class LegacyUpgradeController extends ChangeNotifier {
     }
     final client = http.Client();
     try {
+      final request = http.Request('GET', Uri.parse(_defaultTargetOtaUrl))
+        ..followRedirects = false
+        ..headers['Cache-Control'] = 'no-cache';
       final resp = await client
-          .get(Uri.parse(_defaultTargetOtaUrl))
+          .send(request)
+          .then(http.Response.fromStream)
           .timeout(const Duration(seconds: 6));
       if (resp.statusCode != 200) return null;
       final decoded = jsonDecode(resp.body);

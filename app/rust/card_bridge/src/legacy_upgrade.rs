@@ -19,16 +19,13 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex as AsyncMutex};
 
 use crate::dyj_v1_session::{
-    find_gen1_legacy_char, parse_legacy_version_from_line, version_code_from_semver, COMMAND_UUID,
+    find_gen1_legacy_char, parse_legacy_version_from_line, COMMAND_UUID,
     DATA_UUID,
 };
 use crate::BridgeError;
 
-const LEGACY_TARGET_VERSION: &str = "0.8.15";
-const LEGACY_TARGET_VERSION_CODE: u64 = 815;
 const LEGACY_TARGET_API_BASE: &str = "https://hdd.dev.reai.com/api";
 const LEGACY_TARGET_OTA_INFO_URL: &str = "https://hdd.dev.reai.com/api/ota/info?mod=app";
-const LEGACY_TARGET_OTA_APK_URL: &str = "https://hdd.dev.reai.com/ota/dyj1/app-815.apk";
 const GATT_OP_TIMEOUT: Duration = Duration::from_secs(6);
 const NOTIFY_SETTLE: Duration = Duration::from_millis(1200);
 const GEN1_REBOOT_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -60,7 +57,7 @@ impl LegacyUpgradeDriver {
         emit: &(dyn Fn(Value) + Send + Sync),
     ) -> Result<Value, BridgeError> {
         match self {
-            Self::DyjV1(sess) => sess.run_ota(emit).await,
+            Self::DyjV1(sess) => sess.run_ota(&checked_target(payload)?, emit).await,
             Self::DyjV1Gen1(sess) => sess.run_ota(payload, emit).await,
         }
     }
@@ -318,50 +315,39 @@ pub struct TargetOtaSpec {
     pub url: String,
 }
 
-pub fn default_target_ota_spec() -> TargetOtaSpec {
-    TargetOtaSpec {
-        version_name: LEGACY_TARGET_VERSION.to_string(),
-        version_code: LEGACY_TARGET_VERSION_CODE,
-        url: LEGACY_TARGET_OTA_APK_URL.to_string(),
-    }
-}
-
-/// 解析来自 Dart/manifest 的 `targetOta` 升级清单。
+/// 初代设备接受 force 更新，必须校验主站清单，不能猜版本或回退到固定 APK。
 pub fn parse_target_ota_spec(payload: &Value) -> Option<TargetOtaSpec> {
     let spec = payload.get("targetOta").unwrap_or(payload);
-    let obj = spec.as_object()?;
-    let raw_ver = obj
-        .get("versionName")
-        .or_else(|| obj.get("version"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(LEGACY_TARGET_VERSION)
-        .trim_start_matches(['v', 'V'])
-        .to_string();
-    let url = obj
-        .get("url")
-        .or_else(|| obj.get("downloadUrl"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| s.starts_with("http://") || s.starts_with("https://"))?
-        .to_string();
-    let version_code = obj
-        .get("versionCode")
-        .and_then(|v| {
-            v.as_u64()
-                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
-        })
-        .filter(|&c| c > 0)
-        .unwrap_or_else(|| version_code_from_semver(&raw_ver));
-    if version_code == 0 {
+    let code = spec.get("versionCode")?.as_u64()?;
+    if !(815..=i32::MAX as u64).contains(&code) {
         return None;
     }
-    Some(TargetOtaSpec {
-        version_name: raw_ver,
-        version_code,
-        url,
+    let name = format!("{}.{}.{}", code / 10_000, code / 100 % 100, code % 100);
+    let url = format!("https://hdd.dev.reai.com/ota/dyj1/app-{code}.apk");
+    if spec.get("versionName").or_else(|| spec.get("version"))?.as_str()? != name
+        || spec.get("version").is_some_and(|v| v.as_str() != Some(name.as_str()))
+        || spec.get("url")?.as_str()? != url
+    {
+        return None;
+    }
+    Some(TargetOtaSpec { version_name: name, version_code: code, url })
+}
+
+fn checked_target(payload: &Value) -> Result<TargetOtaSpec, BridgeError> {
+    parse_target_ota_spec(payload).ok_or_else(|| {
+        BridgeError::from("未取得有效的主站固件清单，请检查网络后重试".to_string())
     })
+}
+
+fn ff11_matches_release(remote: &Value, spec: &TargetOtaSpec, source_changed: bool) -> bool {
+    let version = remote.get("versionName").or_else(|| remote.get("version"))
+        .and_then(Value::as_str).unwrap_or("").trim_start_matches('v');
+    let url = remote.get("url").or_else(|| remote.get("downloadUrl"));
+    let code = remote.get("versionCode");
+    version == spec.version_name
+        && (source_changed || url.is_some())
+        && url.is_none_or(|u| u.as_str() == Some(spec.url.as_str()))
+        && code.is_none_or(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()) == Some(spec.version_code))
 }
 
 /// 构造初代固件 `updateApp` OTA 请求：`versionCode` 必须传字符串（兼容 `v0.5.7–v0.5.20`），且带 `"force": true`。
@@ -769,7 +755,7 @@ impl DyjV1LegacyUpgradeSession {
             "name": resolved_name,
             "deviceKind": "dyj_v1",
             "currentVersion": current_ver,
-            "targetVersion": LEGACY_TARGET_VERSION,
+            "targetVersion": "",
             "wifiEnabled": wifi_enabled,
             "wifiConnected": wifi_connected,
             "currentSsid": current_ssid,
@@ -971,21 +957,26 @@ impl DyjV1LegacyUpgradeSession {
         ))
     }
 
-    pub(crate) async fn run_ota(&self, emit: &(dyn Fn(Value) + Send + Sync)) -> Result<Value, BridgeError> {
+    pub(crate) async fn run_ota(
+        &self,
+        spec: &TargetOtaSpec,
+        emit: &(dyn Fn(Value) + Send + Sync),
+    ) -> Result<Value, BridgeError> {
         emit(json!({
             "stage": "checking",
             "percent": 2,
             "text": "正在确认新版固件版本…",
         }));
 
-        // 兼容含 2026-06-13 抗砖改址命令的 v0.7.x 固件；若返回 -1001 未知命令则静默忽略
-        let _ = self
+        // 不支持改址的旧卡必须返回可核对的正式包地址。
+        let source_changed = self
             .request_single(
                 "ENDPOINT_SET",
                 Some(&json!({"api": LEGACY_TARGET_API_BASE})),
                 Duration::from_secs(3),
             )
-            .await;
+            .await
+            .is_ok_and(|res| res.get("code").and_then(Value::as_i64) == Some(0));
 
         let check = self
             .request_single("OTA_CHECK", None, Duration::from_secs(20))
@@ -1000,12 +991,12 @@ impl DyjV1LegacyUpgradeSession {
         }
 
         let need_update = check.get("needUpdate").and_then(Value::as_bool).unwrap_or(false);
-        let remote_ver = check
-            .get("remoteVersion")
-            .and_then(|v| v.get("versionName"))
-            .and_then(Value::as_str)
-            .unwrap_or(LEGACY_TARGET_VERSION)
-            .to_string();
+        if !ff11_matches_release(&check["remoteVersion"], spec, source_changed) {
+            return Err(BridgeError::from(
+                "设备返回的版本或下载地址与主站不符，请重新检查更新".to_string(),
+            ));
+        }
+        let remote_ver = &spec.version_name;
 
         if !need_update {
             return Err(BridgeError::from(
@@ -1149,7 +1140,7 @@ impl DyjV1LegacyUpgradeSession {
             }
         }
 
-        // 释放旧进程 GATT 句柄，等待 pm install 收尾及 persistent 自拉起 0.8.15
+        // 释放旧进程 GATT 句柄，等待 pm install 收尾及 persistent 自拉起新版本
         self.close().await;
         emit(json!({
             "stage": "rebooting",
@@ -1565,7 +1556,7 @@ impl DyjV1Gen1LegacySession {
             "name": resolved_name,
             "deviceKind": "dyj_v1",
             "currentVersion": current_ver,
-            "targetVersion": LEGACY_TARGET_VERSION,
+            "targetVersion": "",
             "wifiEnabled": true,
             "wifiConnected": wifi_connected,
             "currentSsid": Value::Null,
@@ -1834,12 +1825,12 @@ impl DyjV1Gen1LegacySession {
         emit: &(dyn Fn(Value) + Send + Sync),
     ) -> Result<Value, BridgeError> {
         let _op = self.op_lock.lock().await;
+        let spec = checked_target(payload)?;
         let t = match self.live_transport().await? {
-            Err(ff11) => return ff11.run_ota(emit).await,
+            Err(ff11) => return ff11.run_ota(&spec, emit).await,
             Ok(t) => t,
         };
 
-        let spec = parse_target_ota_spec(payload).unwrap_or_else(default_target_ota_spec);
         emit(json!({
             "stage": "checking",
             "percent": 2,
@@ -2136,7 +2127,7 @@ impl DyjV1Gen1LegacySession {
                         }
                         emit(ev);
                     };
-                    let res = ff11_sess.run_ota(&hop2_emit).await;
+                    let res = ff11_sess.run_ota(&spec, &hop2_emit).await;
                     ff11_sess.close().await;
                     return res;
                 }
@@ -2493,6 +2484,30 @@ mod tests {
         assert_eq!(parsed.version_code, 816);
         assert_eq!(parsed.version_name, "0.8.16");
         assert!(parse_target_ota_spec(&json!({})).is_none());
+    }
+
+    #[test]
+    fn ota_never_substitutes_a_fixed_or_unverified_apk() {
+        let valid = json!({"versionName": "0.8.16", "versionCode": 816,
+                           "url": "https://hdd.dev.reai.com/ota/dyj1/app-816.apk"});
+        let spec = checked_target(&valid).unwrap();
+        assert!(checked_target(&Value::Null).is_err());
+        for (key, value) in [
+            ("url", json!("https://other.example/ota/dyj1/app-816.apk")),
+            ("url", json!("https://hdd.dev.reai.com/ota/dyj1/app-815.apk")),
+            ("versionName", json!("0.8.15")), ("versionCode", json!(815)),
+            ("version", json!("0.8.17")), ("versionCode", Value::Null),
+        ] {
+            let mut bad = valid.clone();
+            bad[key] = value;
+            assert!(checked_target(&bad).is_err());
+        }
+        assert!(ff11_matches_release(&valid, &spec, false));
+        let partial = json!({"versionName":"0.8.16"});
+        assert!(ff11_matches_release(&partial, &spec, true));
+        assert!(!ff11_matches_release(&partial, &spec, false));
+        assert!(!ff11_matches_release(&json!({"versionName":"0.8.15"}), &spec, true));
+        assert!(!ff11_matches_release(&json!({"versionName":"0.8.16","url":"http://other.example"}), &spec, true));
     }
 
     #[test]

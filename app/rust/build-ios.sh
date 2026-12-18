@@ -42,5 +42,6 @@ fi
 
 # 支持「配置切换时才重建」：Xcode 会把 ACTION/CONFIGURATION 传进来
 cargo build --release --target aarch64-apple-ios
+python3 ../verify_ota.py target/aarch64-apple-ios/release/libcard_bridge.a
 
 echo "card_bridge: $(ls -lh target/aarch64-apple-ios/release/libcard_bridge.a | awk '{print $5}') @ $(date '+%H:%M:%S')"
