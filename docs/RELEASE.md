@@ -181,7 +181,7 @@ App Store Connect 需要填：
 
 #### 当前测试构建记录
 
-- **1.0.5 (2026121801)** 于 2026-12-18 上传，Build ID `e69ea411-fa8c-46dc-a42f-e9ce2240415e`。处理结果 `VALID`，内测可用，已填写 `zh-Hans` 和 `en-US` 更新说明。已分配到原外测组并提交审核。公开邀请链接是否可安装此构建，以 App Store Connect 当前外测状态为准。
+- **1.0.5 (2026121801)** 于 2026-12-18 上传，Build ID `e69ea411-fa8c-46dc-a42f-e9ce2240415e`，有效期至 `2027-03-18`。处理结果 `VALID`，外测审核 `APPROVED`，内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true`，已填写 `zh-Hans` 和 `en-US` 更新说明并分配到原外测组（公开邀请链接 `https://testflight.apple.com/join/fMWkZSv5` 已可安装，出口合规 `usesNonExemptEncryption=false`）。
 
 - **`1.0.4 (2026121601)`**：Build ID `590821d3-7ba5-44fa-86cf-ef73933522da`，上传日期 `2026-12-16`，有效期至 `2027-03-16`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已开启 `autoNotifyEnabled=true` 全员自动通知并写入 `zh-Hans` / `en-US` `whatsNew`（摇一摇快速反馈与首次引导、设置顶部「内容反馈」入口、Bug 必带脱敏运行与报错日志及可选原始数据上传、新需求长语音录制转写与原始音频/文本同传），内部测试已配置自动分发，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已提交审核（`WAITING_FOR_REVIEW`，过审后将自动向全员推送更新通知）。
 
