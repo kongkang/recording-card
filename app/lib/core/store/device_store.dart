@@ -28,6 +28,7 @@ import '../../services/legacy_upgrade/legacy_upgrade_models.dart';
 import '../../services/photos/dyj_photo_orientation.dart';
 import '../../services/platform/live_activity_service.dart';
 import '../../services/platform/local_notification_service.dart';
+import '../../services/recordings/pre_ota_backup_service.dart';
 import '../../services/watch/watch_hardware_service.dart';
 import '../device/card_gateway.dart';
 import '../models/recording.dart';
@@ -99,6 +100,8 @@ class DeviceStore extends ChangeNotifier {
     bool deferInitialRestore = false,
     this.onAutoSyncMissedData,
     AgentConfigStore? agentConfig,
+    PreOtaBackupService? preOtaBackup,
+    @visibleForTesting Directory? preOtaBackupBaseDir,
     SecureStore? wifiCredentialStore,
     OledBitmapRenderer? oledRenderer,
     Duration? oledHardwareEventDelay,
@@ -127,6 +130,8 @@ class DeviceStore extends ChangeNotifier {
        _ownsLegacyUpgrade = legacyUpgrade == null,
        _stateStore = stateStore,
        _agentConfig = agentConfig,
+       _preOtaBackup = preOtaBackup ?? const PreOtaBackupService(),
+       _preOtaBackupBaseDir = preOtaBackupBaseDir,
        _wifiCredentialStore =
            wifiCredentialStore ??
            ((!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST'))
@@ -153,6 +158,7 @@ class DeviceStore extends ChangeNotifier {
     _pocketLinkEnabled = initialPocketLinkEnabled;
     _limitlessLinkEnabled = initialLimitlessLinkEnabled;
     _lastSyncedLocalOnly = _agentConfig?.localOnlyMode;
+    _lastSyncedChargeOta = _agentConfig?.autoOtaOnCharge;
     _agentConfig?.addListener(_onAgentConfigUpdated);
     _bindDownloadProgressActivity(_bleGateway);
     _gateway = WatchCompositeCardGateway(
@@ -198,6 +204,10 @@ class DeviceStore extends ChangeNotifier {
   /// 恢复连接且检测到后台停录或存在漏传数据时触发自动补传/冲刷回调。
   Future<String?> Function()? onAutoSyncMissedData;
 
+  /// 固件升级 / 备份 / 卡端同步异常的自动脱敏诊断上报回调。
+  Future<void> Function(String category, String error, {int? elapsedMs})?
+  onDiagnosticError;
+
   /// 生产环境在启动时开启心跳；widget 测试传 false，避免悬挂定时器。
   final bool _autoStart;
   final DateTime Function() _now;
@@ -219,6 +229,8 @@ class DeviceStore extends ChangeNotifier {
   final bool _ownsLegacyUpgrade;
   late final LegacyUpgradeController legacyUpgrade;
   AgentConfigStore? _agentConfig;
+  final PreOtaBackupService _preOtaBackup;
+  final Directory? _preOtaBackupBaseDir;
   final SecureStore _wifiCredentialStore;
   final OledBitmapRenderer _oledRenderer;
   final Duration _oledHardwareEventDelay;
@@ -255,6 +267,7 @@ class DeviceStore extends ChangeNotifier {
   DateTime? _silenceWindowStartedAt;
   bool _silenceStopInFlight = false;
   bool? _lastSyncedLocalOnly;
+  bool? _lastSyncedChargeOta;
 
   /// V2 热点快传回调（注入 `AppStore.syncRecordingsViaAp`）。
   Future<String?> Function()? onApFastSync;
@@ -287,6 +300,15 @@ class DeviceStore extends ChangeNotifier {
         unawaited(_pushLocalOnlyConfigToCard(cfg.localOnlyMode));
       }
     }
+    if (_lastSyncedChargeOta != cfg.autoOtaOnCharge) {
+      _lastSyncedChargeOta = cfg.autoOtaOnCharge;
+      if (isCardV2) {
+        unawaited(_pushChargeOtaConfigToCard(cfg.autoOtaOnCharge));
+      }
+      if (cfg.autoOtaOnCharge) {
+        _maybeTriggerChargingAutoOta();
+      }
+    }
     notifyListeners();
   }
 
@@ -300,16 +322,34 @@ class DeviceStore extends ChangeNotifier {
     } on Object catch (_) {}
   }
 
+  Future<void> _pushChargeOtaConfigToCard(bool on) async {
+    try {
+      await _gw.invokeBridgeCommand(
+        'device.config.set',
+        {
+          'key': 'charge_ota',
+          'value': on ? '1' : '',
+          'deleteIfEmpty': true,
+        },
+        const Duration(seconds: 5),
+      );
+    } on Object catch (_) {}
+  }
+
   /// 挂载 AgentConfigStore：连接录音卡时读取/初始化默认按键与拨杆绑定。
   void attachAgentConfig(AgentConfigStore config) {
     if (identical(_agentConfig, config)) return;
     _agentConfig?.removeListener(_onAgentConfigUpdated);
     _agentConfig = config;
     _lastSyncedLocalOnly = config.localOnlyMode;
+    _lastSyncedChargeOta = config.autoOtaOnCharge;
     config.addListener(_onAgentConfigUpdated);
     if (isConnected) {
       unawaited(_syncCardControlsAndDisplayOnConnect(_epoch));
       unawaited(_syncDyjButtonBindingsOnConnect(_epoch));
+      if (isCardV2) {
+        unawaited(_pushChargeOtaConfigToCard(config.autoOtaOnCharge));
+      }
     }
   }
 
@@ -1441,6 +1481,9 @@ class DeviceStore extends ChangeNotifier {
     if (epoch != _epoch || !isConnected) return;
     await _syncDyjButtonBindingsOnConnect(epoch);
     if (epoch != _epoch || !isConnected) return;
+    if (isCardV2 && _agentConfig != null) {
+      unawaited(_pushChargeOtaConfigToCard(_agentConfig!.autoOtaOnCharge));
+    }
     if (includePrefetch) {
       await prefetchSummaryInfo();
     }
@@ -1841,6 +1884,11 @@ class DeviceStore extends ChangeNotifier {
     _otaMainInfo = null;
     _otaWifiInfo = null;
     _otaChecked = false;
+    fwBackupError = null;
+    fwBackupNotice = null;
+    fwAutoTriggered = false;
+    _dismissedFwBannerKey = null;
+    _autoOtaScheduled = false;
     _wifiSummaryProbed = false;
     _storageFreeMb = null;
     _storageTotalMb = null;
@@ -1921,18 +1969,50 @@ class DeviceStore extends ChangeNotifier {
       }
 
       // 电源/充电/电量主动上报：插拔电源或充饱时立即更新，不等轮询
+      var sawPowerUpdate = false;
       for (final item in batch.powerEvents) {
-        final battery = item['event']?['battery'];
-        if (battery is! Map<String, dynamic>) continue;
-        final level = (battery['level'] as num?)?.toInt();
+        final rawEv = item['event'];
+        final battery = rawEv is Map ? rawEv['battery'] : null;
+        final power = rawEv is Map ? rawEv['power'] : null;
+        final map = battery is Map<String, dynamic>
+            ? battery
+            : (power is Map<String, dynamic> ? power : null);
+        if (map == null) continue;
+        final level = (map['level'] as num?)?.toInt();
         if (level != null && level > 0) {
           _liveBattery = level.clamp(1, 100);
+          sawPowerUpdate = true;
         }
-        if (battery['isCharging'] is bool) {
-          _liveCharging = battery['isCharging'] as bool;
+        final chg = map['isCharging'] ?? map['charging'];
+        if (chg is bool) {
+          _liveCharging = chg;
+          sawPowerUpdate = true;
         }
         _checkLowBatterySafeStop();
         changed = true;
+      }
+
+      // 卡端同步失败事件自动上报脱敏诊断
+      for (final item in batch.syncEvents) {
+        final sync = item['event']?['sync'];
+        if (sync is! Map) continue;
+        final st = '${sync['state'] ?? ''}'.toLowerCase();
+        final code = sync['code'];
+        if (st == 'error' || (code is num && code != 0)) {
+          final errText = [
+            if (sync['error'] != null) '${sync['error']}',
+            if (sync['message'] != null && '${sync['message']}'.isNotEmpty)
+              '${sync['message']}',
+            if (sync['current'] != null && '${sync['current']}'.isNotEmpty)
+              'file=${sync['current']}',
+          ].join(' ');
+          final msg = errText.isNotEmpty ? errText : 'sync_error';
+          debugPrint('[card_sync] 卡端同步报错: $msg');
+          final diagCb = onDiagnosticError;
+          if (diagCb != null) {
+            unawaited(diagCb('card_sync_error', msg));
+          }
+        }
       }
 
       // 物理按键与拨杆事件（含拨杆 ON 漏录检测）
@@ -1971,6 +2051,7 @@ class DeviceStore extends ChangeNotifier {
       }
 
       if (changed) notifyListeners();
+      if (sawPowerUpdate) _maybeTriggerChargingAutoOta();
     } on CardException {
       // 队列读不到不影响主链路：看门狗负责判掉线
     }
@@ -2923,6 +3004,7 @@ class DeviceStore extends ChangeNotifier {
         _stopLiveActivity(force: true);
       }
       _checkLowBatterySafeStop();
+      _maybeTriggerChargingAutoOta();
     }
     releaseKeyboardStandbyMicIfHardwareReady();
   }
@@ -5384,12 +5466,26 @@ class DeviceStore extends ChangeNotifier {
   }
 
   // ── 固件：真实两阶段（主控 BLE DFU → Wi-Fi 模组在线 OTA）──
+  static const int autoOtaMinBatteryPercent = 50;
+  static const int manualOtaMinBatteryPercent = 20;
+  static const Duration autoOtaCooldown = Duration(hours: 6);
+  static const int cardV2CriticalMinMainCode = 320;
+  static const int cardV2CriticalMinWifiCode = 107;
+
   FwStage fwStage = FwStage.idle;
   bool fwUpdating = false;
   double fwProgress = 0;
   String fwStageText = '';
   String fwStateText = '';
   String? fwError;
+  String? fwBackupError;
+  String? fwBackupNotice;
+  bool fwAutoTriggered = false;
+  String? _dismissedFwBannerKey;
+  String? _autoOtaAttemptedTargetKey;
+  DateTime? _lastAutoOtaAttemptAt;
+  bool _autoOtaScheduled = false;
+  DateTime? _fwStartedAt;
   CardOtaInfo? _otaMainInfo;
   CardOtaInfo? _otaWifiInfo;
 
@@ -5400,6 +5496,83 @@ class DeviceStore extends ChangeNotifier {
       _otaWifiInfo?.isNewerThan(_wifiVersionCode) == true;
 
   bool get fwAvailable => mainNeedsUpdate || wifiNeedsUpdate;
+
+  bool get fwNeedsCriticalRepair =>
+      isConnected &&
+      isCardV2 &&
+      ((_fwVersionCode > 0 &&
+              _fwVersionCode < cardV2CriticalMinMainCode &&
+              mainNeedsUpdate) ||
+          (_wifiVersionCode > 0 &&
+              _wifiVersionCode < cardV2CriticalMinWifiCode &&
+              wifiNeedsUpdate));
+
+  String get fwUpdateTargetKey =>
+      '${activeKind.code}:${_otaMainInfo?.versionCode ?? 0}:${_otaWifiInfo?.versionCode ?? 0}';
+
+  bool get showHomeFwBanner =>
+      isConnected &&
+      activeCapabilities.hasOta &&
+      fwAvailable &&
+      !fwUpdating &&
+      (fwNeedsCriticalRepair || _dismissedFwBannerKey != fwUpdateTargetKey);
+
+  void dismissHomeFwBanner() {
+    _dismissedFwBannerKey = fwUpdateTargetKey;
+    notifyListeners();
+  }
+
+  String get fwUpdateSummary {
+    final parts = <String>[];
+    if (mainNeedsUpdate) {
+      final v = _otaMainInfo?.version ?? '';
+      parts.add(
+        activeCapabilities.hasSingleOta
+            ? (v.isNotEmpty ? '系统 $v' : '系统新版本')
+            : (v.isNotEmpty ? '主控 $v' : '主控新版本'),
+      );
+    }
+    if (activeCapabilities.hasDualChipOta && wifiNeedsUpdate) {
+      final v = _otaWifiInfo?.version ?? '';
+      parts.add(v.isNotEmpty ? 'Wi-Fi $v' : 'Wi-Fi 新版本');
+    }
+    return parts.isEmpty ? '新版本' : parts.join(' · ');
+  }
+
+  bool get isWaitingBatteryForAutoOta =>
+      isConnected &&
+      activeCapabilities.hasOta &&
+      fwAvailable &&
+      (_agentConfig?.autoOtaOnCharge == true) &&
+      isCharging &&
+      battery > 0 &&
+      battery < autoOtaMinBatteryPercent &&
+      !fwUpdating;
+
+  void _maybeTriggerChargingAutoOta() {
+    if (_disposed || _autoOtaScheduled || fwUpdating) return;
+    if (_agentConfig?.autoOtaOnCharge != true) return;
+    if (!isConnected || !activeCapabilities.hasOta || !fwAvailable) return;
+    if (!isCharging || battery < autoOtaMinBatteryPercent) return;
+    if (isRecording || recordingBusy || _apFastSyncBusy) return;
+    if (isCardV2 && !mainNeedsUpdate && wifiNeedsUpdate && wifiSaved.isEmpty) {
+      return;
+    }
+    final targetKey = fwUpdateTargetKey;
+    if (_autoOtaAttemptedTargetKey == targetKey &&
+        _lastAutoOtaAttemptAt != null &&
+        _now().difference(_lastAutoOtaAttemptAt!) < autoOtaCooldown) {
+      return;
+    }
+    _autoOtaScheduled = true;
+    _autoOtaAttemptedTargetKey = targetKey;
+    _lastAutoOtaAttemptAt = _now();
+    unawaited(
+      startFwUpdate(autoTriggered: true).whenComplete(() {
+        _autoOtaScheduled = false;
+      }),
+    );
+  }
 
   /// 固件行右侧文案：未查完显示「正在检查…」，失败显示「检查失败」，有更新提示「有可用更新」，否则「已是最新」。
   String get fwValText {
@@ -5516,6 +5689,9 @@ class DeviceStore extends ChangeNotifier {
       }
     }
     notifyListeners();
+    if (fwAvailable) {
+      _maybeTriggerChargingAutoOta();
+    }
   }
 
   /// 执行升级：按模块独立门控（仅主控 / 仅 Wi-Fi / 两阶段）。
@@ -5525,12 +5701,29 @@ class DeviceStore extends ChangeNotifier {
   Future<void> startFwUpdate({
     bool allowStopRecordingAndHandover = false,
     bool islandEnabled = true,
+    bool autoTriggered = false,
+    bool skipPreOtaBackup = false,
   }) async {
     if (fwUpdating) return;
     if (!isConnected) {
-      fwError = '录音卡未连接';
-      notifyListeners();
+      if (!autoTriggered) {
+        fwError = '录音卡未连接';
+        notifyListeners();
+      }
       return;
+    }
+    if (autoTriggered) {
+      if (!isCharging || battery < autoOtaMinBatteryPercent) return;
+      if (isRecording) return;
+    } else {
+      if (battery > 0 && battery < manualOtaMinBatteryPercent) {
+        fwError =
+            '设备电量过低（当前 $battery%），升级期间峰值电流可能导致关机。请充电至 $manualOtaMinBatteryPercent% 以上后重试';
+        fwStateText = fwError!;
+        fwStage = FwStage.failed;
+        notifyListeners();
+        return;
+      }
     }
     if (isRecording) {
       if (!allowStopRecordingAndHandover) {
@@ -5590,9 +5783,55 @@ class DeviceStore extends ChangeNotifier {
     _cancelWifiIdleCloseTimer();
     _wifiClosePending = false;
     fwUpdating = true;
+    fwAutoTriggered = autoTriggered;
+    _fwStartedAt = _now();
     fwError = null;
+    fwBackupError = null;
+    fwBackupNotice = null;
     fwProgress = 0;
     unawaited(_setKeepScreenOn(true));
+
+    // 阶段 0：升级前自动只读备份卡上未同步录音（仅保留原件，绝不删源）
+    final shouldBackup =
+        !skipPreOtaBackup &&
+        isCardV2 &&
+        activeCapabilities.hasOnboardStorage &&
+        !_isDfuBootloaderName(connectedName);
+    if (shouldBackup) {
+      fwStageText = '阶段 0 · 只读备份卡上录音';
+      fwStateText = '正在检查卡上未同步录音…';
+      fwProgress = 2;
+      notifyListeners();
+      final backupRes = await _preOtaBackup.backupCardBeforeOta(
+        gateway: _gw,
+        deviceId: _connectedDeviceId?.isNotEmpty == true
+            ? _connectedDeviceId!
+            : (connectedName ?? 'unknown_card'),
+        fwVersionCode: _fwVersionCode,
+        baseDirOverride: _preOtaBackupBaseDir,
+        clock: _now,
+        onProgress: (done, total, text) {
+          fwStageText = '阶段 0 · 只读备份卡上录音';
+          fwStateText = text;
+          fwProgress = total > 0 ? 2 + (done / total) * 6 : 2;
+          notifyListeners();
+        },
+      );
+      if (backupRes.status == PreOtaBackupStatus.completed) {
+        fwBackupNotice = backupRes.message;
+      } else if (backupRes.status == PreOtaBackupStatus.unsupportedBleReadOnly) {
+        fwBackupNotice = backupRes.message;
+      } else if (backupRes.status == PreOtaBackupStatus.failed) {
+        final err = backupRes.error ?? '只读备份失败';
+        fwBackupError = err;
+        _failFw(
+          '升级前只读备份失败：$err（卡上原件未删除）',
+          diagnosticCategory: 'pre_ota_backup_failed',
+        );
+        return;
+      }
+      notifyListeners();
+    }
 
     // 阶段 1：主控 / 单芯片系统固件
     if (doMain) {
@@ -5669,6 +5908,9 @@ class DeviceStore extends ChangeNotifier {
       }
       await refreshFromDevice();
       doWifi = activeCapabilities.hasDualChipOta && wifiNeedsUpdate;
+      if (autoTriggered && doWifi && cardV2OtaOnly && wifiSaved.isEmpty) {
+        doWifi = false;
+      }
       if (!doWifi) {
         if (cardV2OtaOnly) {
           if (deviceWifiOpen == true) {
@@ -5715,6 +5957,8 @@ class DeviceStore extends ChangeNotifier {
     }
 
     fwUpdating = false;
+    fwAutoTriggered = false;
+    _fwStartedAt = null;
     unawaited(_setKeepScreenOn(false));
     fwProgress = 100;
     fwStage = FwStage.done;
@@ -5827,13 +6071,25 @@ class DeviceStore extends ChangeNotifier {
     return false;
   }
 
-  void _failFw(String message) {
+  void _failFw(
+    String message, {
+    String diagnosticCategory = 'ota_failed',
+  }) {
+    final elapsed = _fwStartedAt == null
+        ? null
+        : _now().difference(_fwStartedAt!).inMilliseconds;
+    _fwStartedAt = null;
     fwUpdating = false;
+    fwAutoTriggered = false;
     unawaited(_setKeepScreenOn(false));
     fwStage = FwStage.failed;
     fwError = message;
     fwStateText = message;
     _syncCardV2WifiAutoClose();
+    final diagCb = onDiagnosticError;
+    if (diagCb != null) {
+      unawaited(diagCb(diagnosticCategory, message, elapsedMs: elapsed));
+    }
     notifyListeners();
   }
 

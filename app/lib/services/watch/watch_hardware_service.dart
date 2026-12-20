@@ -1381,8 +1381,8 @@ class WatchCompositeCardGateway implements CardGateway {
   }
 
   @override
-  Future<CardDownload> download(String name, String dir) =>
-      bleGateway.download(name, dir);
+  Future<CardDownload> download(String name, String dir, {bool keep = false}) =>
+      bleGateway.download(name, dir, keep: keep);
 
   @override
   Future<CardDownload> takeOldestFile(String dir) =>

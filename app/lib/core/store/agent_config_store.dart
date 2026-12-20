@@ -434,6 +434,8 @@ class AgentConfigStore extends ChangeNotifier {
   bool byoAsrConnected = false;
   List<String> hotwords = const [];
   bool localOnlyMode = false;
+  bool autoOtaOnCharge = false;
+  bool autoUploadDiagnostics = true;
   int cardV2SliceMinutes = 3;
   int cardV2SilenceStopMinutes = 30;
 
@@ -950,6 +952,12 @@ class AgentConfigStore extends ChangeNotifier {
     }
     if (data['localOnlyMode'] is bool) {
       localOnlyMode = data['localOnlyMode'] as bool;
+    }
+    if (data['autoOtaOnCharge'] is bool) {
+      autoOtaOnCharge = data['autoOtaOnCharge'] as bool;
+    }
+    if (data['autoUploadDiagnostics'] is bool) {
+      autoUploadDiagnostics = data['autoUploadDiagnostics'] as bool;
     }
     if (data['cardV2SliceMinutes'] is num) {
       final v = (data['cardV2SliceMinutes'] as num).toInt();
@@ -1653,6 +1661,20 @@ class AgentConfigStore extends ChangeNotifier {
     await _save();
   }
 
+  Future<void> setAutoOtaOnCharge(bool value) async {
+    if (autoOtaOnCharge == value) return;
+    autoOtaOnCharge = value;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setAutoUploadDiagnostics(bool value) async {
+    if (autoUploadDiagnostics == value) return;
+    autoUploadDiagnostics = value;
+    notifyListeners();
+    await _save();
+  }
+
   Future<void> setCardV2SliceMinutes(int minutes) async {
     if (minutes != 1 && minutes != 3 && minutes != 5 && minutes != 10) return;
     if (cardV2SliceMinutes == minutes) return;
@@ -1838,6 +1860,8 @@ class AgentConfigStore extends ChangeNotifier {
     byoAsrConnected = false;
     hotwords = const [];
     localOnlyMode = false;
+    autoOtaOnCharge = false;
+    autoUploadDiagnostics = true;
     saveHardwareMediaToAlbum = true;
     icloudSyncEnabled = false;
     icloudSyncScope = ICloudSyncScope.audioAndText;
@@ -1874,6 +1898,8 @@ class AgentConfigStore extends ChangeNotifier {
       if (byoAsrConnected) 'byoAsrConnected': true,
       if (hotwords.isNotEmpty) 'hotwords': hotwords,
       if (localOnlyMode) 'localOnlyMode': true,
+      if (autoOtaOnCharge) 'autoOtaOnCharge': true,
+      if (!autoUploadDiagnostics) 'autoUploadDiagnostics': false,
       if (cardV2SliceMinutes != 3) 'cardV2SliceMinutes': cardV2SliceMinutes,
       if (cardV2SilenceStopMinutes != 30)
         'cardV2SilenceStopMinutes': cardV2SilenceStopMinutes,
