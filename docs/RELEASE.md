@@ -112,6 +112,8 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 
 #### Android 官网分发记录
 
+- **[1.0.6 (2026122001)](https://ai-card.app.reai.com/downloads/recording-card-2026122001.apk)**（2026-12-20）新增首页固件修复提醒、升级前只读备份（SHA-256 校验不删原件）、用户可选充电自动升级（默认关，≥50% 电量防峰值掉电保护）及脱敏自动诊断上报。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.6-2026122001)一致，大小 164,516,458 字节，SHA-256 为 `5f3eed20198bb95a9b385b25ff66941ef21c581fd1c6f25b18c47d328067edee`。
+
 - **[1.0.5 (2026121801)](https://ai-card.app.reai.com/downloads/recording-card-2026121801.apk)**（2026-12-18）采用主站固件清单。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.5-2026121801)一致，大小 164,385,234 字节，SHA-256 为 `11e5233536c2488d9999e62b1410b48f243976ffc614f7c0b0b098caec245457`。
 
 - **`1.0.4 (2026121601)`**（`2026-12-16`）：`https://ai-card.app.reai.com/downloads/recording-card-2026121601.apk`，新增摇一摇快速反馈与首次打开引导、设置顶部「内容反馈」入口、Bug 必带运行/报错日志与可选原始数据上传、新需求长语音录制转写及官网反馈后台同步上线。
