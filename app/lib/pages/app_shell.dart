@@ -30,6 +30,7 @@ import '../services/audio/recording_status.dart';
 import '../services/auth_service.dart';
 import '../services/external_data/external_data_hub_store.dart';
 import '../services/external_data/getnote_sync_store.dart';
+import '../services/feedback/auto_diagnostics_reporter.dart';
 import '../services/feedback/feedback_api_client.dart';
 import '../services/feedback/feedback_voice_recorder.dart';
 import '../services/feedback/shake_detector_service.dart';
@@ -306,6 +307,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShakeDetectorService _shakeDetector = ShakeDetectorService(
     backend: widget.shakeBackend,
   );
+  late final AutoDiagnosticsReporter _autoDiag = AutoDiagnosticsReporter(
+    apiClient: widget.feedbackApiClient,
+    prefs: widget.prefs,
+    clock: widget.clock,
+  );
   bool _feedbackOpen = false;
   bool _shakeGuideChecked = false;
 
@@ -451,6 +457,33 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _agentConfig.saveHardwareMediaToAlbum || _agentConfig.icloudSyncEnabled;
     widget.store.deviceGateway ??= () => _device.gateway;
     _device.attachAgentConfig(_agentConfig);
+    _device.onDiagnosticError ??= (category, error, {elapsedMs}) async {
+      unawaited(
+        _autoDiag.reportFailure(
+          category: category,
+          errorSummary: error,
+          agentConfig: _agentConfig,
+          device: _device,
+          auth: widget.authService,
+          modelManager: widget.modelManager,
+          modelGateway: widget.modelGateway,
+          crashStore: widget.crashStore,
+          elapsedMs: elapsedMs,
+        ),
+      );
+    };
+    widget.store.onSyncFailureDiagnostic ??= (error) => unawaited(
+      _autoDiag.reportFailure(
+        category: 'sync_failed',
+        errorSummary: error,
+        agentConfig: _agentConfig,
+        device: _device,
+        auth: widget.authService,
+        modelManager: widget.modelManager,
+        modelGateway: widget.modelGateway,
+        crashStore: widget.crashStore,
+      ),
+    );
     _device.isExternalBleSyncBusy ??= () => widget.store.isHardwareCameraSyncBusy;
     _device.onHardwarePhotoCaptured ??= () {
       if (_device.isConnected &&

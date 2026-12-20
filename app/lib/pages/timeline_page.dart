@@ -18,6 +18,7 @@ import '../services/audio/recording_status.dart';
 import '../services/net/model_gateway.dart';
 import '../widgets/agent_apps/agent_app_container.dart';
 import '../widgets/agent_apps/agent_app_store_sheet.dart';
+import '../widgets/firmware_update_banner.dart';
 import '../widgets/photo_thumbnail.dart';
 import '../widgets/quota_soft_banner.dart';
 import '../widgets/recording_status_block.dart';
@@ -243,6 +244,7 @@ class _TimelinePageState extends State<TimelinePage> {
       QuotaSoftBanner(
         onOpenMembership: () => store.openSettingSub('membership'),
       ),
+      FirmwareUpdateBanner(device: widget.device),
     ],
   );
 

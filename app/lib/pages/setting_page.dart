@@ -830,6 +830,8 @@ class _SettingPageState extends State<SettingPage> {
                   if (group.title == '同步') ...<Widget>[
                     _localOnlyModeRow(context),
                     const _RowDivider(),
+                    _autoDiagUploadRow(context),
+                    const _RowDivider(),
                   ],
                   for (var i = 0; i < group.items.length; i++)
                     if (i == 0)
@@ -1097,7 +1099,96 @@ class _SettingPageState extends State<SettingPage> {
     }
   }
 
-  /// 拍照数据自动对齐开关行（独立锚点 `set-photo-import` / `sw-photo-sync`，不占用 `sw-0..sw-5`）。
+  /// 异常自动上报脱敏日志开关行（独立锚点 `set-auto-diag-row` / `sw-auto-diag`，不占用 `sw-0..sw-3`）。
+  Widget _autoDiagUploadRow(BuildContext context) {
+    final c = context.rc;
+    final on = _agent.autoUploadDiagnostics;
+    return Semantics(
+      container: true,
+      button: true,
+      toggled: on,
+      enabled: true,
+      label: '异常自动上报脱敏日志开关',
+      onTap: () => unawaited(_agent.setAutoUploadDiagnostics(!on)),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          key: const Key('set-auto-diag-row'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => unawaited(_agent.setAutoUploadDiagnostics(!on)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: RCDims.settingRow),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            '异常自动上报脱敏日志',
+                            style: TextStyle(
+                              fontSize: 15,
+                              height: 1.3,
+                              color: c.label,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        IconButton(
+                          key: const Key('auto-diag-help'),
+                          tooltip: '查看说明',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(
+                            minWidth: 28,
+                            minHeight: 28,
+                          ),
+                          icon: Icon(
+                            Icons.help_outline,
+                            size: 17,
+                            color: c.sec,
+                          ),
+                          onPressed: () => unawaited(
+                            showDialog<void>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('异常自动上报脱敏日志'),
+                                content: const Text(
+                                  '遇到固件升级、备份或同步异常时，仅自动上报脱敏后的运行日志、固件版本与错误码，'
+                                  '绝不上传原始录音或转写文本；同一异常 24 小时内最多上报 1 次。'
+                                  '开启「仅本机模式」时自动暂停上报。',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(ctx).pop(),
+                                    child: const Text('知道了'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  GestureDetector(
+                    key: const Key('sw-auto-diag'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => unawaited(_agent.setAutoUploadDiagnostics(!on)),
+                    child: RCSwitch(on: on),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 仅本机模式开关行（独立锚点 `set-privacy-lock-row` / `sw-privacy-lock`，不占用 `sw-0..sw-3`）。
   Widget _localOnlyModeRow(BuildContext context) {
     final c = context.rc;
     final on = _agent.localOnlyMode;

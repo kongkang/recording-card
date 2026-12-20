@@ -618,8 +618,12 @@ async fn dispatch(kind: &str, payload: Value, out: Emitter) -> Result<(), Bridge
         "download" => {
             let name = str_field(&payload, "name");
             let dir = str_field(&payload, "dir");
+            let keep = payload
+                .get("keep")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let active = active_device().await?;
-            out.ok(download_device_file(&active, &name, &dir, Some(out)).await?);
+            out.ok(download_device_file(&active, &name, &dir, keep, Some(out)).await?);
         }
         "file.takeOldest" | "takeOldest" => {
             let dir = str_field(&payload, "dir");
@@ -669,6 +673,18 @@ async fn dispatch(kind: &str, payload: Value, out: Emitter) -> Result<(), Bridge
         "card_controls.set" => {
             let active = active_device().await?;
             out.ok(card_controls_set(&active, &payload).await?);
+        }
+        "device.config.get" | "device.get_config" => {
+            let active = active_device().await?;
+            out.ok(device_config_get(&active, &payload).await?);
+        }
+        "device.config.set" | "device.set_config" => {
+            let active = active_device().await?;
+            out.ok(device_config_set(&active, &payload).await?);
+        }
+        "device.config.del" | "device.del_config" => {
+            let active = active_device().await?;
+            out.ok(device_config_del(&active, &payload).await?);
         }
         "card_display.show" => {
             let active = active_device().await?;
@@ -2439,9 +2455,31 @@ fn map_card_v2_event_to_json(event: CardV2Event, received_at_ms: u64) -> Option<
             })
         }
         CardV2Event::Button(btn) => map_card_v2_button_event_to_json(&btn, received_at_ms),
-        CardV2Event::Power(power) => serde_json::to_value(&power)
-            .map(|v| json!({"kind": "power", "power": v}))
-            .unwrap_or(Value::Null),
+        CardV2Event::Power(power) => {
+            let power_val = serde_json::to_value(&power).unwrap_or(Value::Null);
+            match power {
+                reai_card_sdk::PowerEvent::Charging { charging, level } => {
+                    let mut battery = serde_json::Map::new();
+                    battery.insert("isCharging".to_string(), json!(charging));
+                    battery.insert("charging".to_string(), json!(charging));
+                    if let Some(lv) = level {
+                        battery.insert("level".to_string(), json!(lv));
+                    }
+                    json!({
+                        "kind": "power",
+                        "power": power_val,
+                        "battery": Value::Object(battery),
+                    })
+                }
+                _ => {
+                    if power_val.is_null() {
+                        Value::Null
+                    } else {
+                        json!({"kind": "power", "power": power_val})
+                    }
+                }
+            }
+        }
         CardV2Event::Sync(sync) => serde_json::to_value(&sync)
             .map(|v| json!({"kind": "sync", "sync": v}))
             .unwrap_or(Value::Null),
@@ -4097,28 +4135,53 @@ pub(crate) fn resolve_card_v2_taken_file_naming(
     })
 }
 
+pub(crate) fn should_allow_ble_keep_copy(version_code: u64) -> bool {
+    version_code >= 320
+}
+
 async fn take_card_v2_file_with_progress(
     device: &CardV2Device,
     requested_name: Option<&str>,
     dir: &str,
     dev_name: &str,
+    keep_remote: bool,
     out: Option<Emitter>,
 ) -> Result<Value, BridgeError> {
     use tokio::io::AsyncWriteExt as _;
 
-    #[cfg(target_os = "android")]
-    let copy_before_delete = {
+    if keep_remote && requested_name.is_none() {
+        return Err(BridgeError::from(
+            "只读拷贝必须指定文件名，已中止以保护卡上原件".to_owned(),
+        ));
+    }
+
+    let copy_before_delete = if keep_remote {
         let info = device.raw_command("BASE_INFO", None).await?;
-        let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
-        if version.trim_start_matches('v') == "0.2.0" {
+        let version_code = info.get("versionCode").and_then(Value::as_u64).unwrap_or(0);
+        if !should_allow_ble_keep_copy(version_code) {
             return Err(BridgeError::from(
-                "主控 0.2.0 蓝牙取回会在手机校验前删除卡内录音。已保留卡上原件，请先备份或升级至支持保留原件的主控固件（0.3.20 起）。".to_owned()
+                "主控固件低于 0.3.20，蓝牙读取会清理卡内文件，已中止以保护原件".to_owned(),
             ));
         }
-        requested_name.is_some() && info.get("versionCode").and_then(Value::as_u64).unwrap_or(0) >= 320
+        true
+    } else {
+        #[cfg(target_os = "android")]
+        {
+            let info = device.raw_command("BASE_INFO", None).await?;
+            let version = info.get("version").and_then(Value::as_str).unwrap_or_default();
+            if version.trim_start_matches('v') == "0.2.0" {
+                return Err(BridgeError::from(
+                    "主控 0.2.0 蓝牙取回会在手机校验前删除卡内录音。已保留卡上原件，请先备份或升级至支持保留原件的主控固件（0.3.20 起）。".to_owned()
+                ));
+            }
+            requested_name.is_some()
+                && info.get("versionCode").and_then(Value::as_u64).unwrap_or(0) >= 320
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            false
+        }
     };
-    #[cfg(not(target_os = "android"))]
-    let copy_before_delete = false;
     ensure_sd_on_nrf(device).await;
     let dir_path = Path::new(dir);
     tokio::fs::create_dir_all(dir_path)
@@ -4191,8 +4254,10 @@ async fn take_card_v2_file_with_progress(
         let saved = tokio::fs::File::open(&final_path).await
             .map_err(|e| BridgeError::from(format!("确认录音落盘失败: {e}")))?;
         saved.sync_all().await.map_err(|e| BridgeError::from(format!("保存录音失败: {e}")))?;
-        if let Err(err) = device.delete_file(name).await {
-            log::warn!("本机录音已保存，卡端原件保留: {err}");
+        if !keep_remote {
+            if let Err(err) = device.delete_file(name).await {
+                log::warn!("本机录音已保存，卡端原件保留: {err}");
+            }
         }
     }
 
@@ -4212,6 +4277,7 @@ async fn take_card_v2_file_with_progress(
         "timeSynced": stamp.map(|s| s.synced),
         "session": seg.as_ref().and_then(|s| s.session.clone()),
         "seq": seg.as_ref().and_then(|s| s.seq),
+        "keptRemote": keep_remote,
     }))
 }
 
@@ -4448,11 +4514,12 @@ async fn download_device_file(
     active: &ActiveDevice,
     name: &str,
     dir: &str,
+    keep_remote: bool,
     out: Option<Emitter>,
 ) -> Result<Value, BridgeError> {
     match active {
         ActiveDevice::CardV2 { device, name: dev_name, .. } => {
-            take_card_v2_file_with_progress(device, Some(name), dir, dev_name, out).await
+            take_card_v2_file_with_progress(device, Some(name), dir, dev_name, keep_remote, out).await
         }
         ActiveDevice::DyjV1 {
             device,
@@ -4637,7 +4704,7 @@ async fn take_oldest_device_file(
 ) -> Result<Value, BridgeError> {
     match active {
         ActiveDevice::CardV2 { device, name: dev_name, .. } => {
-            take_card_v2_file_with_progress(device, None, dir, dev_name, out).await
+            take_card_v2_file_with_progress(device, None, dir, dev_name, false, out).await
         }
         ActiveDevice::DyjV1 { device, .. } => {
             let Value::Array(mut files) = list_device_files(active).await? else {
@@ -4649,7 +4716,7 @@ async fn take_oldest_device_file(
                 .filter_map(|f| f.get("name").and_then(Value::as_str).map(str::to_owned))
                 .find(|n| n.to_ascii_lowercase().ends_with(".amr"))
                 .ok_or_else(|| BridgeError::from("设备存储中暂无待取回的录音文件".to_string()))?;
-            let saved = download_device_file(active, &oldest_name, dir, out).await?;
+            let saved = download_device_file(active, &oldest_name, dir, false, out).await?;
             let _ = device.record_delete(&oldest_name).await;
             Ok(saved)
         }
@@ -5262,6 +5329,146 @@ async fn card_controls_set(active: &ActiveDevice, payload: &Value) -> Result<Val
         "written": written,
         "cleared": cleared,
         "skipped": skipped,
+    }))
+}
+
+async fn device_config_get(active: &ActiveDevice, payload: &Value) -> Result<Value, BridgeError> {
+    let ActiveDevice::CardV2 { device, .. } = active else {
+        return Ok(json!({"supported": false}));
+    };
+    let key = str_field(payload, "key").trim().to_string();
+    if key.is_empty() || key.len() > 31 {
+        return Err(BridgeError::from("配置键长度须在 1~31 字节之间".to_string()));
+    }
+    let value = device.config_value(&key).await?;
+    Ok(json!({
+        "supported": true,
+        "key": key,
+        "value": value,
+    }))
+}
+
+async fn device_config_del(active: &ActiveDevice, payload: &Value) -> Result<Value, BridgeError> {
+    let ActiveDevice::CardV2 { device, .. } = active else {
+        return Ok(json!({"supported": false, "applied": false}));
+    };
+    let key = str_field(payload, "key").trim().to_string();
+    if key.is_empty() || key.len() > 31 {
+        return Err(BridgeError::from("配置键长度须在 1~31 字节之间".to_string()));
+    }
+    let mut res = device.clear_config(&key).await;
+    if let Err(err) = &res {
+        if is_kv_persist_error(err) {
+            for delay in CARD_KV_PERSIST_RETRY_BACKOFFS {
+                tokio::time::sleep(delay).await;
+                res = device.clear_config(&key).await;
+                match &res {
+                    Ok(_) => break,
+                    Err(next) if is_kv_persist_error(next) => continue,
+                    Err(_) => break,
+                }
+            }
+        }
+    }
+    let deleted = res?;
+    Ok(json!({
+        "supported": true,
+        "applied": true,
+        "key": key,
+        "deleted": deleted,
+    }))
+}
+
+async fn device_config_set(active: &ActiveDevice, payload: &Value) -> Result<Value, BridgeError> {
+    let ActiveDevice::CardV2 { device, .. } = active else {
+        return Ok(json!({"supported": false, "applied": false}));
+    };
+    let key = str_field(payload, "key").trim().to_string();
+    let value = payload
+        .get("value")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let delete_if_empty = payload
+        .get("deleteIfEmpty")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if key.is_empty() || key.len() > 31 {
+        return Err(BridgeError::from("配置键长度须在 1~31 字节之间".to_string()));
+    }
+    if value.len() > 63 {
+        return Err(BridgeError::from("配置值长度不能超过 63 字节".to_string()));
+    }
+    if delete_if_empty && value.is_empty() {
+        let deleted = device.clear_config(&key).await?;
+        return Ok(json!({
+            "supported": true,
+            "applied": true,
+            "key": key,
+            "value": "",
+            "deleted": deleted,
+        }));
+    }
+
+    match device.set_config(&key, &value).await {
+        Ok(_) => {
+            return Ok(json!({
+                "supported": true,
+                "applied": true,
+                "key": key,
+                "value": value,
+            }));
+        }
+        Err(err) if is_kv_persist_error(&err) => {}
+        Err(err) => return Err(err.into()),
+    }
+
+    tokio::time::sleep(CARD_KV_PERSIST_RETRY_BACKOFFS[0]).await;
+    match device.set_config(&key, &value).await {
+        Ok(_) => {
+            return Ok(json!({
+                "supported": true,
+                "applied": true,
+                "key": key,
+                "value": value,
+            }));
+        }
+        Err(err) if is_kv_persist_error(&err) => {}
+        Err(err) => return Err(err.into()),
+    }
+
+    // 若遇 FDS code 4（高度疑似 16 槽已满），回收 App/SDK 被动缓存键后重试
+    for cache_key in [
+        BLE_WIFI_CRED_SUMMARY_KEY,
+        reai_card_sdk::BLE_WIFI_VERSION_CONFIG_KEY,
+    ] {
+        if cache_key == key {
+            continue;
+        }
+        if matches!(device.clear_config(cache_key).await, Ok(true)) {
+            tokio::time::sleep(CARD_KV_WRITE_SETTLE).await;
+            match device.set_config(&key, &value).await {
+                Ok(_) => {
+                    return Ok(json!({
+                        "supported": true,
+                        "applied": true,
+                        "key": key,
+                        "value": value,
+                    }));
+                }
+                Err(err) if is_kv_persist_error(&err) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+    }
+
+    tokio::time::sleep(CARD_KV_PERSIST_RETRY_BACKOFFS[2]).await;
+    device.set_config(&key, &value).await?;
+    Ok(json!({
+        "supported": true,
+        "applied": true,
+        "key": key,
+        "value": value,
     }))
 }
 
@@ -9022,5 +9229,32 @@ mod tests {
         assert_eq!(fresh["seq"], json!(3));
         assert_eq!(fresh["events"].as_array().map(|a| a.len()), Some(1));
         assert_eq!(fresh["events"][0]["event"]["kind"], json!("power"));
+    }
+
+    #[test]
+    fn card_v2_charging_power_event_includes_battery_object() {
+        let mapped = map_card_v2_event_to_json(
+            CardV2Event::Power(reai_card_sdk::PowerEvent::Charging {
+                charging: true,
+                level: Some(68),
+            }),
+            1234,
+        )
+        .expect("charging event should map");
+        assert_eq!(mapped["kind"], json!("power"));
+        assert_eq!(mapped["battery"]["isCharging"], json!(true));
+        assert_eq!(mapped["battery"]["charging"], json!(true));
+        assert_eq!(mapped["battery"]["level"], json!(68));
+        assert!(mapped["power"].is_object());
+    }
+
+    #[test]
+    fn ble_keep_copy_requires_v320_or_newer() {
+        assert!(!should_allow_ble_keep_copy(0));
+        assert!(!should_allow_ble_keep_copy(200));
+        assert!(!should_allow_ble_keep_copy(317));
+        assert!(!should_allow_ble_keep_copy(319));
+        assert!(should_allow_ble_keep_copy(320));
+        assert!(should_allow_ble_keep_copy(321));
     }
 }

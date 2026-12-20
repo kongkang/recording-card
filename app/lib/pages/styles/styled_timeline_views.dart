@@ -17,6 +17,7 @@ import '../../core/store/app_store.dart';
 import '../../core/store/device_store.dart';
 import '../../core/theme/tokens.dart';
 import '../../services/audio/recording_status.dart';
+import '../../widgets/firmware_update_banner.dart';
 import '../../widgets/photo_thumbnail.dart';
 import '../../widgets/quota_soft_banner.dart';
 import '../../widgets/recording_status_block.dart';
@@ -228,8 +229,9 @@ class _StyledTimelineViewState extends State<StyledTimelineView> {
 
 Widget _styledStatusHeader(
   AppStore store,
-  RecordingStatusController? recordingStatus,
-) {
+  RecordingStatusController? recordingStatus, {
+  DeviceStore? device,
+}) {
   final show = !store.selMode && store.filter != FeedFilter.summary;
   if (!show) return const SizedBox.shrink();
   return Column(
@@ -247,6 +249,10 @@ Widget _styledStatusHeader(
       QuotaSoftBanner(
         margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
         onOpenMembership: () => store.openSettingSub('membership'),
+      ),
+      FirmwareUpdateBanner(
+        device: device,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       ),
     ],
   );
@@ -635,7 +641,7 @@ class _BraunFieldHome extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(0, 8, 0, bottomPad),
         children: [
-          _styledStatusHeader(store, recordingStatus),
+          _styledStatusHeader(store, recordingStatus, device: device),
           if (store.filter != FeedFilter.summary)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
@@ -1498,7 +1504,7 @@ class _ChronosHome extends StatelessWidget {
               physics: const AlwaysScrollableScrollPhysics(),
               padding: EdgeInsets.fromLTRB(0, 4, 0, bottomPad),
               children: [
-                _styledStatusHeader(store, recordingStatus),
+                _styledStatusHeader(store, recordingStatus, device: device),
                 if (store.selMode)
                   _styledMultiSelectBar(
                     context,
@@ -1810,7 +1816,7 @@ class _FolioHome extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(0, 6, 0, bottomPad),
         children: [
-          _styledStatusHeader(store, recordingStatus),
+          _styledStatusHeader(store, recordingStatus, device: device),
           // Broadsheet lead pull-quote
           if (store.filter != FeedFilter.summary)
             InkWell(
@@ -2213,7 +2219,7 @@ class _NocturneHome extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(0, 0, 0, bottomPad),
         children: [
-          _styledStatusHeader(store, recordingStatus),
+          _styledStatusHeader(store, recordingStatus, device: device),
           // OLED Studio Telemetry Bar
           Container(
             key: const Key('nocturne-telemetry-strip'),
@@ -2649,7 +2655,7 @@ class _AirHome extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(0, 6, 0, bottomPad),
         children: [
-          _styledStatusHeader(store, recordingStatus),
+          _styledStatusHeader(store, recordingStatus, device: device),
           // Living State Gradient Hero Pill
           Container(
             key: const Key('air-state-pill'),

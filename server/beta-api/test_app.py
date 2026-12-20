@@ -667,6 +667,36 @@ class FeedbackApiTests(unittest.TestCase):
         self.assertEqual(st_ver_otp, 200)
         self.assertEqual(json.loads(ver_raw)["principal"], "admin@reai.chat")
 
+    def test_auto_diag_trigger_source_is_persisted(self) -> None:
+        st, data = self._multipart(
+            {
+                "payload": json.dumps(
+                    {
+                        "type": "bug",
+                        "title": "[自动诊断] ota_failed",
+                        "description": "Wi-Fi OTA timeout",
+                        "platform": "ios",
+                        "appVersion": "1.0.6 (2026122001)",
+                        "triggerSource": "auto_diag",
+                        "rawDataMeta": [],
+                    }
+                ),
+                "logs": "2026-12-20 19:00:00 [ERROR] [auto_diag] ota_failed",
+            },
+            [],
+        )
+        self.assertEqual(st, 201)
+        self.assertTrue(data["ok"])
+        diag_id = data["id"]
+
+        st_login, _, _ = self._http(
+            "POST", "/api/feedback/admin/login", {"token": "secret-admin-tok-999"}
+        )
+        self.assertEqual(st_login, 200)
+        st_det, det_raw, _ = self._http("GET", f"/api/feedback/admin/items/{diag_id}")
+        self.assertEqual(st_det, 200)
+        self.assertEqual(json.loads(det_raw)["item"]["trigger_source"], "auto_diag")
+
 
 class SmtpMailerUnitTests(unittest.TestCase):
     def setUp(self) -> None:

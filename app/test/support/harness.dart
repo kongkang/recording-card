@@ -9,6 +9,7 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:recording_card/core/store/agent_config_store.dart';
 import 'package:recording_card/core/store/app_store.dart';
 import 'package:recording_card/core/store/device_store.dart';
 import 'package:recording_card/core/theme/tokens.dart';
@@ -41,6 +42,7 @@ Future<ShellHarness> pumpShell(
   Size size = const Size(390, 844),
   AppStore? store,
   DeviceStore? device,
+  AgentConfigStore? agentConfig,
   SummaryModel? model,
   FakeRecordingSync? recordings,
   RecordingStatusController? recordingStatus,
@@ -69,6 +71,7 @@ Future<ShellHarness> pumpShell(
       home: AppShell(
         store: s,
         device: d,
+        agentConfig: agentConfig,
         recordingStatus: recordingStatus,
         liveAudio: liveAudio,
       ),
