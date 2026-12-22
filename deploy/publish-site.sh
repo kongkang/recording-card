@@ -59,7 +59,7 @@ echo "==> [4/4] Verifying live HTTPS endpoints..."
 for URL in \
   "https://${DOMAIN}/" \
   "https://${DOMAIN}/assets/beta-signup.js?v=20261218a" \
-  "https://${DOMAIN}/assets/app.js?v=20261220a" \
+  "https://${DOMAIN}/assets/app.js?v=20261222a" \
   "https://${DOMAIN}/assets/testflight-qr.svg" \
   "https://${DOMAIN}/assets/admin-feedback.js" \
   "https://${DOMAIN}/admin/feedback.html" \

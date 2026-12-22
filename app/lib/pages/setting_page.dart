@@ -858,6 +858,8 @@ class _SettingPageState extends State<SettingPage> {
                   if (group.title == '转录与清洗') ...<Widget>[
                     const _RowDivider(),
                     _transcribeCycleRow(context),
+                    const _RowDivider(),
+                    _showTrivialClustersRow(context),
                   ],
                 ],
               ),
@@ -956,6 +958,81 @@ class _SettingPageState extends State<SettingPage> {
                   ),
                   const SizedBox(width: 4),
                   Icon(Icons.chevron_right, size: 18, color: c.ax),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 时间轴「无意义碎碎念」显隐开关（独立锚点 `set-show-trivial-row` / `sw-show-trivial`，不占用 `sw-0..sw-3`）。
+  Widget _showTrivialClustersRow(BuildContext context) {
+    final c = context.rc;
+    final on = _agent.showTrivialClusters;
+    final appStore = StoreScope.maybeOf(context);
+    final hiddenCount = appStore?.hiddenTrivialCount ?? 0;
+    final subtitle = (!on && hiddenCount > 0)
+        ? '默认隐藏零碎试麦与静音片段（已隐藏 $hiddenCount 段）'
+        : '默认隐藏零碎试麦与静音片段；开启后可在时间轴查看或删除';
+
+    void toggle() {
+      final next = !on;
+      unawaited(_agent.setShowTrivialClusters(next));
+      appStore?.setShowTrivialClusters(next);
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      toggled: on,
+      enabled: true,
+      label: '显示无意义碎碎念开关',
+      onTap: toggle,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          key: const Key('set-show-trivial-row'),
+          behavior: HitTestBehavior.opaque,
+          onTap: toggle,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: RCDims.settingRow),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 11),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          '显示「无意义碎碎念」',
+                          style: TextStyle(
+                            fontSize: 15,
+                            height: 1.3,
+                            color: c.label,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: c.sec,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  GestureDetector(
+                    key: const Key('sw-show-trivial'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: toggle,
+                    child: RCSwitch(on: on),
+                  ),
                 ],
               ),
             ),

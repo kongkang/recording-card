@@ -344,6 +344,23 @@ void main() {
     );
     await pumpShell(tester, store: store, model: model);
 
+    // 默认隐藏「无意义碎碎念」胶囊，仅展示有价值与受保护记录
+    expect(store.showTrivialClusters, isFalse);
+    expect(store.hiddenTrivialCount, 3);
+    final hiddenFeed = store.feedGroups.first.items;
+    expect(hiddenFeed.whereType<TrivialClusterCard>(), isEmpty);
+    expect(hiddenFeed.map((e) => (e as RecordEvent).id).toList(), [
+      'work1',
+      'photoProtected',
+      'markProtected',
+    ]);
+    expect(find.byKey(const Key('card-triv1')), findsNothing);
+    expect(find.byKey(const Key('card-triv2')), findsNothing);
+
+    // 开启「显示无意义碎碎念」后恢复折叠胶囊
+    store.setShowTrivialClusters(true);
+    await tester.pump();
+
     // 验证 Feed 聚合结构
     final feed = store.feedGroups.first.items;
     expect(feed[0], isA<RecordEvent>());

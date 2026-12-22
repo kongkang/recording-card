@@ -478,6 +478,33 @@ class AppStore extends ChangeNotifier {
   /// 录音过程中只录不转（仅保存本地音频与波形；语音输入法按时间戳单独触发，普通录音停录后再转写）。
   bool pauseTranscriptionWhileRecording = true;
   int transcribeCycleMinutes = 15;
+  bool _showTrivialClusters = false;
+
+  /// 是否在时间轴展示「无意义碎碎念」折叠胶囊（默认关闭，即默认隐藏）。
+  bool get showTrivialClusters => _showTrivialClusters;
+
+  void setShowTrivialClusters(bool value) {
+    if (_showTrivialClusters == value) return;
+    _showTrivialClusters = value;
+    _invalidateFeedCache();
+    _persist();
+    notifyListeners();
+  }
+
+  /// 当前被识别为「无意义碎碎念」且未被删除的片段数量。
+  int get hiddenTrivialCount {
+    var count = 0;
+    for (final e in _events) {
+      if (_deletedEventIds.contains(e.id)) continue;
+      if (RecordValueClassifier.isLowValueForTimeline(
+        e,
+        hasActivePhotos: activePhotosForEvent(e).isNotEmpty,
+      )) {
+        count++;
+      }
+    }
+    return count;
+  }
   bool _forceImmediateLiveIngest = false;
   bool _isAppBackgrounded = false;
   bool _batchTranscribeInFlight = false;
@@ -3008,9 +3035,11 @@ class AppStore extends ChangeNotifier {
       var trivialRun = <RecordEvent>[];
       void flushTrivial() {
         if (trivialRun.isEmpty) return;
-        collapsed.add(
-          RecordValueClassifier.buildClusterCard(entry.key, trivialRun),
-        );
+        if (_showTrivialClusters) {
+          collapsed.add(
+            RecordValueClassifier.buildClusterCard(entry.key, trivialRun),
+          );
+        }
         trivialRun = <RecordEvent>[];
       }
 
@@ -5391,6 +5420,7 @@ class AppStore extends ChangeNotifier {
     _observedChannelKeys.clear();
     _autoEnrolledSessionSlots.clear();
     _deletedEventIds.clear();
+    _showTrivialClusters = false;
     syncError = null;
     loadError = null;
     syncStage = null;
@@ -5573,6 +5603,7 @@ class AppStore extends ChangeNotifier {
     ],
     if (_deletedEventIds.isNotEmpty)
       'deletedEvIds': _deletedEventIds.toList(),
+    if (_showTrivialClusters) 'showTrivial': true,
     if (eventPhotos.isNotEmpty)
       'photos': {
         for (final entry in eventPhotos.entries)
@@ -5635,6 +5666,7 @@ class AppStore extends ChangeNotifier {
       } else {
         voiceprintStore.restoreJson(null);
       }
+      _showTrivialClusters = data['showTrivial'] == true;
       _deletedEventIds.clear();
       final rawDeletedIds = data['deletedEvIds'];
       if (rawDeletedIds is List) {

@@ -742,6 +742,7 @@ class _HomeGateState extends State<_HomeGate> with WidgetsBindingObserver {
 
   void _syncTranscribeCycle() {
     _store.transcribeCycleMinutes = _agentConfig.transcribeCycleMinutes;
+    _store.setShowTrivialClusters(_agentConfig.showTrivialClusters);
     _recordingStatus.transcribeCycleMinutes =
         _agentConfig.transcribeCycleMinutes;
   }

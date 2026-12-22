@@ -388,6 +388,19 @@ void main() {
     });
     await pumpShell(tester, store: store);
 
+    // 默认隐藏无意义碎碎念胶囊，只展示正常录音
+    expect(store.showTrivialClusters, isFalse);
+    expect(store.hiddenTrivialCount, 2);
+    expect(
+      store.feedGroups.first.items.whereType<TrivialClusterCard>(),
+      isEmpty,
+    );
+    expect(find.byKey(const Key('card-seg-work')), findsOneWidget);
+
+    // 打开显示开关后才展示胶囊，并支持单条/全部删除
+    store.setShowTrivialClusters(true);
+    await tester.pumpAndSettle();
+
     final feed = store.feedGroups.first.items;
     final cluster = feed.whereType<TrivialClusterCard>().single;
     expect(cluster.count, 2);
