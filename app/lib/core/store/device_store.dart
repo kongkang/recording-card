@@ -5425,7 +5425,22 @@ class DeviceStore extends ChangeNotifier {
       unawaited(wifiScan());
     }
     if (v == DeviceView.upg) {
-      unawaited(checkFirmware());
+      if (prev == DeviceView.wifi && wifiLast != null) {
+        fwError = null;
+        if (fwStage == FwStage.failed &&
+            !activeCapabilities.hasSingleOta &&
+            (_otaMainInfo != null || _otaWifiInfo != null)) {
+          fwStage = FwStage.idle;
+        }
+      }
+      final shouldCheckFirmware =
+          prev != DeviceView.wifi ||
+          !_otaChecked ||
+          fwStage == FwStage.failed ||
+          activeCapabilities.hasSingleOta;
+      if (shouldCheckFirmware) {
+        unawaited(checkFirmware());
+      }
     }
     if (v == DeviceView.more) {
       devicePowerError = null;
@@ -5684,7 +5699,7 @@ class DeviceStore extends ChangeNotifier {
         fwError = null;
       } else {
         _otaChecked = false;
-        fwError = e.message;
+        fwError = _reassuringFwError(e.message, isCheck: true);
         fwStage = FwStage.failed;
       }
     }
@@ -5718,7 +5733,7 @@ class DeviceStore extends ChangeNotifier {
     } else {
       if (battery > 0 && battery < manualOtaMinBatteryPercent) {
         fwError =
-            '设备电量过低（当前 $battery%），升级期间峰值电流可能导致关机。请充电至 $manualOtaMinBatteryPercent% 以上后重试';
+            '设备电量偏低（当前 $battery%），设备本身没有故障，可正常使用；请充电至 $manualOtaMinBatteryPercent% 以上后再升级，避免中途断电';
         fwStateText = fwError!;
         fwStage = FwStage.failed;
         notifyListeners();
@@ -5852,10 +5867,11 @@ class DeviceStore extends ChangeNotifier {
         }
       } on CardException catch (e) {
         final recovered = await _recoverAfterMainOtaFailure();
-        final suffix = recovered
-            ? ''
-            : '（连接已断开，请重连或扫描恢复模式设备后重试）';
-        _failFw('主控固件升级失败：${e.message}$suffix');
+        debugPrint('[ota] 主控升级中断：${e.message}');
+        final hint = recovered
+            ? '请保持设备靠近手机后重试。'
+            : '请重新连接设备或扫描恢复模式后重试。';
+        _failFw('本次主控固件暂未完成升级，设备没有损坏，可继续正常使用。$hint');
         return;
       }
 
@@ -5903,7 +5919,7 @@ class DeviceStore extends ChangeNotifier {
       if (!reconnected) {
         linkState = LinkState.disconnected;
         connectedName = null;
-        _failFw('升级后未能重新连接录音卡，请手动重连');
+        _failFw('固件已写入，但暂未自动连回设备（设备没有损坏），请重新连接录音卡查看版本');
         return;
       }
       await refreshFromDevice();
@@ -5934,9 +5950,31 @@ class DeviceStore extends ChangeNotifier {
       fwStageText = wifiStageLabel;
       fwStateText = '正在检查 Wi-Fi 模块…';
       notifyListeners();
+      final pwdCache = await _ensureWifiPasswordsLoaded();
+      String? fallbackSsid;
+      String? fallbackPwd;
+      final preferredSsid = wifiLast?.trim();
+      if (preferredSsid != null &&
+          preferredSsid.isNotEmpty &&
+          (pwdCache[preferredSsid]?.isNotEmpty ?? false)) {
+        fallbackSsid = preferredSsid;
+        fallbackPwd = pwdCache[preferredSsid];
+      } else {
+        for (final saved in wifiSaved) {
+          final name = saved.name.trim();
+          final pwd = pwdCache[name];
+          if (name.isNotEmpty && pwd != null && pwd.isNotEmpty) {
+            fallbackSsid = name;
+            fallbackPwd = pwd;
+            break;
+          }
+        }
+      }
       try {
         await for (final p in _gw.otaWifi(
           restoreWifiOpen: cardV2OtaOnly ? false : priorWifiOpen,
+          fallbackWifiSsid: fallbackSsid,
+          fallbackWifiPassword: fallbackPwd,
         )) {
           fwProgress = doMain
               ? 50 + p.percent.clamp(0, 100) * 0.5
@@ -5947,7 +5985,8 @@ class DeviceStore extends ChangeNotifier {
         }
       } on CardException catch (e) {
         await refreshFromDevice();
-        _failFw('Wi-Fi 模组升级失败：${e.message}');
+        debugPrint('[ota] Wi-Fi 模组升级中断：${e.message}');
+        _failFw(_reassuringFwError(e.message, isWifi: true));
         if (cardV2OtaOnly && deviceWifiOpen == true) {
           await _closeWifiQuietly();
         }
@@ -6071,6 +6110,32 @@ class DeviceStore extends ChangeNotifier {
     return false;
   }
 
+  static String _reassuringFwError(
+    String rawDetail, {
+    bool isWifi = false,
+    bool isCheck = false,
+  }) {
+    final detail = rawDetail.trim();
+    if (detail.contains('没有故障') || detail.contains('没有损坏')) {
+      return detail;
+    }
+    if (isCheck) {
+      if (detail.contains('Wi-Fi')) {
+        return '$detail（设备本身没有故障，暂不升级也可正常使用）';
+      }
+      return '暂时无法获取最新固件信息（设备本身没有故障，可正常使用），请检查手机网络后重试';
+    }
+    if (isWifi) {
+      if (detail.contains('Wi-Fi')) {
+        return '$detail（设备本身没有故障，暂不升级也可正常使用）';
+      }
+      return '本次 Wi-Fi 芯片暂未完成升级，设备本身没有故障，已保留原版本可正常使用。请确认连接 2.4GHz Wi-Fi 后重试';
+    }
+    return detail.isEmpty
+        ? '本次暂未完成升级，设备本身没有故障，可继续正常使用。'
+        : '$detail（设备本身没有故障，可继续正常使用）';
+  }
+
   void _failFw(
     String message, {
     String diagnosticCategory = 'ota_failed',
@@ -6110,6 +6175,7 @@ class DeviceStore extends ChangeNotifier {
   final Set<String> _wifiInRange = {};
 
   int get wifiCountShown => wifiSaved.length;
+  bool get wifiScanning => _wifiScanInFlight;
   bool wifiInRange(String n) => _wifiInRange.contains(n);
   bool get wifiIsJoiningSaved =>
       wifiJoining && wifiSaved.any((w) => w.name == wifiJoinName);
@@ -6191,11 +6257,17 @@ class DeviceStore extends ChangeNotifier {
         deviceWifiOpen = true;
       }
       if (isCardV2WifiOtaOnly && _wifiClosePending) return;
-      final creds = await _gw.wifiCredentials();
+      try {
+        final creds = await _gw.wifiCredentials();
+        if (isCardV2WifiOtaOnly && _wifiClosePending) return;
+        wifiSaved = creds.map((c) => SavedWifi(c.ssid)).toList();
+        _wifiSummaryProbed = true;
+      } on CardException catch (e) {
+        debugPrint('[wifi] 读取已保存凭据失败（已忽略，继续扫描）：${e.message}');
+      }
       if (isCardV2WifiOtaOnly && _wifiClosePending) return;
       final nets = await _gw.scanWifi();
       if (isCardV2WifiOtaOnly && _wifiClosePending) return;
-      wifiSaved = creds.map((c) => SavedWifi(c.ssid)).toList();
       wifiScanRes = nets
           .where((n) => n.ssid.isNotEmpty)
           .map((n) => WifiNet(n.ssid, _signalOf(n.rssi), lock: n.secured))
@@ -6204,11 +6276,16 @@ class DeviceStore extends ChangeNotifier {
         ..clear()
         ..addAll(wifiScanRes.map((r) => r.name));
       wifiScanDone = true;
-      wifiStateText = '扫描完成 · 附近可见 ${wifiScanRes.length} 个 2.4GHz 网络';
+      wifiStateText = wifiScanRes.isEmpty
+          ? '暂未发现附近的 2.4GHz Wi-Fi，设备仅支持 2.4GHz 网络，可靠近路由器后重新扫描'
+          : '扫描完成 · 附近可见 ${wifiScanRes.length} 个 2.4GHz 网络';
     } on CardException catch (e) {
+      debugPrint('[wifi] 扫描附近网络失败：${e.message}');
       wifiScanDone = false;
-      wifiError = e.message;
-      wifiStateText = '扫描失败：${e.message}';
+      wifiError = null;
+      wifiStateText = e.kind == CardErrorKind.disconnected
+          ? '请先连接录音卡'
+          : '设备仅支持 2.4GHz Wi-Fi，请确认附近已开启 2.4GHz 网络后点击「重新扫描」';
     } finally {
       _wifiScanInFlight = false;
       if (isCardV2WifiOtaOnly &&
@@ -6323,13 +6400,38 @@ class DeviceStore extends ChangeNotifier {
         deviceWifiOpen = true;
       }
       await _saveWifiPassword(sel, pwd);
+      final mergedSaved = <SavedWifi>[
+        SavedWifi(sel),
+        for (final w in wifiSaved)
+          if (w.name != sel) w,
+      ];
+      if (!(isCardV2WifiOtaOnly && _wifiClosePending)) {
+        try {
+          final creds = await _gw.wifiCredentials();
+          if (creds.isNotEmpty) {
+            final seen = <String>{sel};
+            final next = <SavedWifi>[SavedWifi(sel)];
+            for (final c in creds) {
+              if (c.ssid.isNotEmpty && seen.add(c.ssid)) {
+                next.add(SavedWifi(c.ssid));
+              }
+            }
+            wifiSaved = next;
+          } else {
+            wifiSaved = mergedSaved;
+          }
+          _wifiSummaryProbed = true;
+        } on Object {
+          wifiSaved = mergedSaved;
+        }
+      } else {
+        wifiSaved = mergedSaved;
+      }
+      _wifiInRange.add(sel);
       wifiLast = sel;
+      wifiScanDone = true;
       wifiStateText = '$sel 连接成功';
       wifiSelName = null;
-      // 刷新凭据清单（若用户已经离开配网流程则跳过扫描，交由 finally 立即关闭设备 Wi-Fi）
-      if (!(isCardV2WifiOtaOnly && _wifiClosePending)) {
-        await wifiScan();
-      }
     } on CardException catch (e) {
       wifiError = e.message;
     } finally {

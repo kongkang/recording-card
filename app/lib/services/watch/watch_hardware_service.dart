@@ -1502,8 +1502,15 @@ class WatchCompositeCardGateway implements CardGateway {
   Stream<CardProgress> otaMain() => bleGateway.otaMain();
 
   @override
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen}) =>
-      bleGateway.otaWifi(restoreWifiOpen: restoreWifiOpen);
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  }) => bleGateway.otaWifi(
+    restoreWifiOpen: restoreWifiOpen,
+    fallbackWifiSsid: fallbackWifiSsid,
+    fallbackWifiPassword: fallbackWifiPassword,
+  );
 
   @override
   Future<void> syncTime() =>

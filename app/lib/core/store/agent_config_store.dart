@@ -681,6 +681,9 @@ class AgentConfigStore extends ChangeNotifier {
 
   String get transcribeCycleLabel => '每 $transcribeCycleMinutes 分钟';
 
+  /// 时间轴是否展示「无意义碎碎念」折叠胶囊（默认关闭，即默认隐藏零碎试麦与静音片段）。
+  bool showTrivialClusters = false;
+
   /// 遇到 >=1 分钟静音空白或停止录音时自动提前收敛清洗。
   bool cleanOnSilenceGap = true;
 
@@ -1102,6 +1105,7 @@ class AgentConfigStore extends ChangeNotifier {
           .toInt()
           .clamp(5, 180);
     }
+    showTrivialClusters = data['showTrivialClusters'] == true;
     if (data['cleanOnSilenceGap'] is bool) {
       cleanOnSilenceGap = data['cleanOnSilenceGap'] as bool;
     }
@@ -1398,6 +1402,13 @@ class AgentConfigStore extends ChangeNotifier {
     if (next == transcribeCycleMinutes && cleanCycleMinutes == next) return;
     transcribeCycleMinutes = next;
     cleanCycleMinutes = next;
+    notifyListeners();
+    await _save();
+  }
+
+  Future<void> setShowTrivialClusters(bool value) async {
+    if (showTrivialClusters == value) return;
+    showTrivialClusters = value;
     notifyListeners();
     await _save();
   }
@@ -1862,6 +1873,7 @@ class AgentConfigStore extends ChangeNotifier {
     localOnlyMode = false;
     autoOtaOnCharge = false;
     autoUploadDiagnostics = true;
+    showTrivialClusters = false;
     saveHardwareMediaToAlbum = true;
     icloudSyncEnabled = false;
     icloudSyncScope = ICloudSyncScope.audioAndText;
@@ -1935,6 +1947,7 @@ class AgentConfigStore extends ChangeNotifier {
       'temp': temperature,
       'cleanCycleMinutes': cleanCycleMinutes,
       'transcribeCycleMinutes': transcribeCycleMinutes,
+      if (showTrivialClusters) 'showTrivialClusters': true,
       'cleanOnSilenceGap': cleanOnSilenceGap,
       'cleanOverlapMode': cleanOverlapMode,
       'cleanOverlapParagraphs': cleanOverlapParagraphs,

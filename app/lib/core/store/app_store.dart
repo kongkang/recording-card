@@ -180,6 +180,7 @@ class AppStore extends ChangeNotifier {
   _SpeakerNamingUndoSnapshot? _lastNamingUndo;
   final Set<String> _observedChannelKeys = {};
   final Set<String> _autoEnrolledSessionSlots = {};
+  final Set<String> _deletedEventIds = {};
 
   int get lastRetroSyncedEventCount =>
       _lastNamingUndo?.retroSyncedEventCount ?? 0;
@@ -477,6 +478,33 @@ class AppStore extends ChangeNotifier {
   /// 录音过程中只录不转（仅保存本地音频与波形；语音输入法按时间戳单独触发，普通录音停录后再转写）。
   bool pauseTranscriptionWhileRecording = true;
   int transcribeCycleMinutes = 15;
+  bool _showTrivialClusters = false;
+
+  /// 是否在时间轴展示「无意义碎碎念」折叠胶囊（默认关闭，即默认隐藏）。
+  bool get showTrivialClusters => _showTrivialClusters;
+
+  void setShowTrivialClusters(bool value) {
+    if (_showTrivialClusters == value) return;
+    _showTrivialClusters = value;
+    _invalidateFeedCache();
+    _persist();
+    notifyListeners();
+  }
+
+  /// 当前被识别为「无意义碎碎念」且未被删除的片段数量。
+  int get hiddenTrivialCount {
+    var count = 0;
+    for (final e in _events) {
+      if (_deletedEventIds.contains(e.id)) continue;
+      if (RecordValueClassifier.isLowValueForTimeline(
+        e,
+        hasActivePhotos: activePhotosForEvent(e).isNotEmpty,
+      )) {
+        count++;
+      }
+    }
+    return count;
+  }
   bool _forceImmediateLiveIngest = false;
   bool _isAppBackgrounded = false;
   bool _batchTranscribeInFlight = false;
@@ -1289,8 +1317,19 @@ class AppStore extends ChangeNotifier {
             );
       recordingFiles = files;
       _mergedIdRedirects = projection.mergedIdRedirects;
-      events = projection.events;
-      segmentViews = projection.views;
+      if (_deletedEventIds.isEmpty) {
+        events = projection.events;
+        segmentViews = projection.views;
+      } else {
+        events = [
+          for (final e in projection.events)
+            if (!_deletedEventIds.contains(e.id)) e,
+        ];
+        segmentViews = {
+          for (final entry in projection.views.entries)
+            if (!_deletedEventIds.contains(entry.key)) entry.key: entry.value,
+        };
+      }
       _reconciliation = reconciliation ?? const MultiTrackReconciliationState();
       await reconcileVoiceprintsAndCluesForEvents(events, notify: false);
       _scheduleRecordingBackups(files);
@@ -2879,7 +2918,11 @@ class AppStore extends ChangeNotifier {
         .where((s) => f == FeedFilter.all || f == FeedFilter.summary)
         .toList();
     final evs = events
-        .where((e) => f == FeedFilter.all || f == FeedFilter.event)
+        .where(
+          (e) =>
+              !_deletedEventIds.contains(e.id) &&
+              (f == FeedFilter.all || f == FeedFilter.event),
+        )
         .toList();
 
     final entriesByDay =
@@ -2992,9 +3035,11 @@ class AppStore extends ChangeNotifier {
       var trivialRun = <RecordEvent>[];
       void flushTrivial() {
         if (trivialRun.isEmpty) return;
-        collapsed.add(
-          RecordValueClassifier.buildClusterCard(entry.key, trivialRun),
-        );
+        if (_showTrivialClusters) {
+          collapsed.add(
+            RecordValueClassifier.buildClusterCard(entry.key, trivialRun),
+          );
+        }
         trivialRun = <RecordEvent>[];
       }
 
@@ -5374,6 +5419,8 @@ class AppStore extends ChangeNotifier {
     _lastNamingUndo = null;
     _observedChannelKeys.clear();
     _autoEnrolledSessionSlots.clear();
+    _deletedEventIds.clear();
+    _showTrivialClusters = false;
     syncError = null;
     loadError = null;
     syncStage = null;
@@ -5431,6 +5478,120 @@ class AppStore extends ChangeNotifier {
   /// 清空本机全部用户数据（[wipeAllLocalData] 的兼容别名）。
   Future<void> clearAllLocalData() => wipeAllLocalData();
 
+  /// 删除指定时间轴事件（如「无意义碎碎念」）：同步清理孤立本地录音文件并持久化已删 ID。
+  Future<int> deleteEvents(Iterable<String> eventIds) async {
+    final targetIds = <String>{
+      for (final raw in eventIds)
+        if (raw.trim().isNotEmpty) raw.trim(),
+    };
+    if (targetIds.isEmpty) return 0;
+
+    for (final entry in _mergedIdRedirects.entries) {
+      if (targetIds.contains(entry.value)) {
+        targetIds.add(entry.key);
+      }
+    }
+    _deletedEventIds.addAll(targetIds);
+
+    final candidateDeviceNames = <String>{};
+    for (final id in targetIds) {
+      final view = segmentViews[id];
+      if (view != null) {
+        if (view.file.deviceName.isNotEmpty) {
+          candidateDeviceNames.add(view.file.deviceName);
+        }
+        for (final child in view.mergedChildren) {
+          if (child.file.deviceName.isNotEmpty) {
+            candidateDeviceNames.add(child.file.deviceName);
+          }
+        }
+      }
+    }
+
+    final stillReferencedDeviceNames = <String>{};
+    for (final e in _events) {
+      if (targetIds.contains(e.id) || _deletedEventIds.contains(e.id)) {
+        continue;
+      }
+      final view = segmentViews[e.id];
+      if (view != null) {
+        if (view.file.deviceName.isNotEmpty) {
+          stillReferencedDeviceNames.add(view.file.deviceName);
+        }
+        for (final child in view.mergedChildren) {
+          if (child.file.deviceName.isNotEmpty) {
+            stillReferencedDeviceNames.add(child.file.deviceName);
+          }
+        }
+      }
+    }
+
+    final removableDeviceNames = candidateDeviceNames.difference(
+      stillReferencedDeviceNames,
+    );
+    if (removableDeviceNames.isNotEmpty) {
+      if (_recordingStore != null) {
+        for (final devName in removableDeviceNames) {
+          try {
+            await _recordingStore!.remove(devName);
+          } on Object catch (e) {
+            debugPrint('[store] 删除本地录音目录失败($devName)：$e');
+          }
+        }
+      }
+      recordingFiles = [
+        for (final f in recordingFiles)
+          if (!removableDeviceNames.contains(f.deviceName)) f,
+      ];
+    }
+
+    if (_recordings != null) {
+      for (final id in targetIds) {
+        try {
+          await _recordings!.deleteRecording(id);
+        } on Object catch (e) {
+          debugPrint('[store] 删除旧版清单录音失败($id)：$e');
+        }
+      }
+    }
+
+    final beforeCount = _events.length;
+    final remainingEvents = [
+      for (final e in _events)
+        if (!targetIds.contains(e.id)) e,
+    ];
+    final removedCount = beforeCount - remainingEvents.length;
+
+    if (segmentViews.isNotEmpty) {
+      final nextViews = Map<String, SegmentView>.from(segmentViews);
+      for (final id in targetIds) {
+        nextViews.remove(id);
+      }
+      _segmentViews = nextViews;
+    }
+
+    selIds.removeAll(targetIds);
+    if (selAnchorId != null && targetIds.contains(selAnchorId)) {
+      selAnchorId = null;
+    }
+    _selAnchorHistory.removeWhere((id) => targetIds.contains(id));
+
+    for (final id in targetIds) {
+      eventPhotos.remove(id);
+    }
+    if (openCardId != null && targetIds.contains(openCardId)) {
+      openCardId = null;
+    }
+    subStack.removeWhere(
+      (entry) => entry.type == 'detail' && targetIds.contains(entry.id),
+    );
+
+    events = remainingEvents;
+    _persist();
+    notifyListeners();
+    return removedCount;
+  }
+
   // ── 会话持久化（对应原型 sessionStorage rc-route-v1） ──
   Map<String, dynamic> exportState() => {
     'stack': [
@@ -5440,6 +5601,9 @@ class AppStore extends ChangeNotifier {
       for (final s in summaries.where((s) => s.state == SummaryState.done))
         s.toJson(),
     ],
+    if (_deletedEventIds.isNotEmpty)
+      'deletedEvIds': _deletedEventIds.toList(),
+    if (_showTrivialClusters) 'showTrivial': true,
     if (eventPhotos.isNotEmpty)
       'photos': {
         for (final entry in eventPhotos.entries)
@@ -5501,6 +5665,22 @@ class AppStore extends ChangeNotifier {
         voiceprintStore.restoreJson(rawVp);
       } else {
         voiceprintStore.restoreJson(null);
+      }
+      _showTrivialClusters = data['showTrivial'] == true;
+      _deletedEventIds.clear();
+      final rawDeletedIds = data['deletedEvIds'];
+      if (rawDeletedIds is List) {
+        for (final id in rawDeletedIds) {
+          final clean = '$id'.trim();
+          if (clean.isNotEmpty) _deletedEventIds.add(clean);
+        }
+      }
+      if (_deletedEventIds.isNotEmpty && _events.isNotEmpty) {
+        _events = [
+          for (final e in _events)
+            if (!_deletedEventIds.contains(e.id)) e,
+        ];
+        _eventByIdCache = null;
       }
       subStack = [
         for (final e in (data['stack'] as List? ?? []))
