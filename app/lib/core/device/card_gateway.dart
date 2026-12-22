@@ -1238,6 +1238,10 @@ class DeviceEventBatch {
   /// 蓝牙链路被动断开通知。
   Iterable<Map<String, dynamic>> get disconnectedEvents =>
       events.where((e) => e['event']?['kind'] == 'disconnected');
+
+  /// 一键同步 / 充电自动同步状态推送（`SYNC_STATUS` / `UPLOAD_PROGRESS` / `UPLOAD_ALL`）。
+  Iterable<Map<String, dynamic>> get syncEvents =>
+      events.where((e) => e['event']?['kind'] == 'sync');
 }
 
 /// 长任务终态。
@@ -1325,7 +1329,7 @@ abstract class CardGateway {
   Future<void> mark();
 
   Future<List<CardFile>> files();
-  Future<CardDownload> download(String name, String dir);
+  Future<CardDownload> download(String name, String dir, {bool keep = false});
   Future<CardDownload> takeOldestFile(String dir);
   Future<void> deleteFile(String name);
 
@@ -2214,10 +2218,15 @@ class RealCardGateway implements CardGateway {
   }
 
   @override
-  Future<CardDownload> download(String name, String dir) async {
+  Future<CardDownload> download(
+    String name,
+    String dir, {
+    bool keep = false,
+  }) async {
     final json = await _onceWithProgressWatchdog('download', {
       'name': name,
       'dir': dir,
+      if (keep) 'keep': true,
     });
     return CardDownload.fromJson(
       (json['data'] as Map<String, dynamic>?) ?? const {},
@@ -2499,7 +2508,7 @@ class UnsupportedCardGateway implements CardGateway {
   @override
   Future<List<CardFile>> files() async => _fail();
   @override
-  Future<CardDownload> download(String name, String dir) async => _fail();
+  Future<CardDownload> download(String name, String dir, {bool keep = false}) async => _fail();
   @override
   Future<CardDownload> takeOldestFile(String dir) async => _fail();
   @override
@@ -2684,8 +2693,8 @@ class ActivityGateway implements CardGateway {
   Future<List<CardFile>> files() => _run(_inner.files);
 
   @override
-  Future<CardDownload> download(String name, String dir) =>
-      _run(() => _inner.download(name, dir));
+  Future<CardDownload> download(String name, String dir, {bool keep = false}) =>
+      _run(() => _inner.download(name, dir, keep: keep));
 
   @override
   Future<CardDownload> takeOldestFile(String dir) =>

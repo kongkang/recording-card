@@ -151,6 +151,7 @@ class FakeCardGateway implements CardGateway {
   final List<String> deletedFiles = [];
   Duration downloadDelay = Duration.zero;
   int downloadCalls = 0;
+  final List<({String name, String dir, bool keep})> downloadKeepCalls = [];
   int apFilesCalls = 0;
   int apDownloadCalls = 0;
   int transcodeCalls = 0;
@@ -563,6 +564,11 @@ class FakeCardGateway implements CardGateway {
     });
   }
 
+  void pushRawEvent(Map<String, dynamic> event) {
+    _eventSeq++;
+    deviceEvents.add({'seq': _eventSeq, 'event': event});
+  }
+
   @override
   Future<DeviceEventBatch> pullEvents({int after = 0}) async {
     pullEventCalls++;
@@ -596,8 +602,13 @@ class FakeCardGateway implements CardGateway {
   Future<List<CardFile>> files() async => deviceFiles;
 
   @override
-  Future<CardDownload> download(String name, String dir) async {
+  Future<CardDownload> download(
+    String name,
+    String dir, {
+    bool keep = false,
+  }) async {
     downloadCalls++;
+    downloadKeepCalls.add((name: name, dir: dir, keep: keep));
     if (downloadDelay > Duration.zero) {
       await Future<void>.delayed(downloadDelay);
     }

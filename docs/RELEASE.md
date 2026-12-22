@@ -1,5 +1,20 @@
 # 录音卡 · 上架发布手册
 
+## 一代与二代录音卡 OTA 发布检查
+
+新版只从主站获取各模块最新的正式包。主站不可用或校验失败时提示重试，不回退到旧站或指定的历史包。旧站为存量设备保留兼容入口。
+
+| 设备 | 查询主站 | 发布前核对 |
+|---|---|---|
+| 一代系统 | [系统清单](https://hdd.dev.reai.com/api/ota/info?mod=app)与 [FF11 兼容清单](https://hdd.dev.reai.com/api/version/v1) | 两个清单应返回同一版本和文件。按[一代发布说明](https://github.com/ReAI-com/dyj-v1/blob/master/docs/ota-server.md)验证正式 APK 的架构、签名、长度和 SHA-256。不要用 ARM64 包替换旧站多架构包。 |
+| 二代主控和 Wi-Fi | 分别查询[主控](https://block2-api.wainao.chat/api/ota/info?mod=main)和 [Wi-Fi](https://block2-api.wainao.chat/api/ota/info?mod=wifi) | 仅接受 `https://hdd.dev.reai.com/ota/dyj2/` 下与模块版本一致的正式文件。Wi-Fi 发版前一并复核[只读备份工具](https://github.com/ReAI-com/dyj-hd-v2/tree/main/tools/cardRecovery)支持范围。 |
+
+固件升级与录音上传彼此独立。一代设备未配置录音接收地址时，`upload.start` 应返回 `1002`、提示先配置并保留原件。已设置的客户地址和令牌必须保持不变。验收时只用独立测试录音，先检查无有效回执时原件保留，再检查有效回执和重复同步。
+
+- Android 的 Release 构建在合并原生库前检查每个 ABI，iOS 的真机构建检查静态库。两者均使用 Python 3。Android 复用预编译库时，修改桥接代码后先在 app 目录执行 `bash rust/build-android.sh`，一并提交更新的库。
+- 官网发布前对**实际分发包**运行 `python3 app/rust/verify_ota.py 路径/app-release.apk` 或传入 AAB。iOS 导出后对 IPA 执行同一检查，同时检查原生桥和 Flutter 业务代码。若发现旧域名或缺少主站地址，停止发布并重建。
+- 二代主控和 Wi-Fi 各自选择版本码最高的非草稿、非预发布 Release。仓库的 Latest 标签可能属于其他模块或工具。按 [固件发布说明](https://github.com/ReAI-com/dyj-hd-v2/blob/main/docs/OTA.md) 核对主站与发布文件的版本、长度和 SHA-256。现有设备只在版本码更高时正常升级，DFU 恢复使用当前正式包。
+
 面向要把 `app/` 打包并提交 App Store / Google Play 的工程师。**本文只处理发布相关的事**（签名、版本、图标、商店材料）；功能验收见 `app/test/` 与 `prototype/verify.cjs` 的 62 项对照。
 
 固定身份信息（改之前先同步另一平台与商店后台）：
@@ -13,7 +28,7 @@
 | TestFlight 公开邀请链接 | https://testflight.apple.com/join/fMWkZSv5 （`publicLinkId`: `fMWkZSv5`） |
 | Android applicationId / namespace | `com.reai.recordingcard` |
 | 显示名 | 录音卡 |
-| 版本 | pubspec `version: 1.0.4+2026121601` → iOS 构建参数与 pubspec 共用（主 App / 扩展 / Watch 共用 `FLUTTER_BUILD_NAME` / `FLUTTER_BUILD_NUMBER`）、Android versionName `1.0.4` / versionCode `2026121601`（当前 Android 分发包：`1.0.4 (2026121601)` · TestFlight 内部测试：`1.0.4 (2026121601)` · TestFlight 外部测试构建：`1.0.4 (2026121601)`） |
+| 构建版本 | 以 [app/pubspec.yaml](../app/pubspec.yaml) 的 `version` 为准。主 App、扩展与 Watch 共用 `FLUTTER_BUILD_NAME` 和 `FLUTTER_BUILD_NUMBER`。Android 分别对应 `versionName` 和 `versionCode`。实际分发见下方 [Android 官网记录](#android-官网分发记录)与 [TestFlight 构建记录](#当前测试构建记录)。 |
 | 隐私政策 / 技术支持网页 | 隐私政策 `https://ai-card.app.reai.com/privacy.html` · 技术支持 `https://ai-card.app.reai.com/support.html` |
 | 最低系统 | iOS 15.0、Android 7.0（minSdk 24） |
 | 目标系统 | Android targetSdk 36（Play 新应用要求 ≥ 35） |
@@ -97,6 +112,10 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 
 #### Android 官网分发记录
 
+- **[1.0.6 (2026122001)](https://ai-card.app.reai.com/downloads/recording-card-2026122001.apk)**（2026-12-20）新增首页固件修复提醒、升级前只读备份（SHA-256 校验不删原件）、用户可选充电自动升级（默认关，≥50% 电量防峰值掉电保护）及脱敏自动诊断上报。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.6-2026122001)一致，大小 164,516,458 字节，SHA-256 为 `5f3eed20198bb95a9b385b25ff66941ef21c581fd1c6f25b18c47d328067edee`。
+
+- **[1.0.5 (2026121801)](https://ai-card.app.reai.com/downloads/recording-card-2026121801.apk)**（2026-12-18）采用主站固件清单。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.5-2026121801)一致，大小 164,385,234 字节，SHA-256 为 `11e5233536c2488d9999e62b1410b48f243976ffc614f7c0b0b098caec245457`。
+
 - **`1.0.4 (2026121601)`**（`2026-12-16`）：`https://ai-card.app.reai.com/downloads/recording-card-2026121601.apk`，新增摇一摇快速反馈与首次打开引导、设置顶部「内容反馈」入口、Bug 必带运行/报错日志与可选原始数据上传、新需求长语音录制转写及官网反馈后台同步上线。
 
 - **`1.0.3 (2026121202)`**（`2026-12-12`）：`https://ai-card.app.reai.com/downloads/recording-card-2026121202.apk`，改善录音开头轻声漏转，修复蓝牙重连补传时仍显示上次超时的问题。
@@ -163,6 +182,10 @@ App Store Connect 需要填：
 | `Recording Card External Testing` | 外部测试组 | `4fc99575-cdf1-4295-9535-0ba901375c32` | `publicLinkEnabled: true`，`publicLinkId: fMWkZSv5`，`publicLinkLimitEnabled: false`（未设额外上限，受 TestFlight 单 App 10,000 人总上限约束） |
 
 #### 当前测试构建记录
+
+- **`1.0.6 (2026122001)`**：Build ID `e7706d33-f3b4-476c-b75b-c76b1d51647e`，上传日期 `2026-12-20`，有效期至 `2027-03-20`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已写入 `zh-Hans` / `en-US` `whatsNew`（首页固件修复提醒、升级前只读备份与 SHA-256 校验、用户可选充电自动升级且 ≥50% 电量防峰值掉电保护、可选脱敏自动诊断上报），内部测试 `IN_BETA_TESTING`，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已提交审核（`WAITING_FOR_BETA_REVIEW`，过审后通过公开邀请链接 `https://testflight.apple.com/join/fMWkZSv5` 分发）。
+
+- **1.0.5 (2026121801)** 于 2026-12-18 上传，Build ID `e69ea411-fa8c-46dc-a42f-e9ce2240415e`，有效期至 `2027-03-18`。处理结果 `VALID`，外测审核 `APPROVED`，内外部测试均为 `IN_BETA_TESTING`，已开启 `autoNotifyEnabled=true`，已填写 `zh-Hans` 和 `en-US` 更新说明并分配到原外测组（公开邀请链接 `https://testflight.apple.com/join/fMWkZSv5` 已可安装，出口合规 `usesNonExemptEncryption=false`）。
 
 - **`1.0.4 (2026121601)`**：Build ID `590821d3-7ba5-44fa-86cf-ef73933522da`，上传日期 `2026-12-16`，有效期至 `2027-03-16`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已开启 `autoNotifyEnabled=true` 全员自动通知并写入 `zh-Hans` / `en-US` `whatsNew`（摇一摇快速反馈与首次引导、设置顶部「内容反馈」入口、Bug 必带脱敏运行与报错日志及可选原始数据上传、新需求长语音录制转写与原始音频/文本同传），内部测试已配置自动分发，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已提交审核（`WAITING_FOR_REVIEW`，过审后将自动向全员推送更新通知）。
 

@@ -1381,7 +1381,97 @@
       font-size: 13.5px;
       color: var(--ink-2);
       line-height: 1.65;
+      margin-bottom: 12px;
+    }
+
+    .rc-beta-install-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--surface);
+      border: 1px solid var(--rule-strong);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+
+    .rc-beta-install-main {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .rc-beta-public-link {
+      text-decoration: none;
+      width: fit-content;
+      max-width: 100%;
+    }
+
+    .rc-beta-public-url-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: var(--muted);
+      word-break: break-all;
+      line-height: 1.45;
+    }
+
+    .rc-beta-qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .rc-beta-qr {
+      display: block;
+      width: 96px;
+      height: 96px;
+      border-radius: 8px;
+      border: 1px solid var(--rule);
+      background: #ffffff;
+      padding: 4px;
+    }
+
+    .rc-beta-qr-caption {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+      max-width: 112px;
+      line-height: 1.35;
+    }
+
+    .rc-beta-done-hint {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      background: var(--bg);
+      border: 1px solid var(--rule);
+      border-radius: 8px;
+      padding: 10px 12px;
+      line-height: 1.6;
       margin-bottom: 10px;
+    }
+
+    @media (max-width: 600px) {
+      .rc-beta-install-box {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .rc-beta-public-link {
+        width: 100%;
+      }
+      .rc-beta-qr-wrap {
+        flex-direction: row;
+        justify-content: flex-start;
+        gap: 12px;
+      }
+      .rc-beta-qr-caption {
+        text-align: left;
+        max-width: none;
+      }
     }
 
     footer {
@@ -1557,7 +1647,7 @@
             <span data-i18n="heroPerk">早鸟福利：免费登记赠至少 1 个月会员 · 抽实体录音卡（价值 ¥1,000）</span>
           </div>
           <div class="hero-actions">
-            <a class="btn btn-ghost btn-lg" href="https://ai-card.app.reai.com/downloads/recording-card-2026121601.apk" data-i18n="androidDownload">下载 Android APK (v1.0.4)</a>
+            <a class="btn btn-ghost btn-lg" href="https://ai-card.app.reai.com/downloads/recording-card-2026122001.apk" data-i18n="androidDownload">下载 Android APK (v1.0.6)</a>
             <a class="btn btn-ghost btn-lg" href="https://testflight.apple.com/join/fMWkZSv5">iOS TestFlight</a>
             <a class="btn btn-lg" href="#waitlist" data-i18n="heroCtaPrimary">免费加入早鸟 →</a>
             <a class="btn btn-ghost btn-lg" href="#app" data-i18n="heroCtaSecondary">看 App 界面</a>
@@ -1943,9 +2033,34 @@
         <div class="cl-list">
           <article class="cl-card latest">
             <div class="cl-head">
+              <span class="cl-ver">iOS &amp; Android v1.0.6 (2026122001)</span>
+              <span class="cl-date">2026-12-20</span>
+              <span class="cl-tag" data-i18n="clTagLatest">最新版本</span>
+            </div>
+            <h3 class="cl-title" data-i18n="cl106Title">固件升级全流程自动化与电量安全保护</h3>
+            <ul class="cl-items">
+              <li data-i18n="cl106Item1">首页新增固件修复提醒：检测到旧版关键固件时直接提示一键修复，常规更新可按需忽略。</li>
+              <li data-i18n="cl106Item2">升级前自动只读备份与低电量保护：升级前自动校验并只读备份卡内未同步录音，不删卡上原件；新增用户可选「充电时自动升级」（默认关闭，需充电且电量 ≥ 50% 才触发，防止峰值电流掉电）。</li>
+              <li data-i18n="cl106Item3">新增异常自动脱敏诊断上报（可在设置中关闭）：固件升级、备份或同步失败时自动上传脱敏运行日志，绝不包含原始音频或转写内容。</li>
+            </ul>
+          </article>
+
+          <article class="cl-card">
+            <div class="cl-head">
+              <span class="cl-ver">iOS &amp; Android v1.0.5 (2026121801)</span>
+              <span class="cl-date">2026-12-18</span>
+            </div>
+            <h3 class="cl-title" data-i18n="cl105Title">录音卡固件更新改用主站</h3>
+            <ul class="cl-items">
+              <li data-i18n="cl105Item1">一代和二代录音卡从主站查询各自最新的正式固件。二代主控与 Wi-Fi 模块分别检查版本。</li>
+              <li data-i18n="cl105Item2">如果清单获取失败，或下载地址与版本不匹配，升级会停止并提示重试。已设置的录音接收地址保持不变。</li>
+            </ul>
+          </article>
+
+          <article class="cl-card">
+            <div class="cl-head">
               <span class="cl-ver">iOS &amp; Android v1.0.4 (2026121601)</span>
               <span class="cl-date">2026-12-16</span>
-              <span class="cl-tag" data-i18n="clTagLatest">最新版本</span>
             </div>
             <h3 class="cl-title" data-i18n="cl104Title">摇一摇快速反馈、运行日志上报与长语音需求提交</h3>
             <ul class="cl-items">
@@ -2103,7 +2218,7 @@
         <div class="wl-card">
           <div class="wl-copy">
             <h2 data-i18n="wlTitle">填写邮箱 · 获取 TestFlight 体验</h2>
-            <p data-i18n="wlDesc">输入你的 Apple ID 邮箱并完成验证，系统将自动发送苹果官方 TestFlight 安装邀请。</p>
+            <p data-i18n="wlDesc">输入你的 Apple ID 或常用邮箱完成验证，无需兑换码即可直达 TestFlight 安装，并同步发送指引邮件与早鸟福利。</p>
             <div class="wl-perks">
               <div><span class="check">✓</span><span data-i18n="wlPerk1">赠送至少 1 个月正式版会员</span></div>
               <div><span class="check">✓</span><span data-i18n="wlPerk2">自动参与抽取实体录音卡（价值 ¥1,000）</span></div>
@@ -2139,12 +2254,12 @@
         <h3 id="modal-title" data-i18n="modalTitle">获取 TestFlight 体验与早鸟福利</h3>
         <button class="modal-close" type="button" id="modal-close" aria-label="Close">×</button>
       </div>
-      <p class="modal-lead" data-i18n="modalLead">填写 Apple ID 或常用邮箱并完成验证码校验：iOS 自动触发 TestFlight 邀请邮件，同步锁定至少 1 个月会员与实体录音卡抽奖资格（价值 ¥1,000）。</p>
+      <p class="modal-lead" data-i18n="modalLead">填写 Apple ID 或常用邮箱并完成验证码校验：iOS 立即获取免兑换码 TestFlight 安装链接与指引邮件，同步锁定至少 1 个月会员与实体录音卡抽奖资格（价值 ¥1,000）。</p>
       <div data-wl-widget data-wl-source="modal"></div>
     </div>
   </div>
 
-  <script src="./assets/beta-signup.js?v=20261125a"></script>
-  <script src="./assets/app.js?v=20261216a"></script>
+  <script src="./assets/beta-signup.js?v=20261218a"></script>
+  <script src="./assets/app.js?v=20261220a"></script>
 </body>
 </html>

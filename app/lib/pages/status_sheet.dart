@@ -548,6 +548,7 @@ class _StatusSheetOverlayState extends State<StatusSheetOverlay>
                           ),
                           DeviceView.upg => _FirmwareView(
                             store: store,
+                            agentConfig: widget.agentConfig,
                             islandEnabled: widget.islandEnabled,
                           ),
                           DeviceView.wifi => _WifiView(store: store),
@@ -581,8 +582,15 @@ class _StatusSheetOverlayState extends State<StatusSheetOverlay>
 }
 
 class _Row extends StatelessWidget {
-  const _Row({required this.label, this.child, this.onTap, this.keyName});
+  const _Row({
+    this.label = '',
+    this.labelWidget,
+    this.child,
+    this.onTap,
+    this.keyName,
+  });
   final String label;
+  final Widget? labelWidget;
   final Widget? child;
   final VoidCallback? onTap;
   final String? keyName;
@@ -593,15 +601,18 @@ class _Row extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 11),
       child: Row(
         children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 96),
-            child: Text(
-              label,
-              overflow: TextOverflow.ellipsis,
-              maxLines: 1,
-              style: TextStyle(fontSize: 14, color: context.rc.ink),
+          if (labelWidget != null)
+            labelWidget!
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 96),
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                maxLines: 1,
+                style: TextStyle(fontSize: 14, color: context.rc.ink),
+              ),
             ),
-          ),
           const SizedBox(width: 12),
           // 行值统一右对齐单行：占满剩余宽 + 右对齐。
           // 不再用 FittedBox 整体缩排——那会把右侧文字缩到将就看不清；
@@ -2315,10 +2326,34 @@ class _SpinIconState extends State<_SpinIcon>
 class _FirmwareView extends StatelessWidget {
   const _FirmwareView({
     required this.store,
+    this.agentConfig,
     this.islandEnabled = true,
   });
   final DeviceStore store;
+  final AgentConfigStore? agentConfig;
   final bool islandEnabled;
+
+  void _showAutoOtaHelp(BuildContext context) {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('充电时自动升级'),
+          content: const Text(
+            '默认关闭。开启后，仅在充电中、电量 ≥ 50%（防止峰值电流导致关机）且未在录音时自动执行：'
+            '连接手机时会先只读备份未同步录音再升级主控与 Wi-Fi 模组；'
+            '主控 ≥ 0.3.21 的录音卡独立插电时也可自动检查并升级 Wi-Fi 模组。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _onStartPressed(BuildContext context) async {
     if (!store.isRecording) {
@@ -2448,6 +2483,62 @@ class _FirmwareView extends StatelessWidget {
               ],
             ),
           ),
+        if (agentConfig != null)
+          ListenableBuilder(
+            listenable: agentConfig!,
+            builder: (context, _) {
+              final on = agentConfig!.autoOtaOnCharge;
+              return _Row(
+                keyName: 'fw-auto-ota-charge-row',
+                labelWidget: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '充电时自动升级',
+                      style: TextStyle(fontSize: 13.5, color: c.ink),
+                    ),
+                    const SizedBox(width: 2),
+                    IconButton(
+                      key: const Key('fw-auto-ota-charge-help'),
+                      tooltip: '查看说明',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 28,
+                        minHeight: 28,
+                      ),
+                      icon: Icon(Icons.help_outline, size: 17, color: c.sec),
+                      onPressed: () => _showAutoOtaHelp(context),
+                    ),
+                  ],
+                ),
+                onTap: () => unawaited(agentConfig!.setAutoOtaOnCharge(!on)),
+                child: GestureDetector(
+                  key: const Key('fw-auto-ota-charge-sw'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => unawaited(agentConfig!.setAutoOtaOnCharge(!on)),
+                  child: RCSwitch(on: on),
+                ),
+              );
+            },
+          ),
+        if (store.isWaitingBatteryForAutoOta)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '充电中（${store.battery}%），充至 50% 后将自动升级',
+              key: const Key('fw-auto-ota-waiting-batt'),
+              style: TextStyle(fontSize: 12, color: c.warn),
+            ),
+          ),
+        if (store.fwBackupNotice != null && store.fwBackupError == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              store.fwBackupNotice!,
+              key: const Key('fw-backup-notice'),
+              style: TextStyle(fontSize: 12, color: c.okInk, height: 1.45),
+            ),
+          ),
         if (store.fwError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -2544,6 +2635,31 @@ class _FirmwareView extends StatelessWidget {
           ),
         ],
         const SizedBox(height: 12),
+        if (store.fwBackupError != null && !store.fwUpdating) ...[
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              key: const Key('upg-skip-backup-btn'),
+              onPressed: () {
+                RCHaptics.medium();
+                unawaited(
+                  store.startFwUpdate(
+                    skipPreOtaBackup: true,
+                    islandEnabled: islandEnabled,
+                  ),
+                );
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: c.warn,
+                side: BorderSide(color: c.warn.withValues(alpha: 0.5)),
+                shape: const StadiumBorder(),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+              ),
+              child: const Text('跳过备份直接更新（保留卡内数据）'),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
         SizedBox(
           width: double.infinity,
           child: FilledButton(

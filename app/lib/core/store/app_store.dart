@@ -452,6 +452,7 @@ class AppStore extends ChangeNotifier {
   double syncProgress = 0;
   String syncText = '';
   String? syncError;
+  void Function(String error)? onSyncFailureDiagnostic;
 
   RootTab rootTab = RootTab.timeline;
   FeedFilter filter = FeedFilter.all;
@@ -1877,6 +1878,9 @@ class AppStore extends ChangeNotifier {
       if (error != null) {
         // 失败不静默：顶部状态块停在错误态，等下一次同步重试
         _status?.onError(error);
+        if (error != '处理已在进行中') {
+          onSyncFailureDiagnostic?.call(error);
+        }
       } else {
         _status?.updateQueue(remaining: 0, active: false);
       }

@@ -13,7 +13,7 @@ const String defaultFeedbackApiBase = String.fromEnvironment(
 
 enum FeedbackType { bug, feature }
 
-enum FeedbackTriggerSource { shake, settings }
+enum FeedbackTriggerSource { shake, settings, autoDiag }
 
 class FeedbackRawAttachment {
   const FeedbackRawAttachment({
@@ -166,10 +166,11 @@ class FeedbackApiClient {
       final multipart = http.MultipartRequest('POST', submitUri);
       final payloadJson = jsonEncode({
         'type': req.type == FeedbackType.bug ? 'bug' : 'feature',
-        'triggerSource':
-            req.triggerSource == FeedbackTriggerSource.shake
-                ? 'shake'
-                : 'settings',
+        'triggerSource': switch (req.triggerSource) {
+          FeedbackTriggerSource.shake => 'shake',
+          FeedbackTriggerSource.autoDiag => 'auto_diag',
+          FeedbackTriggerSource.settings => 'settings',
+        },
         'title': req.title,
         'description': req.description,
         'transcript': req.transcript,

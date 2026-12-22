@@ -45,7 +45,7 @@ MAX_FEEDBACK_LOGS_CHARS = 500_000
 MAX_FEEDBACK_ATTACHMENTS = 12
 ALLOWED_FEEDBACK_TYPES = {"bug", "feature"}
 ALLOWED_FEEDBACK_STATUSES = {"new", "triaging", "resolved", "closed"}
-ALLOWED_TRIGGER_SOURCES = {"shake", "settings"}
+ALLOWED_TRIGGER_SOURCES = {"shake", "settings", "auto_diag"}
 ADMIN_SESSION_COOKIE = "rc_fb_admin"
 ADMIN_SESSION_TTL = 7 * 86400
 EMAIL_RE = re.compile(
@@ -937,66 +937,71 @@ class SmtpMailer:
         self, email: str, platform: str, status: str, locale: str
     ) -> None:
         is_en = locale.startswith("en")
+        tf_url = self.cfg.public_testflight_url.strip()
+        show_direct_tf = platform == "ios" and status in ("invited", "already_installed") and bool(tf_url)
+
         if platform == "ios":
             if status == "invited":
                 if is_en:
-                    subject = "You're invited: AI Card TestFlight"
+                    subject = "You're invited: AI Card TestFlight (No Redeem Code Needed)"
                     body_text = (
-                        "Your email is verified and your AI Card TestFlight invite has been dispatched by Apple (early-bird perks locked in).\n\n"
-                        "1. Install the official Apple TestFlight app on your iPhone (please accept on iPhone rather than Mac App Store).\n"
-                        "2. Check this inbox (and Spam/Junk) for an email from Apple (no_reply@email.apple.com) and tap 'View in TestFlight'.\n"
-                        "3. You can also join directly with your iPhone using the public TestFlight link: "
-                        f"{self.cfg.public_testflight_url}\n\n"
+                        "Your email is verified and your early-bird perks (1+ month membership + physical AI Card giveaway) are locked in!\n\n"
+                        "No invite code or redeem code is needed. Follow these steps on your iPhone:\n"
+                        "1. Install the official Apple 'TestFlight' app from the App Store.\n"
+                        f"2. Open this direct TestFlight link on your iPhone to join and install: {tf_url}\n"
+                        "3. Apple (no_reply@email.apple.com) has also been triggered to send an official invite email. "
+                        "Note: Apple's email body does not include a redeem code — simply tap 'View in TestFlight' inside that email on your iPhone.\n\n"
                         f"Need help? Reply to {self.cfg.smtp_reply_to}."
                     )
-                    headline = "TestFlight Invite Sent"
+                    headline = "Email Verified · Ready to Install on TestFlight"
                     detail = (
-                        "Your email is verified and early-bird perks are locked in. Apple has been triggered to send your "
-                        "official TestFlight invitation email — please open it on your iPhone (check Spam if you don't see it within a couple minutes)."
+                        "No invite code or redeem code is needed. First install Apple's official TestFlight app on your iPhone, "
+                        "then tap the button below to join and install directly (your 1+ month membership & giveaway entry are locked in)."
                     )
                 else:
-                    subject = "【录音卡】邮箱已验证 · TestFlight 邀请已发送"
+                    subject = "【录音卡】邮箱已验证 · 立即打开 TestFlight 安装（无需兑换码）"
                     body_text = (
-                        "你的邮箱已完成验证，早鸟福利（至少 1 个月会员 + 实体录音卡抽奖资格）已为你保留，且已通过苹果官方接口向你发送 TestFlight 邀请！\n\n"
-                        "安装步骤（请使用 iPhone 操作）：\n"
+                        "你的邮箱已完成验证，早鸟福利（至少 1 个月会员 + 实体录音卡抽奖资格）已为你保留！\n\n"
+                        "无需邀请码或兑换码，按下面两步即可直接安装（请使用 iPhone 操作）：\n"
                         "1. 先在 iPhone 的 App Store 安装苹果官方「TestFlight」App；\n"
-                        "2. 在当前邮箱收件箱（如未看到请顺便检查垃圾箱/广告邮件）查收来自 Apple 的 TestFlight 邀请邮件，在 iPhone 上点击「View in TestFlight」接受并安装；\n"
-                        f"3. 也可以直接用 iPhone Safari 打开公开测试链接加入：{self.cfg.public_testflight_url}\n\n"
+                        f"2. 直接用 iPhone Safari 打开安装链接即可加入测试并下载：{tf_url}\n\n"
+                        "提示：系统也已同步触发苹果官方（no_reply@email.apple.com）发送 TestFlight 邀请邮件。"
+                        "苹果官方邮件正文默认不提供兑换码/邀请码，若通过该邮件安装，直接在 iPhone 上点击邮件内的「View in TestFlight」按钮即可。\n\n"
                         f"如有问题随时联系 {self.cfg.smtp_reply_to}。"
                     )
-                    headline = "已发送苹果 TestFlight 邀请"
+                    headline = "立即打开 TestFlight 安装（免兑换码）"
                     detail = (
-                        "请先在 iPhone 上安装官方「TestFlight」App，并在当前邮箱查收来自 Apple 的邀请邮件"
-                        "（部分邮箱可能归入垃圾箱或推广邮件；请直接在 iPhone 上接受邀请，或打开下方公开链接）。"
+                        "无需邀请码或兑换码！请先在 iPhone 上安装苹果官方「TestFlight」App，"
+                        "然后直接点击下方按钮即可加入并安装「录音卡」测试版（早鸟福利已为你保留）。"
                     )
             elif status == "already_installed":
                 if is_en:
-                    subject = "AI Card TestFlight · Already in Tester List"
+                    subject = "AI Card TestFlight · Already in Tester List (No Code Needed)"
                     body_text = (
                         "Your email is verified and early-bird perks are locked in.\n\n"
-                        "This Apple ID is already in the AI Card TestFlight tester list. "
-                        "Open the TestFlight app on your iPhone (signed in with the same Apple ID) to install, "
-                        f"or open the public join link on iPhone: {self.cfg.public_testflight_url}\n\n"
+                        "This Apple ID is already in the AI Card TestFlight tester list — no invite code or redeem code is needed:\n"
+                        "1. Open the TestFlight app on your iPhone (signed in with the same Apple ID) to install.\n"
+                        f"2. Or open the direct TestFlight link on your iPhone: {tf_url}\n\n"
                         f"Need help? Reply to {self.cfg.smtp_reply_to}."
                     )
                     headline = "Already in TestFlight Tester List"
                     detail = (
-                        "Your email is already in the AI Card TestFlight tester list. "
-                        "Open TestFlight on your iPhone or use the public TestFlight link below to install."
+                        "No invite code or redeem code is needed. Your email is already in the AI Card TestFlight tester list — "
+                        "open TestFlight on your iPhone or tap the button below to install directly."
                     )
                 else:
-                    subject = "【录音卡】邮箱已验证 · 已在 TestFlight 测试名单中"
+                    subject = "【录音卡】邮箱已验证 · 可直接打开 TestFlight 安装（无需兑换码）"
                     body_text = (
                         "你的邮箱已完成验证，早鸟福利已为你保留。\n\n"
-                        "检测到该邮箱已在「录音卡」TestFlight 测试名单中，无需重复申请：\n"
-                        "1. 请在 iPhone 上打开苹果官方「TestFlight」App（确认登录了对应的 Apple ID）直接安装；\n"
-                        f"2. 如未看到测试项，可直接用 iPhone Safari 打开公开测试链接：{self.cfg.public_testflight_url}\n\n"
+                        "检测到该邮箱已在「录音卡」TestFlight 测试名单中，无需邀请码或兑换码：\n"
+                        "1. 直接在 iPhone 上打开苹果官方「TestFlight」App（登录对应 Apple ID）即可安装；\n"
+                        f"2. 或直接用 iPhone Safari 打开安装链接：{tf_url}\n\n"
                         f"如有问题随时联系 {self.cfg.smtp_reply_to}。"
                     )
-                    headline = "已在 TestFlight 测试名单中"
+                    headline = "已在 TestFlight 测试名单中（免兑换码）"
                     detail = (
-                        "该邮箱已在「录音卡」TestFlight 测试名单中，可直接在 iPhone 的 TestFlight 中安装，"
-                        "或用 iPhone 打开公开测试链接加入。"
+                        "无需邀请码或兑换码！该邮箱已在「录音卡」TestFlight 测试名单中，"
+                        "可直接在 iPhone 的 TestFlight 中安装，或点击下方按钮直达安装。"
                     )
             else:
                 if is_en:
@@ -1050,6 +1055,37 @@ class SmtpMailer:
                     "Android 版本发布后将第一时间邮件通知你。"
                 )
 
+        cta_html = ""
+        if show_direct_tf:
+            escaped_url = html.escape(tf_url, quote=True)
+            if is_en:
+                btn_label = "Open in TestFlight (No Code Needed)"
+                copy_label = "If the button doesn't open, copy this link into iPhone Safari:"
+                apple_tip = (
+                    "About Apple's email: Apple's official invite (no_reply@email.apple.com) does not print a redeem code "
+                    "in the email body. If installing from Apple's email, just tap <b>View in TestFlight</b> on your iPhone — "
+                    "or simply use the direct button above."
+                )
+            else:
+                btn_label = "在 iPhone 打开 TestFlight 安装（免兑换码）"
+                copy_label = "若按钮无法直接唤起，请复制下方链接到 iPhone Safari 打开："
+                apple_tip = (
+                    "关于苹果官方邮件：苹果发出的邀请邮件（no_reply@email.apple.com）正文中默认不会写兑换码/邀请码；"
+                    "若从苹果邮件安装，直接在 iPhone 上点击邮件里的 <b>View in TestFlight</b> 按钮即可，或直接使用上方直达链接。"
+                )
+            cta_html = (
+                f"<div style='margin:0 0 16px'>"
+                f"<a href='{escaped_url}' target='_blank' rel='noopener noreferrer' "
+                f"style='display:inline-block;padding:12px 20px;background:#1D1D1F;color:#FAFAF8;"
+                f"text-decoration:none;border-radius:10px;font-size:14px;font-weight:600'>{btn_label}</a>"
+                f"</div>"
+                f"<p style='margin:0 0 14px;font-size:12.5px;color:#48484D;line-height:1.6;word-break:break-all'>"
+                f"{copy_label}<br>"
+                f"<a href='{escaped_url}' style='color:#1D1D1F'>{escaped_url}</a></p>"
+                f"<div style='margin:0 0 16px;padding:12px 14px;background:#FFFFFF;border:1px solid #E4E4E0;"
+                f"border-radius:10px;font-size:12.5px;color:#48484D;line-height:1.65'>{apple_tip}</div>"
+            )
+
         if is_en:
             badge_text = "AI CARD · BETA & EARLY-BIRD"
             footer_html = (
@@ -1070,10 +1106,11 @@ class SmtpMailer:
             f"<p style='font-size:12px;letter-spacing:0.14em;color:#7A7A80;margin:0 0 8px'>{badge_text}</p>"
             f"<h2 style='margin:0 0 12px;font-size:20px'>{html.escape(headline)}</h2>"
             f"<p style='margin:0 0 16px;font-size:14px;line-height:1.7'>{html.escape(detail)}</p>"
+            f"{cta_html}"
             f"<p style='margin:0;font-size:12.5px;color:#7A7A80;line-height:1.6'>{footer_html}</p>"
             f"</div>"
         )
-        self._send_message(email, subject, text_body, html_body)
+        self._send_message(email, subject, body_text, html_body)
 
     def send_admin_login_code(self, email: str, code: str) -> None:
         subject = f"【录音卡后台】反馈管理登录验证码：{code}"
