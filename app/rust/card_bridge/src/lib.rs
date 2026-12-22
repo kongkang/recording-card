@@ -5977,11 +5977,24 @@ fn is_wifi_encryption_secured(encryption: Option<&str>) -> bool {
         && !trimmed.eq_ignore_ascii_case("none")
 }
 
+fn is_wifi_cred_unsupported_error(err: &CardSdkError) -> bool {
+    matches!(err, CardSdkError::Device { code: 1, .. })
+}
+
+fn is_retryable_wifi_scan_error(err: &CardSdkError) -> bool {
+    matches!(
+        err,
+        CardSdkError::Device { code: 1, .. } | CardSdkError::Timeout { .. }
+    )
+}
+
 async fn ensure_wifi_open_card_v2(device: &CardV2Device) -> Result<bool, CardSdkError> {
     let was_open = device.state().await?.wifi_open;
     if !was_open {
         device.open_wifi().await?;
-        let _ = device.wait_for_ap_ready(Duration::from_secs(5)).await;
+    }
+    if !device.access_point_ready() {
+        let _ = device.wait_for_ap_ready(Duration::from_secs(6)).await;
     }
     Ok(was_open)
 }
@@ -5990,7 +6003,14 @@ async fn wifi_scan(active: &ActiveDevice) -> Result<Value, BridgeError> {
     match active {
         ActiveDevice::CardV2 { device, .. } => {
             ensure_wifi_open_card_v2(device).await?;
-            let list = device.scan_wifi().await?;
+            let list = match device.scan_wifi().await {
+                Ok(list) => list,
+                Err(err) if is_retryable_wifi_scan_error(&err) => {
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    device.scan_wifi().await?
+                }
+                Err(err) => return Err(err.into()),
+            };
             let items: Vec<Value> = list
                 .into_iter()
                 .map(|net| {
@@ -6316,9 +6336,30 @@ async fn wifi_connect(
     }
 }
 
+async fn cached_wifi_creds_from_ble_kv(device: &CardV2Device) -> Value {
+    let cached = device
+        .config_value(BLE_WIFI_CRED_SUMMARY_KEY)
+        .await
+        .ok()
+        .flatten()
+        .map(|raw| decode_ssid_list_kv(&raw))
+        .unwrap_or_default();
+    let arr: Vec<Value> = cached
+        .into_iter()
+        .map(|ssid| json!({"ssid": ssid}))
+        .collect();
+    Value::Array(arr)
+}
+
 async fn wifi_open(active: &ActiveDevice) -> Result<Value, BridgeError> {
     match active {
-        ActiveDevice::CardV2 { device, .. } => Ok(device.open_wifi().await.and_then(to_value)?),
+        ActiveDevice::CardV2 { device, .. } => {
+            let res = device.open_wifi().await?;
+            if !device.access_point_ready() {
+                let _ = device.wait_for_ap_ready(Duration::from_secs(6)).await;
+            }
+            Ok(to_value(res)?)
+        }
         ActiveDevice::DyjV1 { device, .. } => Ok(device.wifi_status().await?),
         ActiveDevice::BoardV21 { .. }
         | ActiveDevice::External { .. }
@@ -6341,23 +6382,22 @@ async fn wifi_credentials(active: &ActiveDevice, passive: bool) -> Result<Value,
         ActiveDevice::CardV2 { device, .. } => {
             let was_open = device.state().await?.wifi_open;
             if was_open {
-                let creds = device.list_wifi_credentials().await?;
-                sync_ble_wifi_creds_kv(device, &creds).await;
-                return Ok(to_value(creds)?);
+                if !device.access_point_ready() {
+                    let _ = device.wait_for_ap_ready(Duration::from_secs(6)).await;
+                }
+                return match device.list_wifi_credentials().await {
+                    Ok(creds) => {
+                        sync_ble_wifi_creds_kv(device, &creds).await;
+                        Ok(to_value(creds)?)
+                    }
+                    Err(err) if is_wifi_cred_unsupported_error(&err) => {
+                        Ok(cached_wifi_creds_from_ble_kv(device).await)
+                    }
+                    Err(err) => Err(err.into()),
+                };
             }
             if passive {
-                let cached = device
-                    .config_value(BLE_WIFI_CRED_SUMMARY_KEY)
-                    .await
-                    .ok()
-                    .flatten()
-                    .map(|raw| decode_ssid_list_kv(&raw))
-                    .unwrap_or_default();
-                let arr: Vec<Value> = cached
-                    .into_iter()
-                    .map(|ssid| json!({"ssid": ssid}))
-                    .collect();
-                return Ok(Value::Array(arr));
+                return Ok(cached_wifi_creds_from_ble_kv(device).await);
             }
             if device
                 .record_status()
@@ -6370,13 +6410,21 @@ async fn wifi_credentials(active: &ActiveDevice, passive: bool) -> Result<Value,
                 ));
             }
             device.open_wifi().await?;
-            let _ = device.wait_for_ap_ready(Duration::from_secs(5)).await;
+            if !device.access_point_ready() {
+                let _ = device.wait_for_ap_ready(Duration::from_secs(6)).await;
+            }
             let creds = device.list_wifi_credentials().await;
             if let Ok(ref list) = creds {
                 sync_ble_wifi_creds_kv(device, list).await;
             }
             close_wifi_quietly(device).await;
-            Ok(creds.and_then(to_value)?)
+            match creds {
+                Ok(list) => Ok(to_value(list)?),
+                Err(err) if is_wifi_cred_unsupported_error(&err) => {
+                    Ok(cached_wifi_creds_from_ble_kv(device).await)
+                }
+                Err(err) => Err(err.into()),
+            }
         }
         ActiveDevice::DyjV1 { device, meta, .. } => {
             let st = device.wifi_status().await.unwrap_or(Value::Null);
@@ -7337,6 +7385,23 @@ fn should_restore_wifi_open(payload: &Value, was_open_now: bool) -> bool {
         .unwrap_or(was_open_now)
 }
 
+fn parse_fallback_wifi_from_payload(payload: &Value) -> Option<(String, String)> {
+    let obj = payload.get("fallbackWifi")?.as_object()?;
+    let ssid = obj
+        .get("ssid")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    let password = obj
+        .get("password")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?
+        .to_owned();
+    Some((ssid, password))
+}
+
 async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
     let api_base = payload
         .get("apiBase")
@@ -7349,6 +7414,7 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
             .and_then(Value::as_u64)
             .unwrap_or(600),
     );
+    let fallback_wifi = parse_fallback_wifi_from_payload(&payload);
     out.progress(json!({"stage": "checking", "percent": 0, "text": "正在检查 Wi-Fi 模块固件…"}));
 
     let guard = state().device.lock().await;
@@ -7372,8 +7438,16 @@ async fn ota_wifi(payload: Value, out: Emitter) -> Result<(), BridgeError> {
         .filter(|s| !s.trim().is_empty());
     let restore_wifi_open = should_restore_wifi_open(&payload, was_open_now);
 
-    let outcome =
-        ota_wifi_with_device(&device, &api_base, wait, was_open_now, prev_status, out).await;
+    let outcome = ota_wifi_with_device(
+        &device,
+        &api_base,
+        wait,
+        was_open_now,
+        prev_status,
+        fallback_wifi,
+        out,
+    )
+    .await;
     let esp32_rebooted = outcome.as_ref().map(|(_, rebooted)| *rebooted).unwrap_or(false);
 
     // 务必在 emit 终态（final: true）之前把硬件 Wi-Fi 开关改回升级前模式：
@@ -7411,6 +7485,7 @@ async fn ota_wifi_with_device(
     wait: Duration,
     was_open_now: bool,
     prev_status: Option<reai_card_sdk::WifiStatus>,
+    fallback_wifi: Option<(String, String)>,
     out: Emitter,
 ) -> Result<(Value, bool), String> {
     let server_info = OtaInfo::fetch(api_base, OtaModule::Wifi).await.ok();
@@ -7457,30 +7532,63 @@ async fn ota_wifi_with_device(
 
     let mut connected = status.as_ref().is_some_and(|s| s.connected);
     if !connected {
-        let creds = device.list_wifi_credentials().await.unwrap_or_default();
-        let non_empty_count = creds.iter().filter(|c| !c.ssid.trim().is_empty()).count();
-        if non_empty_count > 0 {
+        let creds_res = device.list_wifi_credentials().await;
+        let has_saved_creds = match &creds_res {
+            Ok(creds) => creds.iter().any(|c| !c.ssid.trim().is_empty()),
+            Err(_) => true, // WIFI_CRED_LIST 不受支持或失败时不跳过硬件自动连接
+        };
+        if has_saved_creds {
+            let count_hint = creds_res
+                .as_ref()
+                .ok()
+                .map(|creds| creds.iter().filter(|c| !c.ssid.trim().is_empty()).count())
+                .unwrap_or(0);
+            let text = if count_hint > 0 {
+                format!("正在自动连接已保存网络（共 {count_hint} 个）…")
+            } else {
+                "正在自动连接已保存的 2.4GHz Wi-Fi…".to_string()
+            };
             out.progress(json!({
                 "stage": "wifi",
                 "percent": 8,
-                "text": format!("正在自动连接已保存网络（共 {non_empty_count} 个）…"),
+                "text": text,
             }));
             if matches!(autoconnect_card_v2_wifi(device, Some(out)).await, Ok(Some(_))) {
                 connected = true;
             }
         }
         if !connected {
-            let msg = if creds.is_empty() {
-                "录音卡尚未配置 Wi-Fi 网络，请在当前固件更新页点击「Wi-Fi 设置」连接 2.4GHz 路由器后再升级"
+            if let Some((ref ssid, ref pwd)) = fallback_wifi {
+                out.progress(json!({
+                    "stage": "wifi",
+                    "percent": 10,
+                    "text": format!("正在连接已保存的 2.4GHz Wi-Fi（{ssid}）…"),
+                }));
+                if device.connect_wifi(ssid, pwd).await.is_ok() {
+                    connected = true;
+                }
+            }
+        }
+        if !connected {
+            let empty_creds = matches!(&creds_res, Ok(creds) if creds.is_empty())
+                && fallback_wifi.is_none();
+            let msg = if empty_creds {
+                "升级 Wi-Fi 芯片需要先连接 2.4GHz Wi-Fi（设备本身没有故障，暂不升级也可正常使用）。请点击「Wi-Fi 设置」连接后再试"
             } else {
-                "未能自动连上已保存的 Wi-Fi 网络，请在当前固件更新页点击「Wi-Fi 设置」确认 2.4GHz 路由器在范围内并连接后再升级"
+                "暂未自动连上已保存的 2.4GHz Wi-Fi（设备本身没有故障，可正常使用）。请点击「Wi-Fi 设置」确认 2.4GHz 网络后再试"
             };
             return Err(CardSdkError::InvalidCommand(msg.to_owned()).to_string());
         }
     }
 
     out.progress(json!({"stage": "wifi", "percent": 12, "text": "正在向服务器检查 Wi-Fi 固件…"}));
-    let check = device.check_wifi_ota().await.map_err(|e| e.to_string())?;
+    let check = match device.check_wifi_ota().await {
+        Ok(c) => c,
+        Err(_) => {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            device.check_wifi_ota().await.map_err(|e| e.to_string())?
+        }
+    };
     if !check.update_available {
         return Ok((
             json!({"module": "wifi", "upToDate": true, "check": check}),
@@ -7529,7 +7637,7 @@ async fn ota_wifi_with_device(
                 }
                 if progress.status.is_terminal() {
                     return Err(
-                        "Wi-Fi 模组固件下载或校验失败，已保留原版本运行，请检查网络信号后重试"
+                        "本次 Wi-Fi 芯片暂未完成升级（设备没有故障，已保留原版本可正常使用）。请靠近 2.4GHz 路由器后重试"
                             .to_owned(),
                     );
                 }
@@ -9043,5 +9151,50 @@ mod tests {
         assert_eq!(fresh["seq"], json!(3));
         assert_eq!(fresh["events"].as_array().map(|a| a.len()), Some(1));
         assert_eq!(fresh["events"][0]["event"]["kind"], json!("power"));
+    }
+
+    #[test]
+    fn wifi_cred_and_scan_retry_and_fallback_payload_helpers() {
+        let code1 = CardSdkError::Device {
+            command: "WIFI_CRED_LIST".to_owned(),
+            code: 1,
+            message: "Unknown command".to_owned(),
+        };
+        let code4 = CardSdkError::Device {
+            command: "WIFI_CRED_LIST".to_owned(),
+            code: 4,
+            message: "flash busy".to_owned(),
+        };
+        let timeout = CardSdkError::Timeout {
+            command: "WIFI_SCAN".to_owned(),
+            seconds: 10,
+        };
+        assert!(is_wifi_cred_unsupported_error(&code1));
+        assert!(!is_wifi_cred_unsupported_error(&code4));
+        assert!(!is_wifi_cred_unsupported_error(&timeout));
+
+        assert!(is_retryable_wifi_scan_error(&code1));
+        assert!(is_retryable_wifi_scan_error(&timeout));
+        assert!(!is_retryable_wifi_scan_error(&code4));
+
+        assert_eq!(parse_fallback_wifi_from_payload(&json!({})), None);
+        assert_eq!(
+            parse_fallback_wifi_from_payload(&json!({
+                "fallbackWifi": {"ssid": "  ", "password": "123"}
+            })),
+            None
+        );
+        assert_eq!(
+            parse_fallback_wifi_from_payload(&json!({
+                "fallbackWifi": {"ssid": "Office-2.4G", "password": ""}
+            })),
+            None
+        );
+        assert_eq!(
+            parse_fallback_wifi_from_payload(&json!({
+                "fallbackWifi": {"ssid": " Office-2.4G ", "password": " secret "}
+            })),
+            Some(("Office-2.4G".to_owned(), "secret".to_owned()))
+        );
     }
 }

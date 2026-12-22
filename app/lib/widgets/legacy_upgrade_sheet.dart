@@ -278,7 +278,7 @@ class _LegacyUpgradeSheetOverlayState extends State<LegacyUpgradeSheetOverlay> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 18),
             child: Text(
-              '未扫描到可用 Wi-Fi，请确认路由器在附近并点击右上角刷新',
+              '暂未发现可用网络，设备仅支持 2.4GHz Wi-Fi，请确认路由器已开启 2.4GHz 频段后点击右上角刷新',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13, color: c.sec),
             ),
@@ -418,11 +418,19 @@ class _LegacyUpgradeSheetOverlayState extends State<LegacyUpgradeSheetOverlay> {
         ],
         if (ctrl.formError != null)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              ctrl.formError!,
-              key: const Key('legacy-upg-form-error'),
-              style: TextStyle(fontSize: 12, color: c.danger),
+            padding: const EdgeInsets.only(top: 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.label.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.sep),
+              ),
+              child: Text(
+                ctrl.formError!,
+                key: const Key('legacy-upg-form-error'),
+                style: TextStyle(fontSize: 12, color: c.ink, height: 1.45),
+              ),
             ),
           ),
         const SizedBox(height: 14),
@@ -530,13 +538,24 @@ class _LegacyUpgradeSheetOverlayState extends State<LegacyUpgradeSheetOverlay> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: c.danger.withValues(alpha: 0.08),
+            color: c.label.withValues(alpha: 0.05),
             borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.sep),
           ),
-          child: Text(
-            ctrl.error ?? '操作失败，请重试',
-            key: const Key('legacy-upg-error'),
-            style: TextStyle(fontSize: 13, color: c.danger),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                ctrl.error ?? '操作暂未完成，请重试',
+                key: const Key('legacy-upg-error'),
+                style: TextStyle(fontSize: 13, color: c.ink, height: 1.45),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '设备本身没有故障，当前版本仍可继续正常使用；确认连接 2.4GHz Wi-Fi 后可随时重试升级。',
+                style: TextStyle(fontSize: 12, color: c.sec, height: 1.45),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 14),

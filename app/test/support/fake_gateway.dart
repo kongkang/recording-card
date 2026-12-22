@@ -240,6 +240,7 @@ class FakeCardGateway implements CardGateway {
   CardException? failSnapshot;
   CardException? failConnect;
   CardException? failWifiScan;
+  CardException? failWifiCredentials;
   CardException? failWifiConnect;
   CardException? failSyncStatus;
   CardException? failMainOta;
@@ -250,6 +251,9 @@ class FakeCardGateway implements CardGateway {
   CardSnapshot? postWifiOtaSnapshot;
   int? lastStartDurationSecs;
   bool? lastOtaWifiRestoreOpen;
+  String? lastOtaFallbackWifiSsid;
+  String? lastOtaFallbackWifiPassword;
+  int wifiScanCalls = 0;
   int openWifiCalls = 0;
   int closeWifiCalls = 0;
   int restartCalls = 0;
@@ -724,6 +728,8 @@ class FakeCardGateway implements CardGateway {
 
   @override
   Future<List<CardWifiNetwork>> scanWifi() async {
+    wifiScanCalls++;
+    callLog.add('wifi.scan');
     if (failWifiScan != null) throw failWifiScan!;
     return wifiNetworks;
   }
@@ -772,6 +778,7 @@ class FakeCardGateway implements CardGateway {
     bool passive = false,
   }) async {
     lastWifiCredentialsPassive = passive;
+    if (failWifiCredentials != null) throw failWifiCredentials!;
     return savedCredentials;
   }
 
@@ -841,9 +848,15 @@ class FakeCardGateway implements CardGateway {
   }
 
   @override
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen}) async* {
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  }) async* {
     callLog.add('ota.wifi');
     lastOtaWifiRestoreOpen = restoreWifiOpen;
+    lastOtaFallbackWifiSsid = fallbackWifiSsid;
+    lastOtaFallbackWifiPassword = fallbackWifiPassword;
     final prevWifiOpen = current?.wifiOpen ?? false;
     final targetWifiOpen = restoreWifiOpen ?? prevWifiOpen;
     if (!prevWifiOpen) {

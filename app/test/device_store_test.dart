@@ -305,7 +305,7 @@ void main() {
     expect(store.wifiSaved.map((w) => w.name), isNot(contains('Old-2.4G')));
   });
 
-  testWidgets('Wi-Fi 扫描失败：提示带原因，不显示假的可用网络', (tester) async {
+  testWidgets('Wi-Fi 扫描失败：温和提示仅支持 2.4GHz，不显示假的可用网络也不标红', (tester) async {
     final gateway = FakeCardGateway(initialSnapshot: snapshotWith());
     final store = DeviceStore(gateway: gateway);
     addTearDown(store.dispose);
@@ -316,7 +316,8 @@ void main() {
 
     expect(store.wifiScanDone, isFalse);
     expect(store.wifiScanRes, isEmpty);
-    expect(store.wifiStateText, '扫描失败：Wi-Fi 模块未响应');
+    expect(store.wifiError, isNull);
+    expect(store.wifiStateText, contains('仅支持 2.4GHz Wi-Fi'));
   });
 
   testWidgets('固件：只有服务器版本比设备新才提示「有可用更新」', (tester) async {

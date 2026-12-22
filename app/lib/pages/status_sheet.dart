@@ -795,7 +795,7 @@ class _PhoneRecRow extends StatelessWidget {
             child: Text(
               store.phoneRecordingError!,
               key: const Key('phone-rec-error'),
-              style: TextStyle(fontSize: 12, color: c.danger),
+              style: TextStyle(fontSize: 12, color: c.sec),
             ),
           ),
       ],
@@ -1163,7 +1163,7 @@ class _MainView extends StatelessWidget {
               child: Text(
                 store.apFastSyncError!,
                 key: const Key('card-v2-ap-fast-error'),
-                style: TextStyle(fontSize: 12, color: c.danger),
+                style: TextStyle(fontSize: 12, color: c.sec),
               ),
             ),
           if (agentConfig != null)
@@ -1269,11 +1269,11 @@ class _MainView extends StatelessWidget {
                     maxLines: 1,
                     style: TextStyle(
                       fontSize: 14,
-                      color: store.fwValText == '正在检查…'
+                      color:
+                          (store.fwValText == '正在检查…' ||
+                              store.fwStage == FwStage.failed)
                           ? c.sec
-                          : (store.fwStage == FwStage.failed
-                                ? c.danger
-                                : c.okInk),
+                          : c.okInk,
                     ),
                   ),
                 ),
@@ -1349,7 +1349,7 @@ class _MainView extends StatelessWidget {
             child: Text(
               store.recordingError!,
               key: const Key('rec-error'),
-              style: TextStyle(fontSize: 12, color: c.danger),
+              style: TextStyle(fontSize: 12, color: c.sec),
             ),
           ),
         if (store.syncError != null && store.syncError!.isNotEmpty)
@@ -2451,52 +2451,58 @@ class _FirmwareView extends StatelessWidget {
         if (store.fwError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  store.fwError!,
-                  key: const Key('fw-error'),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: c.danger,
-                    height: 1.6,
-                  ),
-                ),
-                if (!store.fwUpdating &&
-                    store.fwError!.contains('Wi-Fi') &&
-                    store.activeCapabilities.hasWifiConfig)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      key: const Key('upg-goto-wifi'),
-                      onPressed: () => store.showView(
-                        DeviceView.wifi,
-                        wifiReturnTo: DeviceView.upg,
-                      ),
-                      style: TextButton.styleFrom(
-                        foregroundColor: c.ink,
-                        padding: const EdgeInsets.only(top: 4),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      child: const Text('去设置 Wi-Fi ›'),
+            child: _NoticeBanner(
+              c: c,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    store.fwError!,
+                    key: const Key('fw-error'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: c.ink,
+                      height: 1.6,
                     ),
                   ),
-              ],
+                  if (!store.fwUpdating &&
+                      store.fwError!.contains('Wi-Fi') &&
+                      store.activeCapabilities.hasWifiConfig)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton(
+                        key: const Key('upg-goto-wifi'),
+                        onPressed: () => store.showView(
+                          DeviceView.wifi,
+                          wifiReturnTo: DeviceView.upg,
+                        ),
+                        style: TextButton.styleFrom(
+                          foregroundColor: c.label,
+                          padding: const EdgeInsets.only(top: 6),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        child: const Text('去设置 Wi-Fi ›'),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         if (store.fwUpdating)
           Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              '更新期间请保持设备连接，切勿退出本页或关闭手机屏幕。',
-              key: const Key('upg-warn'),
-              style: TextStyle(fontSize: 12, color: c.danger),
+            padding: const EdgeInsets.only(top: 6),
+            child: _NoticeBanner(
+              c: c,
+              child: Text(
+                '更新期间请保持设备连接，切勿退出本页或关闭手机屏幕。',
+                key: const Key('upg-warn'),
+                style: TextStyle(fontSize: 12, color: c.sec, height: 1.5),
+              ),
             ),
           ),
         if (store.fwUpdating) ...[
@@ -2751,16 +2757,16 @@ class _WifiViewState extends State<_WifiView> {
             style: TextStyle(fontSize: 12, color: c.sec),
           ),
         ),
-        // 连接/密码错误就地展示（用户改密码即可重试，不靠一闪而过的提示）
+        // 连接/密码提示就地展示（用户改密码即可重试，不用刺眼红字）
         if (store.wifiError != null)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: _NoticeBanner(
+              c: c,
               child: Text(
                 store.wifiError!,
                 key: const Key('wifi-error'),
-                style: TextStyle(fontSize: 12, color: c.danger),
+                style: TextStyle(fontSize: 12, color: c.ink, height: 1.5),
               ),
             ),
           ),
@@ -2775,11 +2781,11 @@ class _WifiViewState extends State<_WifiView> {
               child: Text(
                 '当前硬件仅支持 2.4GHz Wi-Fi，请改用非 5G 频段路由或 2.4GHz 热点',
                 key: const Key('wifi-5g-hint'),
-                style: TextStyle(fontSize: 11.5, color: c.warn),
+                style: TextStyle(fontSize: 11.5, color: c.sec),
               ),
             ),
           ),
-        if (!store.wifiScanDone)
+        if (store.wifiScanning)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 14),
             child: Center(
@@ -2790,7 +2796,7 @@ class _WifiViewState extends State<_WifiView> {
               ),
             ),
           )
-        else
+        else if (store.wifiScanDone)
           for (final r in store.wifiScanRes) ...[
             _availRow(c, store, r),
             if (store.wifiSelName == r.name) _joinForm(c, store, r),
@@ -2887,7 +2893,7 @@ class _WifiViewState extends State<_WifiView> {
             Text(
               '提示：SSID 疑似 5GHz 频段；硬件仅支持 2.4GHz Wi-Fi，请确认该热点的 2.4GHz 广播已开启',
               key: const Key('wifi-5g-hint'),
-              style: TextStyle(fontSize: 11.5, color: c.warn),
+              style: TextStyle(fontSize: 11.5, color: c.sec),
             ),
           ],
           const SizedBox(height: 6),
@@ -3072,18 +3078,16 @@ class _ButtonConfigView extends StatelessWidget {
                         vertical: 8,
                       ),
                       decoration: BoxDecoration(
-                        color: rc.danger.withValues(alpha: 0.08),
+                        color: rc.label.withValues(alpha: 0.05),
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: rc.danger.withValues(alpha: 0.35),
-                        ),
+                        border: Border.all(color: rc.sep),
                       ),
                       child: Row(
                         children: [
                           Expanded(
                             child: Text(
                               err,
-                              style: TextStyle(fontSize: 12, color: rc.danger),
+                              style: TextStyle(fontSize: 12, color: rc.ink),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -3093,7 +3097,7 @@ class _ButtonConfigView extends StatelessWidget {
                                 ? null
                                 : () => unawaited(store.retryCardControlsSync()),
                             style: TextButton.styleFrom(
-                              foregroundColor: rc.danger,
+                              foregroundColor: rc.label,
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 8,
                                 vertical: 4,
@@ -3429,7 +3433,7 @@ class _MoreView extends StatelessWidget {
           Text(
             err,
             key: const Key('more-power-error'),
-            style: TextStyle(fontSize: 12, color: c.danger),
+            style: TextStyle(fontSize: 12, color: c.sec),
           ),
         ],
         if (caps.hasDeviceRestart) ...[
@@ -3764,6 +3768,37 @@ class _V2RecConfigView extends StatelessWidget {
       );
     }
     return buildBody();
+  }
+}
+
+class _NoticeBanner extends StatelessWidget {
+  const _NoticeBanner({required this.c, required this.child});
+
+  final RCColorScheme c;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      decoration: BoxDecoration(
+        color: c.label.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.sep),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1.5),
+            child: Icon(Icons.info_outline_rounded, size: 15, color: c.sec),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: child),
+        ],
+      ),
+    );
   }
 }
 

@@ -1377,7 +1377,11 @@ abstract class CardGateway {
 
   Future<CardOtaInfo> otaInfo(String module); // main | wifi
   Stream<CardProgress> otaMain();
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen});
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  });
 
   Future<void> syncTime();
 
@@ -2409,11 +2413,24 @@ class RealCardGateway implements CardGateway {
   Stream<CardProgress> otaMain() => _progress('ota.main', null, null);
 
   @override
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen}) => _progress(
-    'ota.wifi',
-    restoreWifiOpen == null ? null : {'restoreWifiOpen': restoreWifiOpen},
-    null,
-  );
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  }) {
+    final payload = <String, dynamic>{
+      'restoreWifiOpen': ?restoreWifiOpen,
+      if (fallbackWifiSsid != null &&
+          fallbackWifiSsid.trim().isNotEmpty &&
+          fallbackWifiPassword != null &&
+          fallbackWifiPassword.trim().isNotEmpty)
+        'fallbackWifi': {
+          'ssid': fallbackWifiSsid.trim(),
+          'password': fallbackWifiPassword.trim(),
+        },
+    };
+    return _progress('ota.wifi', payload.isEmpty ? null : payload, null);
+  }
 
   @override
   Future<void> syncTime() => _once('time.sync', null, const Duration(seconds: 15));
@@ -2541,8 +2558,11 @@ class UnsupportedCardGateway implements CardGateway {
   @override
   Stream<CardProgress> otaMain() => Stream.error(CardException.unavailable());
   @override
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen}) =>
-      Stream.error(CardException.unavailable());
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  }) => Stream.error(CardException.unavailable());
   @override
   Future<void> syncTime() async => _fail();
   @override
@@ -2761,8 +2781,17 @@ class ActivityGateway implements CardGateway {
   Stream<CardProgress> otaMain() => _pipe(_inner.otaMain());
 
   @override
-  Stream<CardProgress> otaWifi({bool? restoreWifiOpen}) =>
-      _pipe(_inner.otaWifi(restoreWifiOpen: restoreWifiOpen));
+  Stream<CardProgress> otaWifi({
+    bool? restoreWifiOpen,
+    String? fallbackWifiSsid,
+    String? fallbackWifiPassword,
+  }) => _pipe(
+    _inner.otaWifi(
+      restoreWifiOpen: restoreWifiOpen,
+      fallbackWifiSsid: fallbackWifiSsid,
+      fallbackWifiPassword: fallbackWifiPassword,
+    ),
+  );
 
   @override
   Future<void> syncTime() => _run(_inner.syncTime);

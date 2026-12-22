@@ -2181,6 +2181,7 @@ Future<void> _showTrivialClusterSheet(
   TrivialClusterCard card,
 ) {
   final c = context.rc;
+  var popped = false;
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -2193,125 +2194,238 @@ Future<void> _showTrivialClusterSheet(
       final maxH = MediaQuery.of(sheetCtx).size.height * 0.65;
       return ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxH),
-        child: Column(
-          key: const Key('trivial-sheet'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 14, 14, 8),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '无意义碎碎念（${card.count} 段）',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: sc.ink,
-                          ),
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (ctx, _) {
+            final remaining = <RecordEvent>[
+              for (final orig in card.items)
+                if (store.eventByIdOrNull(orig.id) != null)
+                  store.eventByIdOrNull(orig.id)!,
+            ];
+            if (remaining.isEmpty) {
+              if (!popped) {
+                popped = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (sheetCtx.mounted) {
+                    Navigator.of(sheetCtx).maybePop();
+                  }
+                });
+              }
+              return const SizedBox.shrink();
+            }
+            return Column(
+              key: const Key('trivial-sheet'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 14, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '无意义碎碎念（${remaining.length} 段）',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: sc.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '已自动折叠零碎试麦与静音片段，点任意一条查看详情或删除',
+                              style: TextStyle(fontSize: 12, color: sc.sec),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '已自动折迭零碎试麦与静音片段，点任意一条查看详情',
-                          style: TextStyle(fontSize: 12, color: sc.sec),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.of(sheetCtx).pop(),
-                    icon: Icon(Icons.close, size: 20, color: sc.sec),
-                  ),
-                ],
-              ),
-            ),
-            Divider(height: 1, color: sc.sep),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(
-                  16,
-                  10,
-                  16,
-                  RCDims.pageBottomPad,
-                ),
-                itemCount: card.items.length,
-                separatorBuilder: (_, _) => Divider(height: 1, color: sc.sep),
-                itemBuilder: (_, index) {
-                  final e = card.items[index];
-                  final snippet = e.brief.trim().isNotEmpty
-                      ? e.brief.trim()
-                      : (e.speakers == '无语音' ? '纯环境音或静音片段' : '点击查看原始记录');
-                  return InkWell(
-                    key: Key('trivial-item-${e.id}'),
-                    onTap: () {
-                      Navigator.of(sheetCtx).pop();
-                      store.openDetail(e.id, fresh: true);
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 11,
                       ),
-                      child: Row(
+                      IconButton(
+                        onPressed: () => Navigator.of(sheetCtx).pop(),
+                        icon: Icon(Icons.close, size: 20, color: sc.sec),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: sc.sep),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    itemCount: remaining.length,
+                    separatorBuilder: (_, _) => Divider(height: 1, color: sc.sep),
+                    itemBuilder: (_, index) {
+                      final e = remaining[index];
+                      final snippet = e.brief.trim().isNotEmpty
+                          ? e.brief.trim()
+                          : (e.speakers == '无语音'
+                                ? '纯环境音或静音片段'
+                                : '点击查看原始记录');
+                      return Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  e.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: sc.ink,
-                                  ),
+                            child: InkWell(
+                              key: Key('trivial-item-${e.id}'),
+                              onTap: () {
+                                Navigator.of(sheetCtx).pop();
+                                store.openDetail(e.id, fresh: true);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 11,
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  '${e.time} · ${e.dur}${e.speakers == '无语音' ? ' · 无语音' : ''}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: sc.sec,
-                                  ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            e.title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: sc.ink,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            '${e.time} · ${e.dur}${e.speakers == '无语音' ? ' · 无语音' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: sc.sec,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            snippet,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: sc.sec,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.chevron_right,
+                                      size: 16,
+                                      color: sc.ax,
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  snippet,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12.5,
-                                    color: sc.sec,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          Icon(
-                            Icons.chevron_right,
-                            size: 16,
-                            color: sc.ax,
+                          IconButton(
+                            key: Key('trivial-delete-${e.id}'),
+                            tooltip: '删除',
+                            onPressed: () =>
+                                _confirmDeleteTrivial(sheetCtx, store, [e]),
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                              color: sc.sec,
+                            ),
                           ),
                         ],
+                      );
+                    },
+                  ),
+                ),
+                Divider(height: 1, color: sc.sep),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: OutlinedButton(
+                      key: const Key('trivial-delete-all'),
+                      onPressed: () =>
+                          _confirmDeleteTrivial(sheetCtx, store, remaining),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: sc.sec,
+                        side: BorderSide(color: sc.sep),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                      ),
+                      child: Text(
+                        remaining.length > 1
+                            ? '删除全部 ${remaining.length} 段碎碎念'
+                            : '删除这条碎碎念',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  );
-                },
-              ),
-            ),
-          ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       );
     },
   );
+}
+
+Future<void> _confirmDeleteTrivial(
+  BuildContext context,
+  AppStore store,
+  List<RecordEvent> targets,
+) async {
+  if (targets.isEmpty) return;
+  final c = context.rc;
+  final count = targets.length;
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dCtx) {
+      final dc = dCtx.rc;
+      return AlertDialog(
+        backgroundColor: dc.bg,
+        title: Text(
+          count > 1 ? '删除全部 $count 段碎碎念？' : '删除这条碎碎念？',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: dc.ink,
+          ),
+        ),
+        content: Text(
+          '删除后将从时间轴与本机记录中移除，无法恢复。',
+          style: TextStyle(fontSize: 13.5, color: dc.sec, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dCtx).pop(false),
+            child: Text('取消', style: TextStyle(color: dc.sec)),
+          ),
+          FilledButton(
+            key: const Key('trivial-delete-confirm'),
+            onPressed: () => Navigator.of(dCtx).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: c.label,
+              foregroundColor: c.onLabel,
+              shape: const StadiumBorder(),
+            ),
+            child: const Text('确认删除'),
+          ),
+        ],
+      );
+    },
+  );
+  if (confirmed == true) {
+    await store.deleteEvents(targets.map((e) => e.id));
+  }
 }
 
 class _StickyRangeButton extends StatelessWidget {
