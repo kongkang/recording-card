@@ -186,6 +186,8 @@ App Store Connect 需要填：
 
 #### 当前测试构建记录
 
+- **`1.0.8 (2026122601)`**　Build ID `7a17c126-6d20-4354-a983-2586a980d9a4`，2026-12-26 上传，有效期至 2027-03-26。Apple 已处理完成（`VALID`），`usesNonExemptEncryption=false`。中英文测试说明（`zh-Hans`、`en-US`）已写入，`autoNotifyEnabled=true`。内部测试已开放（`IN_BETA_TESTING`），已关联上方外部测试组，提交时状态为 `WAITING_FOR_REVIEW`。本次修复启动时的历史覆盖问题，新增按需录音与「只要原文」。
+
 - **`1.0.7 (2026122201)`**：Build ID `a378f76c-44f8-458f-bcd0-3b4412e84c65`，上传日期 `2026-12-22`，有效期至 `2027-03-22`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已开启 `autoNotifyEnabled=true` 并写入 `zh-Hans` / `en-US` `whatsNew`（温和提示替换配网/升级/设置页红色报错，明确提示仅支持 2.4GHz Wi-Fi 及暂不升级时设备无故障；修复卡片 AP 未就绪及旧固件错误码 1 导致的扫描/升级不顺畅并补齐本地凭据回落；时间轴默认隐藏「无意义碎碎念」且可在设置中开启，展开支持单条或全部确认删除），内部测试 `IN_BETA_TESTING`，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已于 `2026-12-25` 提交审核（`WAITING_FOR_BETA_REVIEW` / `betaReviewState: WAITING_FOR_REVIEW`，过审后通过公开邀请链接 `https://testflight.apple.com/join/fMWkZSv5` 分发）。
 
 - **`1.0.6 (2026122001)`**：Build ID `e7706d33-f3b4-476c-b75b-c76b1d51647e`，上传日期 `2026-12-20`，有效期至 `2027-03-20`，`processingState: VALID`，出口合规 `usesNonExemptEncryption=false`，已写入 `zh-Hans` / `en-US` `whatsNew`（首页固件修复提醒、升级前只读备份与 SHA-256 校验、用户可选充电自动升级且 ≥50% 电量防峰值掉电保护、可选脱敏自动诊断上报），内部测试 `IN_BETA_TESTING`，外部测试组（`4fc99575-cdf1-4295-9535-0ba901375c32`）已提交审核（`WAITING_FOR_BETA_REVIEW`，过审后通过公开邀请链接 `https://testflight.apple.com/join/fMWkZSv5` 分发）。
