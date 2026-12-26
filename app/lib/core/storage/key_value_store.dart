@@ -57,7 +57,9 @@ class PrefsStore implements KeyValueStore {
 
   @override
   Future<void> setString(String key, String value) async {
-    await _prefs.setString(key, value);
+    if (!await _prefs.setString(key, value)) {
+      throw StateError('无法保存本地数据 $key');
+    }
   }
 
   @override
@@ -65,7 +67,9 @@ class PrefsStore implements KeyValueStore {
 
   @override
   Future<void> setBool(String key, bool value) async {
-    await _prefs.setBool(key, value);
+    if (!await _prefs.setBool(key, value)) {
+      throw StateError('无法保存本地偏好 $key');
+    }
   }
 
   @override

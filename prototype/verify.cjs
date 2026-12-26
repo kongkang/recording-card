@@ -19,9 +19,67 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
 
 (async () => {
   const b = await pp.launch({ executablePath: exe, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+  let errors = [], net = [];
+  // 两个原型在同一浏览器中互不影响。验证新设置只影响后续录音，旧记录仍可查看。
+  const modeContext = await b.createBrowserContext();
+  const modePage = await modeContext.newPage();
+  modePage.on('pageerror', e => errors.push(e.message));
+  modePage.on('request', r => { if (!/^(file|data):/.test(r.url())) net.push(r.url()); });
+  const tap = id => modePage.click('[data-testid="' + id + '"]');
+  for (const file of ['current.html', 'index.html']) {
+    await modePage.setViewport({ width: 390, height: 844 });
+    await modePage.goto(pathToFileURL(path.join(__dirname, file)).href);
+    for (const item of ['record-mode', 'simple-settings']) {
+      await tap('nt-btn');
+      await tap('nt-item-' + item);
+      assert(await modePage.$eval('[data-testid="simple-settings"]', x => x.offsetWidth > 0));
+    }
+    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 3);
+    assert(await modePage.$eval('[data-testid="mode-timeline"]', x => x.getAttribute('aria-pressed') === 'true'));
+    assert(await modePage.$eval('#advanced-settings', x => x.hidden));
+    await tap('mode-demand');
+    await tap('set-auto-polish');
+    assert.deepEqual(await modePage.evaluate(() => takeOutput()), { transcribe: true, polish: false, summary: true });
+    await tap('set-original-only');
+    assert.deepEqual(await modePage.evaluate(() => takeOutput()), { transcribe: true, polish: false, summary: false });
+    await modePage.reload();
+    assert.equal(await modePage.evaluate(() => recorderPrefs.mode), 'demand');
+    assert(await modePage.$eval('#output-options', x => x.hidden));
+    await tap('nav-timeline');
+    await tap('take-row-e1');
+    assert(await modePage.$eval('#dt-raw', x => x.offsetWidth > 0 && x.innerText.includes('冰美式')));
+    await tap('crumb-back');
+    await tap('demand-history');
+    assert(await modePage.$('[data-testid="take-row-sum-demo"]'));
+    await tap('demand-history');
+    const count = () => modePage.$$eval('#take-list .take-row', rows => rows.length);
+    const before = await count();
+    await modePage.evaluate(() => { agCfg.askedPhotoOnRec = true; });
+    await tap('take-toggle');
+    for (const item of ['record-mode', 'simple-settings']) {
+      await tap('nt-btn');
+      await tap('nt-item-' + item);
+      assert(await modePage.$eval('[data-testid="simple-settings"]', x => x.offsetWidth > 0));
+    }
+    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 3);
+    assert(await modePage.$eval('[data-testid="mode-timeline"]', x => x.disabled));
+    await tap('set-original-only');
+    await tap('nav-timeline');
+    await tap('take-toggle');
+    assert.equal(await count(), before + 1);
+    assert.equal(await modePage.evaluate(() => EVENTS[0].take.output.summary), false);
+    await modePage.reload();
+    assert.equal(await count(), before + 1);
+    await tap('nav-setting');
+    await tap('mode-timeline');
+    await tap('nav-timeline');
+    assert(await modePage.$('[data-testid^="card-take-"]'));
+    assert(await modePage.$('[data-testid="card-e1"]'));
+  }
+  await modeContext.close();
+
   const p = await b.newPage();
   await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2 });
-  let errors = [], net = [];
   p.on('pageerror', e => errors.push(e.message));
   p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()) });
   await p.goto(pathToFileURL(path.join(__dirname, 'index.html')).href);
@@ -508,12 +566,14 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   // Setting 与录音卡状态页（含 App 反向同步的 V2 模型/提示词/扩展/隐私页，以及未实现项 TBC 标记）
   await p.click('[data-testid="nav-setting"]');
   await shot('setting');
+  await p.click('[data-testid="set-advanced"]');
   assert.equal(await p.$eval('[data-testid="tbc-sw-continuous"]', x => x.innerText.trim()), 'TBC');
   assert.equal(await p.$eval('[data-testid="tbc-sw-mark"]', x => x.innerText.trim()), 'TBC');
   assert.equal(await p.$('[data-testid="tbc-sw-wifi"]'), null, '仅使用 Wi-Fi 同步已在 App 实装，不再标 TBC');
-  const sw = await p.$eval('#p-setting [aria-label="自动转录开关"]', x => x.getAttribute('aria-checked'));
-  await p.click('#p-setting [aria-label="自动转录开关"]');
-  assert.notEqual(await p.$eval('#p-setting [aria-label="自动转录开关"]', x => x.getAttribute('aria-checked')), sw);
+  const sw = await p.$eval('#advanced-settings [aria-label="自动转录开关"]', x => x.getAttribute('aria-checked'));
+  await p.click('#advanced-settings [aria-label="自动转录开关"]');
+  assert.notEqual(await p.$eval('#advanced-settings [aria-label="自动转录开关"]', x => x.getAttribute('aria-checked')), sw);
+  await p.click('[data-testid="crumb-back"]');
   // 外脑 OAuth2 与微信/Google/GitHub/Facebook 绑定
   assert.equal(await p.$eval('[data-testid="sv-auth"]', x => x.innerText.trim()), 'owner@wainao.chat');
   await p.click('[data-testid="set-auth-entry"]');
@@ -556,8 +616,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
     }
   });
   await p.click('[data-testid="crumb-back"]');
-  // 本地语音引擎与多设备兜底：NT·3 入口
-  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·3');
+  // 本地语音引擎与多设备兜底：NT·5 入口
+  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·5');
   assert.equal(await p.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await p.click('[data-testid="nt-btn"]');
   assert(await p.$eval('#nt-pop', x => !x.hidden && x.innerText.includes('Android 多品牌端侧 ASR') && x.innerText.includes('多设备断连兜底')));
@@ -571,6 +631,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await p.$eval('[data-testid="plat-chip-ios26"]', x => x.scrollIntoView({ block: 'center' }));
   await p.click('[data-testid="plat-chip-ios26"]');
   await p.click('[data-testid="crumb-back"]');
+  await p.click('[data-testid="set-advanced"]');
   assert.equal(await p.$eval('#sv-local', x => x.innerText.trim()), '系统内置 · 即用');
   assert(await p.$eval('[data-testid="nt-badge-local-row"]', x => x.innerText.trim() === 'NT'));
   await p.$eval('[data-testid="set-local-model"]', x => x.scrollIntoView({ block: 'center' }));
@@ -770,6 +831,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await p.click('[data-testid="push-dismiss"]');
   assert.equal(await p.$('[data-testid="agent-push-a"]'), null);
   assert(!(await p.evaluate(() => document.body.innerText.includes('模拟') || document.body.innerText.includes('演示'))));
+  await p.click('[data-testid="crumb-back"]');
   await p.click('[data-testid="crumb-back"]');
   assert.equal(await p.$$eval('.app-badge', x => x.length), 0, '已对齐项不应再展示不同步/已同步对比徽标');
   await p.click('[data-testid="parity-btn"]');
@@ -1148,11 +1210,12 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'index.html Timeline 专业应用 390px 不能横向溢出');
   await p.click('[data-f="all"]');
   await p.click('[data-testid="nav-setting"]');
+  await p.click('[data-testid="set-advanced"]');
   assert(await p.$('[data-testid="set-health-location"]'));
   await p.$eval('[data-testid="set-health-location"]', x => x.scrollIntoView({ block: 'center' }));
   await p.click('[data-testid="set-health-location"]');
   assert(await p.$('[data-testid="health-sync-switch"]'));
-  assert.equal(await p.$$eval('#p-setsub .nc-badge', x => x.length), 0);
+  assert.equal(await p.$$eval('#p-setsub .nc-badge:not(#advanced-settings *)', x => x.length), 0);
   assert(await p.$('[data-testid="health-to-territory"]'), '目标版保留 GPS 圈地 TBC');
   assert(await p.$('[data-testid="health-to-bio-detail"]'), '目标版保留生理信号 TBC');
   await p.click('[data-testid="crumb-back"]');
@@ -1256,6 +1319,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await pCur.$eval('[data-testid="nc-btn"]', x => x.innerText.trim()), 'NC·1', 'current.html 顶栏应展示 NC·1 胶囊');
   assert((await pCur.$$eval('.nc-badge', x => x.length)) >= 2, 'current.html 应展示专业 Agent App NC 徽标');
   await pCur.click('[data-testid="nav-setting"]');
+  await pCur.click('[data-testid="set-advanced"]');
   await pCur.$eval('[data-testid="set-local-model"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="set-local-model"]');
   await pCur.click('[data-testid="asr-opt-byo-cloud"]');
@@ -1279,6 +1343,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await pCur.$eval('[data-testid="sw-privacy-lock"]', x => x.getAttribute('aria-checked')), 'true');
   await pCur.click('[data-testid="sw-privacy-lock"]');
   assert.equal(await pCur.$eval('[data-testid="sw-privacy-lock"]', x => x.getAttribute('aria-checked')), 'false');
+  await pCur.click('[data-testid="crumb-back"]');
   await pCur.click('[data-testid="nav-timeline"]');
   await pCur.click('[data-testid="parity-btn"]');
   assert(await pCur.$eval('#parity-wrap', x => x.classList.contains('show')));
@@ -1303,12 +1368,13 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="sticky-select-bottom"]');
   assert(await pCur.$eval('#sel-count2', x => parseInt(x.innerText.replace(/\D/g, ''), 10) >= 3));
   await pCur.click('#sumbar .btn.ghost');
-  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·3');
+  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·5');
   assert.equal(await pCur.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await pCur.click('[data-testid="nt-btn"]');
   assert(await pCur.$('[data-testid="nt-item-multi-device-failover"]'));
   await pCur.click('[data-testid="nt-btn"]');
   await pCur.click('[data-testid="nav-setting"]');
+  await pCur.click('[data-testid="set-advanced"]');
   assert.equal(await pCur.$eval('#sv-transcribe-cycle', x => x.innerText.trim()), '每 15 分钟');
   await pCur.click('[data-testid="set-transcribe-cycle"]');
   await pCur.click('[data-testid="cycle-opt-30"]');
@@ -1374,6 +1440,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await pCur.$eval('[data-testid="dev-reclean-status"]', x => x.innerText.includes('1 小时')));
   await pCur.click('[data-testid="crumb-back"]');
   assert.equal(await pCur.$eval('#sv-developer', x => x.innerText.trim()), '每 1 小时 · 叠 5段');
+  await pCur.click('[data-testid="crumb-back"]');
   await pCur.$eval('[data-testid="set-auth-entry"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="set-auth-entry"]');
   await pCur.click('[data-testid="auth-open-login-page"]');
@@ -1422,6 +1489,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await pCur.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   // 当前版验证：Setting → Apple Watch 硬件联动（默认关闭保持3设备，开启后加入四硬件扫描与能力裁剪）
   await pCur.click('[data-testid="crumb-back"]');
+  await pCur.click('[data-testid="set-advanced"]');
   assert.equal(await pCur.$eval('#sv-watch', x => x.innerText.trim()), '未开启');
   await pCur.$eval('[data-testid="set-apple-watch"]', x => x.scrollIntoView({ block: 'center' }));
   assert.equal(await pCur.$('[data-testid="nc-watch-entry"]'), null);
@@ -1431,7 +1499,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await pCur.$('[data-testid="watch-complication-guide"]'));
   assert.equal(await pCur.$('[data-testid="watch-remote-card"]'), null);
   assert.equal(await pCur.$('[data-testid="watch-slices-card"]'), null);
-  assert.equal(await pCur.$$eval('#p-setsub .nc-badge', x => x.length), 0);
+  assert.equal(await pCur.$$eval('#p-setsub .nc-badge:not(#advanced-settings *)', x => x.length), 0);
   const watchBtnGeom = await pCur.evaluate(() => {
     const b1 = document.querySelector('[data-testid="watch-connect-btn"]').getBoundingClientRect();
     const b2 = document.querySelector('[data-testid="watch-flush-btn"]').getBoundingClientRect();
@@ -1657,7 +1725,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="set-health-location"]');
   assert(await pCur.$('[data-testid="health-sync-switch"]'));
   assert.equal(await pCur.$$eval('[data-testid^="health-item-"]', x => x.length), 6);
-  assert.equal(await pCur.$$eval('#p-setsub .nc-badge', x => x.length), 0);
+  assert.equal(await pCur.$$eval('#p-setsub .nc-badge:not(#advanced-settings *)', x => x.length), 0);
   assert.equal(await pCur.$('[data-testid="health-to-territory"]'), null);
   assert.equal(await pCur.$('[data-testid="health-to-bio-detail"]'), null);
   await pCur.click('[data-testid="health-sync-switch"]');
@@ -1761,9 +1829,11 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await pCur.$eval('[data-testid="turn-who-e1-1"]', x => x.innerText.includes('说话人 1')));
   await pCur.click('[data-testid="crumb-back"]');
   await pCur.click('[data-testid="nav-setting"]');
+  await pCur.click('[data-testid="set-advanced"]');
   await pCur.$eval('[data-testid="set-voiceprint"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="set-voiceprint"]');
   assert(await pCur.$eval('[data-testid="vp-library-section"]', x => x.innerText.includes('老陈')), '解绑单段后声纹库仍保留人物档案');
+  await pCur.click('[data-testid="crumb-back"]');
   await pCur.click('[data-testid="crumb-back"]');
   // 当前版：会员与订阅、月度 3,600 分钟本地转写额度与满额柔和队列提示条
   await pCur.$eval('[data-testid="set-membership"]', x => x.scrollIntoView({ block: 'center' }));
@@ -1796,6 +1866,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="mem-sim-normal"]');
   await pCur.click('[data-testid="crumb-back"]');
   // 当前版：硬件照片视频默认存相册开关 + iCloud 同步（默认关，可选音频/音频+文本/仅文本）
+  await pCur.click('[data-testid="set-advanced"]');
   assert.equal(await pCur.$eval('[data-testid="sw-hw-album-save"]', x => x.getAttribute('aria-checked')), 'true');
   assert.equal(await pCur.$eval('[data-testid="sv-icloud-sync"]', x => x.innerText.trim()), '已关闭');
   await pCur.$eval('[data-testid="set-hw-album-save"]', x => x.scrollIntoView({ block: 'center' }));
@@ -1885,6 +1956,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert.equal(await pCur.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, '销售助手全宽模式在 390px 下不能横向溢出');
   // 验证 Setting → 专业应用管理二级页与顶部状态同步
   await pCur.click('[data-testid="nav-setting"]');
+  await pCur.click('[data-testid="set-advanced"]');
   assert(await pCur.$eval('#sv-proapps', x => x.innerText.includes('已启用 3 个包')));
   await pCur.$eval('[data-testid="set-pro-apps"]', x => x.scrollIntoView({ block: 'center' }));
   await pCur.click('[data-testid="set-pro-apps"]');
@@ -1898,6 +1970,6 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
 
   assert.equal(errors.length, 0, errors.join(','));
   assert.equal(net.length, 0, net.join(','));
-  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'pro-agent-apps', 'no-overflow'] }, null, 2));
+  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['simple-settings', 'original-only', 'demand-recording', 'fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'pro-agent-apps', 'no-overflow'] }, null, 2));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1) });

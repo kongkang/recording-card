@@ -225,6 +225,9 @@ void main() {
     // 2) 去设置页开启「显示无意义碎碎念」开关
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     final swFinder = find.byKey(const Key('sw-show-trivial'));
     await tester.scrollUntilVisible(
       swFinder,
@@ -237,6 +240,8 @@ void main() {
     expect(agentConfig.showTrivialClusters, isTrue);
     expect(store.showTrivialClusters, isTrue);
 
+    await tester.tap(find.byKey(const Key('crumb-back')));
+    await tester.pumpAndSettle();
     // 回到时间轴，看到「无意义碎碎念 · 2 段」并完成单条删除 + 全部删除
     await tester.tap(find.byKey(const Key('nav-timeline')));
     await tester.pumpAndSettle();

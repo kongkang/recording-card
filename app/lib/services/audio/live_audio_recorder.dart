@@ -183,11 +183,9 @@ class LiveSession {
     }
     final cardStartMs = cardStartSec * 1000;
     final cardEndMs = cardEndSec * 1000;
-    if (deviceSessionId != null &&
-        deviceSessionId!.isNotEmpty &&
-        cardFile.session != null &&
-        cardFile.session!.isNotEmpty &&
-        cardFile.session != deviceSessionId) {
+    final deviceKey = CardFile.sessionKey(deviceSessionId);
+    final fileKey = CardFile.sessionKey(cardFile.session);
+    if (deviceKey.isNotEmpty && fileKey.isNotEmpty && fileKey != deviceKey) {
       return false;
     }
     return cardStartMs >= startedAtMs - toleranceMs &&

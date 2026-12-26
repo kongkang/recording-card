@@ -25,6 +25,7 @@ import '../widgets/recording_status_block.dart';
 import '../widgets/selection_marker.dart';
 import '../widgets/store_scope.dart';
 import 'styles/styled_timeline_views.dart';
+import 'timeline_empty.dart';
 
 enum _StickyRangeEdge { none, top, bottom }
 
@@ -1799,12 +1800,14 @@ class _EventNoteBadge extends StatelessWidget {
 String _emptyText(AppStore store, {bool deviceReady = true}) {
   final files = store.recordingFiles;
   if (files.isEmpty) {
-    return deviceReady
-        ? '还没有录音\n下拉可从录音卡取回'
-        : '还没有录音\n连上录音卡后下拉取回';
+    final hint = hiddenRecordingHint(store);
+    if (hint != null) return hint;
+    return deviceReady ? '还没有录音\n下拉可从录音卡取回' : '还没有录音\n连上录音卡后下拉取回';
   }
   final pending = files.where((f) => f.stage != RecordingStage.ready).toList();
-  if (pending.isEmpty) return '录音里没有识别到语音';
+  if (pending.isEmpty) {
+    return hiddenRecordingHint(store) ?? '录音里没有识别到语音';
+  }
   // 只剩失败项：如实说失败，并带上第一条可读原因
   if (pending.every((f) => f.stage == RecordingStage.failed)) {
     // 没连卡时，这些只是等人来核对的历史残留，不该一打开就红着脸报错；

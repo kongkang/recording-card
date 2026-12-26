@@ -276,9 +276,7 @@ void main() {
     );
   });
 
-  testWidgets('3. SettingPage 顶部展示「内容反馈」入口且在「账号与云端鉴权」之上', (
-    tester,
-  ) async {
+  testWidgets('3. 高级设置顶部展示「内容反馈」入口', (tester) async {
     var tapped = false;
     await tester.pumpWidget(
       MaterialApp(
@@ -295,14 +293,12 @@ void main() {
     await tester.pump();
 
     final fbEntry = find.byKey(const Key('set-feedback-entry'));
-    final authEntry = find.byKey(const Key('set-auth-entry'));
+    expect(fbEntry, findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     expect(fbEntry, findsOneWidget);
-    expect(authEntry, findsOneWidget);
     expect(find.text('内容反馈'), findsOneWidget);
-    expect(
-      tester.getTopLeft(fbEntry).dy,
-      lessThan(tester.getTopLeft(authEntry).dy),
-    );
 
     await tester.tap(fbEntry);
     await tester.pump();

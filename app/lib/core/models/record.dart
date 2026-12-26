@@ -55,7 +55,9 @@ class EventPhoto {
     id: '${j['id'] ?? ''}',
     time: '${j['t'] ?? ''}',
     path: '${j['p'] ?? ''}',
-    capturedAtMs: (j['ms'] as num?)?.toInt(),
+    capturedAtMs: j['ms'] is num
+        ? (j['ms'] as num).toInt()
+        : int.tryParse('${j['ms']}'),
     source: '${j['src'] ?? 'system_album'}',
     excluded: j['ex'] == true,
     dismissed: j['dm'] == true,

@@ -171,6 +171,7 @@ void main() {
         theme: testTheme(),
         home: Scaffold(
           body: SettingPage(
+            advanced: true,
             settings: SettingsStore(store: InMemoryStore()),
             agentConfig: agent,
           ),

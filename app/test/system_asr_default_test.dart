@@ -247,6 +247,7 @@ void main() {
         await tester.pumpWidget(
           wrap(
             SettingPage(
+              advanced: true,
               settings: settings,
               modelManager: ctrl,
               agentConfig: agentConfig,

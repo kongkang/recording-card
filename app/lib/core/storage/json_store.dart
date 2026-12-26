@@ -43,12 +43,19 @@ class JsonStore {
   String keyFor(String name) => '${_namespace}_${name}_v$schemaVersion';
 
   /// 读 JSON 对象。key 不存在 / JSON 损坏 / 顶层不是对象 → 返回 null。
-  Future<Map<String, dynamic>?> read(String name) async {
+  /// 对无法再生成的历史快照，用 [invalidBackup] 指定本地隔离键。
+  Future<Map<String, dynamic>?> read(
+    String name, {
+    String? invalidBackup,
+  }) async {
     final raw = await _store.getString(keyFor(name));
     if (raw == null) return null;
     final decoded = _decode(raw, name);
     if (decoded == null) {
-      // 损坏数据自我修复：删掉坏值，下次读就是干净的空。
+      // 写入中断的历史可能仍有可恢复内容。保留原始字节，避免下次导航覆盖。
+      if (invalidBackup != null) {
+        await _store.setString(keyFor(invalidBackup), raw);
+      }
       await _store.remove(keyFor(name));
       return null;
     }

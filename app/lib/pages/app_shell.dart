@@ -55,6 +55,7 @@ import '../widgets/store_scope.dart';
 import 'detail_page.dart';
 import 'feedback_sheet.dart';
 import 'setting_page.dart';
+import 'demand_page.dart';
 import 'settings/setting_sub_page.dart';
 import 'status_sheet.dart';
 import 'styles/styled_chrome.dart';
@@ -255,6 +256,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final DeviceStore _device = widget.device ?? DeviceStore();
   late final RecordingStatusController _recording =
       widget.recordingStatus ?? RecordingStatusController();
+  late final SettingsStore _fallbackSettings = SettingsStore(
+    store: InMemoryStore(),
+  );
+  SettingsStore get _settings => widget.settings ?? _fallbackSettings;
+
   late final AgentConfigStore _agentConfig =
       widget.agentConfig ?? AgentConfigStore(store: InMemoryStore());
   late final AgentChatController _agentChat =
@@ -380,9 +386,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     _liveAudio.onAudioSamples = (pcm) {
       _device.onRealtimePcmSamplesForSilenceCheck(pcm);
+      _recording.levels.addPcm(pcm);
       _voiceKeyboard?.ingestLivePcmFrame(pcm);
     };
     _device.onPhonePcmSamples = (pcm) {
+      _recording.levels.addPcm(pcm);
       _voiceKeyboard?.ingestLivePcmFrame(pcm);
     };
     _device.addListener(_onDeviceChangedForKeyboard);
@@ -492,15 +500,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(widget.store.syncHardwareCameraPhotos(_device.gateway));
       }
     };
-    _liveSliceSub = _liveAudio.slices.listen((slice) {
-      unawaited(widget.store.ingestLiveSlice(slice));
-    });
-    _phoneSliceSub = _device.phoneAudioSlices.listen((slice) {
-      unawaited(widget.store.ingestLiveSlice(slice));
-    });
-    _watchSliceSub = _device.watchAudioSlices.listen((slice) {
-      unawaited(widget.store.ingestLiveSlice(slice));
-    });
+    void saveSlice(LiveAudioSlice slice) {
+      // 入库失败已由 AppStore 记录并通知界面，避免流监听再抛未处理异常。
+      widget.store.ingestLiveSlice(slice).ignore();
+    }
+
+    _liveSliceSub = _liveAudio.slices.listen(saveSlice);
+    _phoneSliceSub = _device.phoneAudioSlices.listen(saveSlice);
+    _watchSliceSub = _device.watchAudioSlices.listen(saveSlice);
     if (_ownsLiveAudio) {
       _device.setRecordingSliceDuration(_agentConfig.recordingSliceDuration);
     }
@@ -1185,6 +1192,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (widget.agentChat == null) _agentChat.dispose();
     if (_ownsMediaBackup) _mediaBackup.dispose();
     if (widget.agentConfig == null) _agentConfig.dispose();
+    if (widget.settings == null) _fallbackSettings.dispose();
     _primaryScrollProxy.dispose();
     _shakeDetector.dispose();
     super.dispose();
@@ -1197,7 +1205,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: StoreScope(
         store: widget.store,
         child: ListenableBuilder(
-          listenable: widget.store,
+          listenable: Listenable.merge([widget.store, _settings]),
           builder: (context, _) => LayoutBuilder(
             builder: (context, constraints) {
               final wide = constraints.maxWidth >= RCDims.wideBreakpoint;
@@ -1226,7 +1234,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             recordingStatus: _recording,
                             modelManager: widget.modelManager,
                             modelGateway: widget.modelGateway,
-                            settings: widget.settings,
+                            settings: _settings,
                             agentConfig: _agentConfig,
                             authService: widget.authService,
                             photoLibrary: _photoLib,
@@ -1254,7 +1262,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             recordingStatus: _recording,
                             modelManager: widget.modelManager,
                             modelGateway: widget.modelGateway,
-                            settings: widget.settings,
+                            settings: _settings,
                             agentConfig: _agentConfig,
                             authService: widget.authService,
                             photoLibrary: _photoLib,
@@ -1807,7 +1815,9 @@ class _Header extends StatelessWidget {
 }
 
 class _BottomNav extends StatelessWidget {
+  final bool demand;
   const _BottomNav({
+    required this.demand,
     required this.height,
     this.bottomInset = 0,
     required this.onOpenOs1,
@@ -1947,7 +1957,12 @@ class _BottomNav extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: Row(
         children: [
-          item('Timeline', RootTab.timeline, 'nav-timeline', Icons.schedule),
+          item(
+            demand ? '录音' : 'Timeline',
+            RootTab.timeline,
+            'nav-timeline',
+            demand ? Icons.mic_none : Icons.schedule,
+          ),
           sunriseItem(),
           item(
             'Setting',
@@ -1965,6 +1980,7 @@ class _BottomNav extends StatelessWidget {
 Widget _wideSubPage(
   AppStore store,
   RouteEntry top, {
+  SettingsStore? settings,
   RouteEntry? prev,
   required bool showPaneBack,
   required AgentConfigStore agentConfig,
@@ -2017,6 +2033,7 @@ Widget _wideSubPage(
   }
   return DetailPage(
     eventId: top.id,
+    initialRaw: settings?.originalOnly ?? false,
     showPaneBack: showPaneBack && top.type == 'detail',
     backLabel: '返回${AppStore.pageLabels[prev?.type] ?? ''}',
   );
@@ -2068,6 +2085,26 @@ class _NarrowLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    SettingPage settingsPage(bool advanced) => SettingPage(
+      advanced: advanced,
+      device: device,
+      modelManager: modelManager,
+      modelGateway: modelGateway,
+      settings: settings,
+      agentConfig: agentConfig,
+      authService: authService,
+      photoLibrary: photoLibrary,
+      mediaBackup: mediaBackup,
+      healthSignals: healthSignals,
+      getNoteStore: getNoteStore,
+      externalDataHub: externalDataHub,
+      uiStyle: uiStyle,
+      membership: membership,
+      supportsDynamicIsland: supportsDynamicIsland,
+      crashStore: crashStore,
+      onClearAllLocalData: onClearAllLocalData,
+      onOpenFeedback: onOpenFeedback,
+    );
     final store = StoreScope.of(context);
     final s = context.rcStyle;
     final floatingDock = isFloatingDockStyle(s.styleId);
@@ -2086,30 +2123,20 @@ class _NarrowLayout extends StatelessWidget {
             child: Offstage(
               offstage: store.subStack.isNotEmpty,
               child: switch (store.rootTab) {
-                RootTab.timeline => TimelinePage(
-                  recordingStatus: recordingStatus,
-                  device: device,
-                  modelGateway: modelGateway,
-                ),
-                RootTab.setting => SettingPage(
-                  device: device,
-                  modelManager: modelManager,
-                  modelGateway: modelGateway,
-                  settings: settings,
-                  agentConfig: agentConfig,
-                  authService: authService,
-                  photoLibrary: photoLibrary,
-                  mediaBackup: mediaBackup,
-                  healthSignals: healthSignals,
-                  getNoteStore: getNoteStore,
-                  externalDataHub: externalDataHub,
-                  uiStyle: uiStyle,
-                  membership: membership,
-                  supportsDynamicIsland: supportsDynamicIsland,
-                  crashStore: crashStore,
-                  onClearAllLocalData: onClearAllLocalData,
-                  onOpenFeedback: onOpenFeedback,
-                ),
+                RootTab.timeline =>
+                  settings?.onDemand == true
+                      ? DemandPage(
+                          device: device,
+                          settings: settings!,
+                          agentConfig: agentConfig,
+                          levels: recordingStatus.levels,
+                        )
+                      : TimelinePage(
+                          recordingStatus: recordingStatus,
+                          device: device,
+                          modelGateway: modelGateway,
+                        ),
+                RootTab.setting => settingsPage(false),
               },
             ),
           ),
@@ -2122,22 +2149,27 @@ class _NarrowLayout extends StatelessWidget {
               active: e == store.subStack.last,
               child: Offstage(
                 offstage: e != store.subStack.last,
-                child: _subPage(
-                  store,
-                  e,
-                  agentConfig,
-                  device,
-                  modelManager,
-                  modelGateway,
-                  authService,
-                  healthSignals,
-                  mediaBackup,
-                  getNoteStore,
-                  externalDataHub,
-                  uiStyle,
-                  membership,
-                  onClearAllLocalData,
-                ),
+                child: e == const RouteEntry('setsub', 'advanced')
+                    ? settingsPage(true)
+                    : e.type == 'take'
+                    ? TakeDetailPage(id: e.id)
+                    : _subPage(
+                        store,
+                        settings,
+                        e,
+                        agentConfig,
+                        device,
+                        modelManager,
+                        modelGateway,
+                        authService,
+                        healthSignals,
+                        mediaBackup,
+                        getNoteStore,
+                        externalDataHub,
+                        uiStyle,
+                        membership,
+                        onClearAllLocalData,
+                      ),
               ),
             ),
           ),
@@ -2186,6 +2218,7 @@ class _NarrowLayout extends StatelessWidget {
         // 子页隐藏底栏，经顶栏面包屑或边缘滑动返回；内容底部让出 home indicator
         if (!floatingDock && !sub)
           _BottomNav(
+            demand: settings?.onDemand ?? false,
             height: 56 + insets.bottom,
             bottomInset: insets.bottom,
             onOpenOs1: onOpenOs1,
@@ -2199,6 +2232,7 @@ class _NarrowLayout extends StatelessWidget {
   /// 栈内条目对应的页面（Navigator 页面渲染用；宽屏右栏走 _wideSubPage）
   static Widget _subPage(
     AppStore store,
+    SettingsStore? settings,
     RouteEntry e,
     AgentConfigStore agentConfig,
     DeviceStore device,
@@ -2243,7 +2277,12 @@ class _NarrowLayout extends StatelessWidget {
         showPaneBack: false,
       );
     }
-    return DetailPage(eventId: e.id, showPaneBack: false, backLabel: '');
+    return DetailPage(
+      initialRaw: settings?.originalOnly ?? false,
+      eventId: e.id,
+      showPaneBack: false,
+      backLabel: '',
+    );
   }
 }
 
@@ -2294,6 +2333,26 @@ class _WideLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
+    SettingPage settingsPage(bool advanced) => SettingPage(
+      advanced: advanced,
+      device: device,
+      modelManager: modelManager,
+      modelGateway: modelGateway,
+      settings: settings,
+      agentConfig: agentConfig,
+      authService: authService,
+      photoLibrary: photoLibrary,
+      mediaBackup: mediaBackup,
+      healthSignals: healthSignals,
+      getNoteStore: getNoteStore,
+      externalDataHub: externalDataHub,
+      uiStyle: uiStyle,
+      membership: membership,
+      supportsDynamicIsland: supportsDynamicIsland,
+      crashStore: crashStore,
+      onClearAllLocalData: onClearAllLocalData,
+      onOpenFeedback: onOpenFeedback,
+    );
     final store = StoreScope.of(context);
     final sub = store.subStack.isNotEmpty;
     // iPad / Android 15+ edge-to-edge 安全区：顶部状态栏并入顶栏，底部手势条并入底栏
@@ -2316,31 +2375,21 @@ class _WideLayout extends StatelessWidget {
                   proxy: primaryScrollProxy,
                   active: !sub,
                   child: switch (store.rootTab) {
-                    RootTab.timeline => TimelinePage(
-                      asLeftPane: true,
-                      recordingStatus: recordingStatus,
-                      device: device,
-                      modelGateway: modelGateway,
-                    ),
-                    RootTab.setting => SettingPage(
-                      device: device,
-                      modelManager: modelManager,
-                      modelGateway: modelGateway,
-                      settings: settings,
-                      agentConfig: agentConfig,
-                      authService: authService,
-                      photoLibrary: photoLibrary,
-                      mediaBackup: mediaBackup,
-                      healthSignals: healthSignals,
-                      getNoteStore: getNoteStore,
-                      externalDataHub: externalDataHub,
-                      uiStyle: uiStyle,
-                      membership: membership,
-                      supportsDynamicIsland: supportsDynamicIsland,
-                      crashStore: crashStore,
-                      onClearAllLocalData: onClearAllLocalData,
-                      onOpenFeedback: onOpenFeedback,
-                    ),
+                    RootTab.timeline =>
+                      settings?.onDemand == true
+                          ? DemandPage(
+                              device: device,
+                              settings: settings!,
+                              agentConfig: agentConfig,
+                              levels: recordingStatus.levels,
+                            )
+                          : TimelinePage(
+                              asLeftPane: true,
+                              recordingStatus: recordingStatus,
+                              device: device,
+                              modelGateway: modelGateway,
+                            ),
+                    RootTab.setting => settingsPage(false),
                   },
                 ),
               ),
@@ -2361,24 +2410,34 @@ class _WideLayout extends StatelessWidget {
                                 offstage: i != store.subStack.length - 1,
                                 child: Material(
                                   color: c.bg,
-                                  child: _wideSubPage(
-                                    store,
-                                    store.subStack[i],
-                                    prev: i > 0 ? store.subStack[i - 1] : null,
-                                    showPaneBack: i > 0,
-                                    agentConfig: agentConfig,
-                                    device: device,
-                                    modelManager: modelManager,
-                                    modelGateway: modelGateway,
-                                    authService: authService,
-                                    healthSignals: healthSignals,
-                                    mediaBackup: mediaBackup,
-                                    getNoteStore: getNoteStore,
-                                    externalDataHub: externalDataHub,
-                                    uiStyle: uiStyle,
-                                    membership: membership,
-                                    onClearAllLocalData: onClearAllLocalData,
-                                  ),
+                                  child:
+                                      store.subStack[i] ==
+                                          const RouteEntry('setsub', 'advanced')
+                                      ? settingsPage(true)
+                                      : store.subStack[i].type == 'take'
+                                      ? TakeDetailPage(id: store.subStack[i].id)
+                                      : _wideSubPage(
+                                          store,
+                                          store.subStack[i],
+                                          settings: settings,
+                                          prev: i > 0
+                                              ? store.subStack[i - 1]
+                                              : null,
+                                          showPaneBack: i > 0,
+                                          agentConfig: agentConfig,
+                                          device: device,
+                                          modelManager: modelManager,
+                                          modelGateway: modelGateway,
+                                          authService: authService,
+                                          healthSignals: healthSignals,
+                                          mediaBackup: mediaBackup,
+                                          getNoteStore: getNoteStore,
+                                          externalDataHub: externalDataHub,
+                                          uiStyle: uiStyle,
+                                          membership: membership,
+                                          onClearAllLocalData:
+                                              onClearAllLocalData,
+                                        ),
                                 ),
                               ),
                             ),
@@ -2390,6 +2449,7 @@ class _WideLayout extends StatelessWidget {
           ),
         ),
         _BottomNav(
+          demand: settings?.onDemand ?? false,
           height: RCDims.wideChrome + insets.bottom,
           bottomInset: insets.bottom,
           onOpenOs1: onOpenOs1,

@@ -757,6 +757,17 @@ class CardDisconnectReport {
 
 /// 设备上的录音文件（支持录音卡 V2 `.APM` 与点一机 V1 `.amr`）。
 class CardFile {
+  static final _hexSession = RegExp(r'^[0-9A-Fa-f]{8}$');
+
+  static bool isHexSession(String? value) =>
+      value != null && _hexSession.hasMatch(value.trim());
+
+  /// 固件的八位十六进制会话号不区分大小写，其他来源的 ID 原样比较。
+  static String sessionKey(String? value) {
+    final id = value?.trim() ?? '';
+    return isHexSession(id) ? id.toUpperCase() : id;
+  }
+
   const CardFile({
     required this.name,
     required this.size,

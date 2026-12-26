@@ -5,6 +5,7 @@
 /// 避免中长轮因为字段名不一致而把摘要丢掉。
 library;
 
+import '../../core/models/recording.dart';
 import '../transcribe/utterance_builder.dart';
 import 'audio_source_classifier.dart';
 
@@ -26,6 +27,29 @@ class SectionCopy {
   final List<String> conclusions;
   final String audioSource;
   final String audioSourceReason;
+
+  // 旧记录有时只保留了段落正文，没有逐句时间戳。只有能确定是系统占位的
+  // 文字才能当作空白处理，不能因为正文中提到了「未识别到语音」就丢弃整段。
+  static final _placeholder = RegExp(
+    r'^(?:实时切片\s*#\d+(?:（未识别到人声）)?|未识别到语音|暂无原始转写|尚无摘要|'
+    r'(?:本段未检测到有效人声，原始录音已保存在本机|这段时间没有识别到人声，原始录音仍保留在本机)'
+    r'(?:，可在详情「原始数据」回听)?。?)$',
+  );
+
+  static String storedText(SegmentRecord segment) =>
+      [
+        segment.longText,
+        segment.brief,
+        segment.summary,
+        ...segment.conclusions,
+      ].firstWhere(
+        (text) =>
+            isMeaningfulSpeechText(text) && !_placeholder.hasMatch(text.trim()),
+        orElse: () => '',
+      );
+
+  static bool hasStoredText(SegmentRecord segment) =>
+      storedText(segment).isNotEmpty;
 
   /// 清洗并裁剪结论/要点列表：去除空串、纯口水/噪音、小于 4 字的无信息条目，大小写去重并最多保留 3 条。
   static List<String> sanitizeConclusions(Iterable<Object?> raw) {

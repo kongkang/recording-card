@@ -478,10 +478,13 @@ void main() {
     await pumpShell(tester);
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('setting-list')), findsOneWidget);
-    // 4 个已接线的核心开关锚点（移除未接线的「持续录音 / 标记重要对话」）
-    for (var i = 0; i < 4; i++) {
+    expect(find.byKey(const Key('advanced-settings')), findsOneWidget);
+    // 自动润色已移至简版设置，旧索引 1 不重复展示。
+    for (final i in [0, 2, 3]) {
       expect(find.byKey(Key('sw-$i')), findsOneWidget, reason: 'sw-$i');
     }
     expect(find.byKey(const Key('sw-4')), findsNothing);
@@ -509,7 +512,7 @@ void main() {
 
     // 关于区块与隐私政策入口
     await tester.drag(
-      find.byKey(const Key('setting-list')),
+      find.byKey(const Key('advanced-settings')),
       const Offset(0, -400),
     );
     await tester.pump();

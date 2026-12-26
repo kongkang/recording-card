@@ -415,7 +415,7 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
 
-    expect(find.text('账号与云端鉴权'), findsOneWidget);
+    expect(find.text('账号与偏好'), findsOneWidget);
     expect(find.byKey(const Key('set-auth-entry')), findsOneWidget);
     expect(
       tester.widget<Text>(find.byKey(const Key('sv-auth'))).data,
@@ -518,7 +518,11 @@ void main() {
       MaterialApp(
         theme: testTheme(),
         home: Scaffold(
-          body: SettingPage(settings: settings, agentConfig: config),
+          body: SettingPage(
+            advanced: true,
+            settings: settings,
+            agentConfig: config,
+          ),
         ),
       ),
     );
@@ -576,6 +580,7 @@ void main() {
         theme: testTheme(),
         home: Scaffold(
           body: SettingPage(
+            advanced: true,
             settings: settings,
             agentConfig: agentConfig,
             photoLibrary: photoLib,
@@ -622,6 +627,7 @@ void main() {
         theme: testTheme(),
         home: Scaffold(
           body: SettingPage(
+            advanced: true,
             settings: settings,
             agentConfig: agentConfig,
             supportsDynamicIsland: true,

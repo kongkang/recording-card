@@ -627,6 +627,7 @@ void main() {
                   return SettingSubPage(subId: top!.id, agentConfig: cfg);
                 }
                 return SettingPage(
+                  advanced: true,
                   settings: SettingsStore(store: InMemoryStore()),
                   agentConfig: cfg,
                 );

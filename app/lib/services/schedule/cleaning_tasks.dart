@@ -63,6 +63,9 @@ void registerCleaningHandlers({
   required AgentConfigStore agentConfig,
 }) {
   scheduler.registerHandler(CleaningTaskIds.rollingHandler, (invocation) async {
+    if (!pipeline.autoSummary) {
+      return const TaskHandlerResult(success: true, skipped: true);
+    }
     final before = meter.snapshot();
     final outcome = await store.evaluateTopicSegmentationAndRefresh(
       sessionJustEnded: invocation.reason == 'session-ended',
@@ -86,6 +89,9 @@ void registerCleaningHandlers({
   scheduler.registerHandler(CleaningTaskIds.organizeHandler, (
     invocation,
   ) async {
+    if (!pipeline.combinedCleaning) {
+      return const TaskHandlerResult(success: true, skipped: true);
+    }
     final stage = '${invocation.task.config['stage'] ?? invocation.task.id}';
     final prompt = '${invocation.task.config['prompt'] ?? ''}';
     final upstream = OrganizedPayload.parse(

@@ -426,6 +426,9 @@ class RecordingFile {
     this.sourceLane,
     this.sourceDeviceLabel,
     this.explicitSessionEnd = false,
+    this.captureId,
+    this.allowPolish = true,
+    this.allowSummary = true,
   });
 
   /// 设备上的文件名（如 `059F19DF.APM`），去重键。
@@ -441,6 +444,9 @@ class RecordingFile {
   bool get isExternalImported =>
       deviceName.startsWith(getNoteDevicePrefix) ||
       deviceName.startsWith(externalDevicePrefix);
+
+  /// 实时录音的本地采集 ID，独立于可能延迟上报的设备会话号。
+  final String? captureId;
 
   /// 设备会话号（8 位十六进制）；旧固件为空。
   String session;
@@ -479,6 +485,10 @@ class RecordingFile {
 
   /// 是否由用户明确停录结束（用于区分主动起停会话与蓝牙意外/保活断连产生的切分）。
   bool explicitSessionEnd;
+
+  /// 入库时的自动处理上限。日后打开开关也不追溯处理已选择原文的录音。
+  bool allowPolish;
+  bool allowSummary;
 
   RecordingSourceLane get resolvedSourceLane {
     final parsed = RecordingSourceLane.tryParse(sourceLane);
@@ -526,6 +536,9 @@ class RecordingFile {
     if (sourceDeviceLabel != null && sourceDeviceLabel!.isNotEmpty)
       'devLbl': sourceDeviceLabel,
     if (explicitSessionEnd) 'ese': true,
+    if (captureId != null) 'capture': captureId,
+    if (!allowPolish) 'noPolish': true,
+    if (!allowSummary) 'noSummary': true,
   };
 
   factory RecordingFile.fromJson(Map<String, dynamic> j) => RecordingFile(
@@ -564,5 +577,8 @@ class RecordingFile {
     sourceLane: j['lane'] as String?,
     sourceDeviceLabel: j['devLbl'] as String?,
     explicitSessionEnd: j['ese'] == true,
+    captureId: j['capture'] as String?,
+    allowPolish: j['noPolish'] != true,
+    allowSummary: j['noSummary'] != true,
   );
 }

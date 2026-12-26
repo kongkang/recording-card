@@ -186,6 +186,20 @@ void main() {
       ),
       isTrue,
     );
+    // 同一会话的列表和实时流有时使用不同的十六进制字母大小写。
+    expect(
+      cleanSession.coversCardFile(
+        const CardFile(
+          name: '3600E239.APM',
+          size: 80000,
+          session: '1abe9622',
+          startAtSec: 1794387753,
+          createdAtSec: 1794387870,
+        ),
+      ),
+      isTrue,
+    );
+    expect(CardFile.sessionKey('Device-X'), isNot(CardFile.sessionKey('device-x')));
     // 蓝牙断开后离线录的另一段 → 未覆盖，必须同步下载
     expect(
       cleanSession.coversCardFile(

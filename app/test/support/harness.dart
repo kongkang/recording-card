@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:recording_card/core/store/agent_config_store.dart';
 import 'package:recording_card/core/store/app_store.dart';
 import 'package:recording_card/core/store/device_store.dart';
+import 'package:recording_card/core/store/settings_store.dart';
 import 'package:recording_card/core/theme/tokens.dart';
 import 'package:recording_card/data/seed.dart';
 import 'package:recording_card/pages/app_shell.dart';
@@ -43,6 +44,7 @@ Future<ShellHarness> pumpShell(
   AppStore? store,
   DeviceStore? device,
   AgentConfigStore? agentConfig,
+  SettingsStore? settings,
   SummaryModel? model,
   FakeRecordingSync? recordings,
   RecordingStatusController? recordingStatus,
@@ -72,6 +74,7 @@ Future<ShellHarness> pumpShell(
         store: s,
         device: d,
         agentConfig: agentConfig,
+        settings: settings,
         recordingStatus: recordingStatus,
         liveAudio: liveAudio,
       ),

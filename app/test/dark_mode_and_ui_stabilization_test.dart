@@ -1251,6 +1251,7 @@ void main() {
           theme: testTheme(),
           home: Scaffold(
             body: SettingPage(
+              advanced: true,
               agentConfig: agentConfig,
               crashStore: kv,
             ),

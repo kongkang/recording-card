@@ -253,6 +253,7 @@ class SegmentProjection {
     List<TopicRunSegmentation> activeRuns,
     Set<String> consumedKeys,
   ) {
+    if (!head.file.allowSummary || !head.file.allowPolish) return null;
     for (final run in activeRuns) {
       if (consumedKeys.contains(run.runKey)) continue;
       if (run.runKey == head.segment.id) return run;
@@ -268,6 +269,7 @@ class SegmentProjection {
 
   static bool _isProtectedSilent(SegmentView v) {
     if (v.turns.isNotEmpty || v.utterances.isNotEmpty) return false;
+    if (SectionCopy.hasStoredText(v.segment)) return true;
     final mark = (v.segment.mark ?? '').trim();
     return mark.isNotEmpty && !_gapMarkPattern.hasMatch(mark);
   }
@@ -319,8 +321,11 @@ class SegmentProjection {
           final sameDay =
               _dayOffset(head.segment.startAtMs) ==
               _dayOffset(next.segment.startAtMs);
-          final inRunWindow = sameDay &&
+          final inRunWindow =
+              sameDay &&
               !next.file.isExternalImported &&
+              next.file.allowSummary &&
+              next.file.allowPolish &&
               next.segment.startAtMs <= matchedRun.endAtMs;
           if (inRunWindow) {
             if (_isProtectedSilent(next)) {
@@ -480,6 +485,7 @@ class SegmentProjection {
     if (v.file.stage != RecordingStage.ready) return false;
     if (v.segment.status == SegmentStatus.live) return false;
     if (v.turns.isNotEmpty || v.utterances.isNotEmpty) return false;
+    if (SectionCopy.hasStoredText(v.segment)) return false;
     final mark = (v.segment.mark ?? '').trim();
     if (mark.isNotEmpty && !_gapMarkPattern.hasMatch(mark)) {
       return false;
@@ -550,6 +556,10 @@ class SegmentProjection {
 
   static bool _canMergeConsecutiveSpeech(SegmentView prev, SegmentView next) {
     if (!_isMergeableSpeech(next)) return false;
+    if (prev.file.allowPolish != next.file.allowPolish ||
+        prev.file.allowSummary != next.file.allowSummary) {
+      return false;
+    }
     if (_isExplicitSessionBoundary(prev, next)) return false;
     final prevStart = prev.segment.startAtMs;
     final nextStart = next.segment.startAtMs;
@@ -585,15 +595,18 @@ class SegmentProjection {
     final anchor = group.first;
     final startAtMs = anchor.segment.startAtMs;
     final endAtMs = _endMsOf(group.last);
-    final rollingRun =
-        overrideRollingRun ??
-        topicState?.displayRunForAnchor(anchor.segment.id);
+    final rollingRun = anchor.file.allowPolish && anchor.file.allowSummary
+        ? overrideRollingRun ??
+              topicState?.displayRunForAnchor(anchor.segment.id)
+        : null;
     final runKey = FastTopicSegmentAgent.buildRunKey(
       anchor.segment.id,
       startAtMs,
       endAtMs,
     );
-    final topicRun = topicState?.runsByKey[runKey];
+    final topicRun = anchor.file.allowSummary
+        ? topicState?.runsByKey[runKey]
+        : null;
 
     final groupForkId = group
         .map((c) => forkGroupBySeg[c.segment.id])
@@ -1709,7 +1722,9 @@ class SegmentProjection {
         (isMeaninglessTitle(rawTitle) || _legacyRawTitlePattern.hasMatch(rawTitle));
     final fallbackSeedText = dialog.isNotEmpty
         ? dialog.map((t) => t.text).join(' ')
-        : raw.map((t) => t.text).join(' ');
+        : raw.isNotEmpty
+        ? raw.map((t) => t.text).join(' ')
+        : segment.longText.trim();
     final brief = isReadySilent
         ? '这段时间没有识别到人声，原始录音仍保留在本机。'
         : hasValidBrief

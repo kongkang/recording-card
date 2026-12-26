@@ -563,6 +563,7 @@ void main() {
     await tester.pumpWidget(
       _wrapWithTheme(
         SettingPage(
+          advanced: true,
           settings: settings,
           agentConfig: cfg,
           photoLibrary: photoLib,

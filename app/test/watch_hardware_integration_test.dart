@@ -199,13 +199,18 @@ void main() {
     // 进入 Setting → Apple Watch 联动
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-apple-watch')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     expect(find.text('未开启'), findsWidgets);
     await tester.tap(find.byKey(const Key('set-apple-watch')));
@@ -392,13 +397,18 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-apple-watch')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.tap(find.byKey(const Key('set-apple-watch')));
     await tester.pumpAndSettle();
@@ -454,13 +464,18 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-apple-watch')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.tap(find.byKey(const Key('set-apple-watch')));
     await tester.pumpAndSettle();

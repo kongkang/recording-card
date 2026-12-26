@@ -721,14 +721,19 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('set-ext-api')),
         220,
-        scrollable: find.descendant(
-          of: find.byKey(const Key('setting-list')),
-          matching: find.byType(Scrollable),
-        ).first,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('advanced-settings')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       expect(tester.widget<Text>(find.byKey(const Key('sv-extapi'))).data, '未配置');
 
@@ -788,6 +793,8 @@ void main() {
         '已导入 2 条',
       );
 
+      await tester.tap(find.byKey(const Key('crumb-back')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-timeline')));
       await tester.pumpAndSettle();
       expect(find.text('产品周会 Get 笔记'), findsOneWidget);
@@ -856,13 +863,18 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.byKey(const Key('set-ext-api')),
         220,
-        scrollable: find.descendant(
-          of: find.byKey(const Key('setting-list')),
-          matching: find.byType(Scrollable),
-        ).first,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('advanced-settings')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       await tester.tap(find.byKey(const Key('set-ext-api')));
       await tester.pumpAndSettle();

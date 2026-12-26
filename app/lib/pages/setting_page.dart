@@ -1,4 +1,4 @@
-/// Setting 页 —— 录音 / 转录与清洗 / 同步 三组开关 + 「关于录音卡」。
+/// 设置首页展示录音模式、转写与整理、账号偏好，详细配置收在高级设置。
 ///
 /// 设计真源：prototype/index.html `#p-setting`（组标题 12px 次要说色、分组卡片
 /// 12 圆角 + 1px 分隔、开关 50×30、关于段落 13px/1.7）。
@@ -23,6 +23,7 @@ import '../core/platform/app_info.dart';
 import '../core/platform/crash_guard.dart';
 import '../core/storage/storage.dart';
 import '../core/store/agent_config_store.dart';
+import '../core/store/app_store.dart';
 import '../core/store/device_store.dart';
 import '../core/store/membership_store.dart';
 import '../core/store/settings_store.dart';
@@ -54,6 +55,7 @@ class SettingPage extends StatefulWidget {
   /// `PrefsStore` 并 load —— 这样「无参构造」在测试（无平台通道）和真机上都能用。
   const SettingPage({
     super.key,
+    this.advanced = false,
     this.settings,
     this.device,
     this.modelManager,
@@ -73,6 +75,7 @@ class SettingPage extends StatefulWidget {
     this.onOpenFeedback,
   });
 
+  final bool advanced;
   final SettingsStore? settings;
 
   /// 设备与本机录音状态；供云端账号授权页在退出登录前检查并关闭录音。
@@ -374,7 +377,37 @@ class _SettingPageState extends State<SettingPage> {
   void _openSub(BuildContext context, String subId) {
     final appStore = StoreScope.maybeOf(context);
     if (appStore != null) {
-      appStore.openSettingSub(subId);
+      appStore.openSettingSub(subId, fresh: !widget.advanced);
+      return;
+    }
+    if (subId == 'advanced') {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(),
+            body: SettingPage(
+              advanced: true,
+              settings: _store,
+              agentConfig: _agent,
+              device: widget.device,
+              modelManager: widget.modelManager,
+              modelGateway: widget.modelGateway,
+              authService: widget.authService,
+              photoLibrary: widget.photoLibrary,
+              mediaBackup: widget.mediaBackup,
+              healthSignals: widget.healthSignals,
+              getNoteStore: _getNoteStore,
+              externalDataHub: _externalDataHub,
+              uiStyle: widget.uiStyle,
+              membership: widget.membership,
+              supportsDynamicIsland: widget.supportsDynamicIsland,
+              crashStore: widget.crashStore,
+              onClearAllLocalData: widget.onClearAllLocalData,
+              onOpenFeedback: widget.onOpenFeedback,
+            ),
+          ),
+        ),
+      );
       return;
     }
     Navigator.of(context).push(
@@ -550,7 +583,176 @@ class _SettingPageState extends State<SettingPage> {
   @override
   Widget build(BuildContext context) {
     final c = context.rc;
-    var index = 0; // 开关的全局序号：测试锚点 sw-0 … sw-5
+    return ColoredBox(
+      // 自己的底色：深色主题下即使外层容器仍是浅色也不会出现「深底浅框」
+      color: c.bg,
+      child: SingleChildScrollView(
+        key: Key(widget.advanced ? 'advanced-settings' : 'setting-list'),
+        padding: EdgeInsets.fromLTRB(
+          22,
+          8,
+          22,
+          styledListBottomPadding(
+            context.rcStyle.styleId,
+            bottomInset: MediaQuery.paddingOf(context).bottom,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              widget.advanced ? '高级设置' : '设置',
+              style: TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.bold,
+                color: c.label,
+              ),
+            ),
+            if (_store.hasUnsavedChanges)
+              Row(
+                key: const Key('preference-error'),
+                children: [
+                  const Expanded(child: Text('设置仅本次生效，未能保存到本机。')),
+                  TextButton(
+                    onPressed: _store.retrySaving,
+                    child: const Text('重试'),
+                  ),
+                ],
+              ),
+            if (widget.advanced)
+              ..._advancedSettings(context)
+            else
+              ..._basicSettings(context),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _basicSettings(BuildContext context) {
+    final c = context.rc;
+    final locked =
+        (widget.device?.hasActiveRecording ?? false) ||
+        (widget.device?.recordingBusy ?? false) ||
+        (widget.device?.phoneRecordingBusy ?? false) ||
+        (widget.device?.watchFailoverBusy ?? false) ||
+        (StoreScope.maybeOf(context)?.selMode ?? false);
+    final auth = widget.authService;
+    final authVal = auth == null
+        ? '未登录'
+        : (auth.isSignedIn
+              ? (auth.session?.account.isNotEmpty == true
+                    ? auth.session!.account
+                    : '已授权')
+              : '未登录');
+    final memStore = widget.membership ?? MembershipScope.maybeOf(context);
+    return [
+      const _GroupTitle(text: '录音模式'),
+      Row(
+        key: const Key('simple-settings'),
+        children: [
+          _mode(context, false, locked),
+          const SizedBox(width: 10),
+          _mode(context, true, locked),
+        ],
+      ),
+      if (locked)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            StoreScope.maybeOf(context)?.selMode == true
+                ? '请先结束当前选择，再切换模式。'
+                : '请先结束本次录音，再切换模式。',
+            style: TextStyle(fontSize: 12, color: c.sec),
+          ),
+        ),
+      const _GroupTitle(text: '转写与整理'),
+      _GroupCard(
+        children: [
+          _output(
+            context,
+            'set-original-only',
+            '只要原文',
+            _store.originalOnly,
+            () => _store.setOriginalOnly(!_store.originalOnly),
+            hint: '保留录音和转写原文，不润色、不总结',
+          ),
+          if (!_store.transcribe) ...[
+            const _RowDivider(),
+            _navRow(
+              context,
+              keyName: 'set-enable-transcription',
+              label: '自动转写已关闭',
+              value: '开启转写',
+              onTap: () => _toggle(SettingsStore.transcribeKey),
+            ),
+          ] else if (!_store.originalOnly) ...[
+            const _RowDivider(),
+            _output(
+              context,
+              'set-auto-polish',
+              '自动润色',
+              _store.autoPolish,
+              () => _toggle(SettingsStore.polishKey),
+            ),
+            const _RowDivider(),
+            _output(
+              context,
+              'set-auto-summary',
+              '自动总结',
+              _store.autoSummary,
+              () => _toggle(SettingsStore.summaryKey),
+            ),
+          ],
+        ],
+      ),
+      const _GroupTitle(text: '账号与偏好'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-auth-entry',
+            label: '账号',
+            value: authVal,
+            valueKey: const Key('sv-auth'),
+            onTap: () => _openSub(context, 'login'),
+          ),
+          const _RowDivider(),
+          if (memStore != null)
+            ListenableBuilder(
+              listenable: memStore,
+              builder: (context, _) => _navRow(
+                context,
+                keyName: 'set-membership',
+                label: '会员与订阅',
+                value: memStore.settingRowSummary(),
+                valueKey: const Key('sv-membership'),
+                onTap: () => _openSub(context, 'membership'),
+              ),
+            )
+          else
+            _navRow(
+              context,
+              keyName: 'set-membership',
+              label: '会员与订阅',
+              value: '免费版',
+              valueKey: const Key('sv-membership'),
+              onTap: () => _openSub(context, 'membership'),
+            ),
+          const _RowDivider(),
+          _navRow(
+            context,
+            keyName: 'set-advanced',
+            label: '高级设置',
+            value: '',
+            onTap: () => _openSub(context, 'advanced'),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  List<Widget> _advancedSettings(BuildContext context) {
     final mm = widget.modelManager;
     final localVal = switch (mm?.effectiveAsrMode) {
       'system' => '系统转写',
@@ -563,348 +765,413 @@ class _SettingPageState extends State<SettingPage> {
         : (mm.statusFor(campplusEmbeddingSpec)?.installed == true
               ? '已就绪'
               : '待安装');
-    final auth = widget.authService;
-    final authVal = auth == null
-        ? '外脑 OAuth'
-        : (auth.isSignedIn
-              ? (auth.session?.account.isNotEmpty == true
-                    ? auth.session!.account
-                    : '已授权')
-              : '未登录');
     final styleStore = widget.uiStyle ?? UIStyleScope.maybeOf(context);
-    final memStore = widget.membership ?? MembershipScope.maybeOf(context);
     final activeStyleName =
         styleStore?.activeDescriptor.name ??
         UIStyleDescriptor.byId(RCUIStyleId.warmPaper).name;
-    return ColoredBox(
-      // 自己的底色：深色主题下即使外层容器仍是浅色也不会出现「深底浅框」
-      color: c.bg,
-      child: SingleChildScrollView(
-        key: const Key('setting-list'),
-        padding: EdgeInsets.fromLTRB(
-          22,
-          8,
-          22,
-          styledListBottomPadding(
-            context.rcStyle.styleId,
-            bottomInset: MediaQuery.paddingOf(context).bottom,
-          ),
-        ),
-          child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return [
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: _GroupCard(
           children: <Widget>[
-            Padding(
-              padding: const EdgeInsets.only(top: 10),
-              child: _GroupCard(
-                children: <Widget>[
-                  _navRow(
-                    context,
-                    keyName: 'set-feedback-entry',
-                    label: '内容反馈',
-                    value: '摇一摇亦可唤起',
-                    valueKey: const Key('sv-feedback'),
-                    onTap: () => _openFeedback(context),
-                  ),
-                ],
+            _navRow(
+              context,
+              keyName: 'set-feedback-entry',
+              label: '内容反馈',
+              value: '摇一摇亦可唤起',
+              valueKey: const Key('sv-feedback'),
+              onTap: () => _openFeedback(context),
+            ),
+          ],
+        ),
+      ),
+      const _GroupTitle(text: '界面外观'),
+      _GroupCard(
+        children: <Widget>[
+          if (styleStore != null)
+            ListenableBuilder(
+              listenable: styleStore,
+              builder: (context, _) => _navRow(
+                context,
+                keyName: 'set-ui-style',
+                label: '界面风格',
+                value: styleStore.activeDescriptor.name,
+                valueKey: const Key('sv-ui-style'),
+                onTap: () => _openSub(context, 'style'),
               ),
+            )
+          else
+            _navRow(
+              context,
+              keyName: 'set-ui-style',
+              label: '界面风格',
+              value: activeStyleName,
+              valueKey: const Key('sv-ui-style'),
+              onTap: () => _openSub(context, 'style'),
             ),
-            const _GroupTitle(text: '账号与云端鉴权'),
-            _GroupCard(
-              children: <Widget>[
-                _navRow(
-                  context,
-                  keyName: 'set-auth-entry',
-                  label: '云端账号授权',
-                  value: authVal,
-                  valueKey: const Key('sv-auth'),
-                  onTap: () => _openSub(context, 'login'),
-                ),
-                const _RowDivider(),
-                if (memStore != null)
-                  ListenableBuilder(
-                    listenable: memStore,
-                    builder: (context, _) => _navRow(
-                      context,
-                      keyName: 'set-membership',
-                      label: '会员与订阅',
-                      value: memStore.settingRowSummary(),
-                      valueKey: const Key('sv-membership'),
-                      onTap: () => _openSub(context, 'membership'),
-                    ),
-                  )
-                else
-                  _navRow(
-                    context,
-                    keyName: 'set-membership',
-                    label: '会员与订阅',
-                    value: '免费版',
-                    valueKey: const Key('sv-membership'),
-                    onTap: () => _openSub(context, 'membership'),
-                  ),
-              ],
+        ],
+      ),
+      const _GroupTitle(text: '模型与智能体'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-local-model',
+            label: '本地语音引擎',
+            value: localVal,
+            valueKey: const Key('sv-local'),
+            onTap: () => _openSub(context, 'local'),
+          ),
+          const _RowDivider(),
+          ListenableBuilder(
+            listenable: ModelProviderStore.instance,
+            builder: (context, _) => _navRow(
+              context,
+              keyName: 'set-cloud-model',
+              label: '云端模型设置',
+              value: _agent.cloudEnabled
+                  ? ModelProviderStore.instance.activeProvider.label
+                  : '请选择服务',
+              valueKey: const Key('sv-cloud'),
+              onTap: () => _openSub(context, 'cloud'),
             ),
-            const _GroupTitle(text: '界面外观'),
-            _GroupCard(
-              children: <Widget>[
-                if (styleStore != null)
-                  ListenableBuilder(
-                    listenable: styleStore,
-                    builder: (context, _) => _navRow(
-                      context,
-                      keyName: 'set-ui-style',
-                      label: '界面风格',
-                      value: styleStore.activeDescriptor.name,
-                      valueKey: const Key('sv-ui-style'),
-                      onTap: () => _openSub(context, 'style'),
-                    ),
-                  )
-                else
-                  _navRow(
-                    context,
-                    keyName: 'set-ui-style',
-                    label: '界面风格',
-                    value: activeStyleName,
-                    valueKey: const Key('sv-ui-style'),
-                    onTap: () => _openSub(context, 'style'),
-                  ),
-              ],
+          ),
+          const _RowDivider(),
+          _navRow(
+            context,
+            keyName: 'set-prompts',
+            label: '预设风格与提示词',
+            value: _agent.presetLabel,
+            valueKey: const Key('sv-preset'),
+            onTap: () => _openSub(context, 'prompts'),
+          ),
+          const _RowDivider(),
+          _navRow(
+            context,
+            keyName: 'set-voiceprint',
+            label: '声纹识别',
+            value: voiceVal,
+            valueKey: const Key('sv-voiceprint'),
+            onTap: () => _openSub(context, 'voiceprint'),
+          ),
+          const _RowDivider(),
+          ListenableBuilder(
+            listenable: AgentAppStore.instance,
+            builder: (context, _) {
+              final pkgStore = AgentAppStore.instance;
+              final installed = pkgStore.installedPackages;
+              final activeCount = installed
+                  .where((p) => pkgStore.stateFor(p.id).isActive)
+                  .length;
+              final val = installed.isEmpty
+                  ? '可安装官方包'
+                  : (activeCount > 0
+                        ? '已启用 $activeCount 个包'
+                        : '已装 ${installed.length} 个 · 未启用');
+              return _navRow(
+                context,
+                keyName: 'set-pro-apps',
+                label: '专业应用管理',
+                value: val,
+                valueKey: const Key('sv-proapps'),
+                onTap: () => _openSub(context, 'proapps'),
+              );
+            },
+          ),
+          const _RowDivider(),
+          _navRow(
+            context,
+            keyName: 'set-extensions',
+            label: '扩展能力',
+            value: '已勾选 ${_agent.enabledExtensionCount} 项',
+            valueKey: const Key('sv-ext'),
+            onTap: () => _openSub(context, 'ext'),
+          ),
+          const _RowDivider(),
+          _navRow(
+            context,
+            keyName: 'set-memory-search',
+            label: '本机记忆检索',
+            value: '仅本机',
+            valueKey: const Key('sv-memory'),
+            onTap: () => _openSub(context, 'mem'),
+          ),
+          if (widget.supportsDynamicIsland) ...<Widget>[
+            const _RowDivider(),
+            _navRow(
+              context,
+              keyName: 'set-dynamic-island',
+              label: '灵动岛与操作按钮',
+              value: _agent.islandEnabled ? '已开启' : '已关闭',
+              valueKey: const Key('sv-island'),
+              onTap: () => _openSub(context, 'island'),
             ),
-            const _GroupTitle(text: '模型与智能体'),
-            _GroupCard(
-              children: <Widget>[
-                _navRow(
-                  context,
-                  keyName: 'set-local-model',
-                  label: '本地语音引擎',
-                  value: localVal,
-                  valueKey: const Key('sv-local'),
-                  onTap: () => _openSub(context, 'local'),
-                ),
-                const _RowDivider(),
-                ListenableBuilder(
-                  listenable: ModelProviderStore.instance,
-                  builder: (context, _) => _navRow(
-                    context,
-                    keyName: 'set-cloud-model',
-                    label: '云端模型设置',
-                    value: _agent.cloudEnabled
-                        ? ModelProviderStore.instance.activeProvider.label
-                        : '请选择服务',
-                    valueKey: const Key('sv-cloud'),
-                    onTap: () => _openSub(context, 'cloud'),
-                  ),
-                ),
-                const _RowDivider(),
-                _navRow(
-                  context,
-                  keyName: 'set-prompts',
-                  label: '预设风格与提示词',
-                  value: _agent.presetLabel,
-                  valueKey: const Key('sv-preset'),
-                  onTap: () => _openSub(context, 'prompts'),
-                ),
-                const _RowDivider(),
-                _navRow(
-                  context,
-                  keyName: 'set-voiceprint',
-                  label: '声纹识别',
-                  value: voiceVal,
-                  valueKey: const Key('sv-voiceprint'),
-                  onTap: () => _openSub(context, 'voiceprint'),
-                ),
-                const _RowDivider(),
-                ListenableBuilder(
-                  listenable: AgentAppStore.instance,
-                  builder: (context, _) {
-                    final pkgStore = AgentAppStore.instance;
-                    final installed = pkgStore.installedPackages;
-                    final activeCount = installed
-                        .where((p) => pkgStore.stateFor(p.id).isActive)
-                        .length;
-                    final val = installed.isEmpty
-                        ? '可安装官方包'
-                        : (activeCount > 0
-                              ? '已启用 $activeCount 个包'
-                              : '已装 ${installed.length} 个 · 未启用');
-                    return _navRow(
-                      context,
-                      keyName: 'set-pro-apps',
-                      label: '专业应用管理',
-                      value: val,
-                      valueKey: const Key('sv-proapps'),
-                      onTap: () => _openSub(context, 'proapps'),
-                    );
-                  },
-                ),
-                const _RowDivider(),
-                _navRow(
-                  context,
-                  keyName: 'set-extensions',
-                  label: '扩展能力',
-                  value: '已勾选 ${_agent.enabledExtensionCount} 项',
-                  valueKey: const Key('sv-ext'),
-                  onTap: () => _openSub(context, 'ext'),
-                ),
-                const _RowDivider(),
-                _navRow(
-                  context,
-                  keyName: 'set-memory-search',
-                  label: '本机记忆检索',
-                  value: '仅本机',
-                  valueKey: const Key('sv-memory'),
-                  onTap: () => _openSub(context, 'mem'),
-                ),
-                if (widget.supportsDynamicIsland) ...<Widget>[
-                  const _RowDivider(),
-                  _navRow(
-                    context,
-                    keyName: 'set-dynamic-island',
-                    label: '灵动岛与操作按钮',
-                    value: _agent.islandEnabled ? '已开启' : '已关闭',
-                    valueKey: const Key('sv-island'),
-                    onTap: () => _openSub(context, 'island'),
-                  ),
-                ],
-              ],
+          ],
+        ],
+      ),
+      const _GroupTitle(text: '硬件设备联动'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-apple-watch',
+            label: 'Apple Watch 联动',
+            value: _watchSummaryText(),
+            valueKey: const Key('sv-watch'),
+            onTap: () => _openSub(context, 'watch'),
+          ),
+        ],
+      ),
+      const _GroupTitle(text: '第三方数据接入'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-ext-hw',
+            label: '第三方硬件 SDK',
+            value: _extHwSummaryText(),
+            valueKey: const Key('sv-exthw'),
+            onTap: () => _openSub(context, 'exthw'),
+          ),
+          const _RowDivider(),
+          ListenableBuilder(
+            listenable: Listenable.merge([_getNoteStore, _externalDataHub]),
+            builder: (context, _) => _navRow(
+              context,
+              keyName: 'set-ext-api',
+              label: '第三方 API 接入',
+              value: _externalDataHub.unifiedSummaryText(
+                getNoteStore: _getNoteStore,
+              ),
+              valueKey: const Key('sv-extapi'),
+              onTap: () => _openSub(context, 'extapi'),
             ),
-            const _GroupTitle(text: '硬件设备联动'),
-            _GroupCard(
-              children: <Widget>[
-                _navRow(
-                  context,
-                  keyName: 'set-apple-watch',
-                  label: 'Apple Watch 联动',
-                  value: _watchSummaryText(),
-                  valueKey: const Key('sv-watch'),
-                  onTap: () => _openSub(context, 'watch'),
-                ),
-              ],
-            ),
-            const _GroupTitle(text: '第三方数据接入'),
-            _GroupCard(
-              children: <Widget>[
-                _navRow(
-                  context,
-                  keyName: 'set-ext-hw',
-                  label: '第三方硬件 SDK',
-                  value: _extHwSummaryText(),
-                  valueKey: const Key('sv-exthw'),
-                  onTap: () => _openSub(context, 'exthw'),
-                ),
-                const _RowDivider(),
-                ListenableBuilder(
-                  listenable: Listenable.merge([
-                    _getNoteStore,
-                    _externalDataHub,
-                  ]),
-                  builder: (context, _) => _navRow(
-                    context,
-                    keyName: 'set-ext-api',
-                    label: '第三方 API 接入',
-                    value: _externalDataHub.unifiedSummaryText(
-                      getNoteStore: _getNoteStore,
-                    ),
-                    valueKey: const Key('sv-extapi'),
-                    onTap: () => _openSub(context, 'extapi'),
-                  ),
-                ),
-              ],
-            ),
-            const _GroupTitle(text: '行为与健康信号'),
-            _GroupCard(
-              children: <Widget>[
-                _navRow(
-                  context,
-                  keyName: 'set-health-location',
-                  label: '定位与健康采集',
-                  value: _healthSummaryText(),
-                  valueKey: const Key('sv-health'),
-                  onTap: () => _openSub(context, 'health'),
-                ),
-              ],
-            ),
-            for (final group in SettingsStore.groups) ...<Widget>[
-              _GroupTitle(text: group.title),
-              _GroupCard(
-                children: <Widget>[
-                  if (group.title == '同步') ...<Widget>[
-                    _localOnlyModeRow(context),
-                    const _RowDivider(),
-                    _autoDiagUploadRow(context),
-                    const _RowDivider(),
-                  ],
-                  for (var i = 0; i < group.items.length; i++)
-                    if (i == 0)
-                      _switchRow(context, index++, group.items[i])
-                    else ...<Widget>[
-                      const _RowDivider(),
-                      _switchRow(context, index++, group.items[i]),
-                    ],
-                  if (group.title == '同步') ...<Widget>[
-                    const _RowDivider(),
-                    _photoAutoSyncRow(context),
-                    const _RowDivider(),
-                    _hardwareAlbumSaveRow(context),
-                    const _RowDivider(),
-                    _navRow(
-                      context,
-                      keyName: 'set-icloud-sync',
-                      label: 'iCloud 同步与本机文件',
-                      value: _agent.icloudSyncSummary,
-                      valueKey: const Key('sv-icloud-sync'),
-                      onTap: () => _openSub(context, 'icloud'),
-                    ),
-                  ],
-                  if (group.title == '转录与清洗') ...<Widget>[
-                    const _RowDivider(),
-                    _transcribeCycleRow(context),
-                    const _RowDivider(),
-                    _showTrivialClustersRow(context),
-                  ],
-                ],
+          ),
+        ],
+      ),
+      const _GroupTitle(text: '行为与健康信号'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-health-location',
+            label: '定位与健康采集',
+            value: _healthSummaryText(),
+            valueKey: const Key('sv-health'),
+            onTap: () => _openSub(context, 'health'),
+          ),
+        ],
+      ),
+      for (final group in SettingsStore.groups) ...<Widget>[
+        _GroupTitle(text: group.title == '转录与清洗' ? '转写与说话人' : group.title),
+        _GroupCard(
+          children: <Widget>[
+            if (group.title == '同步') ...<Widget>[
+              _localOnlyModeRow(context),
+              const _RowDivider(),
+              _autoDiagUploadRow(context),
+              const _RowDivider(),
+            ],
+            for (final item in group.items.where(
+              (item) => item.key != SettingsStore.polishKey,
+            )) ...[
+              if (item != group.items.first) const _RowDivider(),
+              _switchRow(context, SettingsStore.items.indexOf(item), item),
+            ],
+            if (group.title == '同步') ...<Widget>[
+              const _RowDivider(),
+              _photoAutoSyncRow(context),
+              const _RowDivider(),
+              _hardwareAlbumSaveRow(context),
+              const _RowDivider(),
+              _navRow(
+                context,
+                keyName: 'set-icloud-sync',
+                label: 'iCloud 同步与本机文件',
+                value: _agent.icloudSyncSummary,
+                valueKey: const Key('sv-icloud-sync'),
+                onTap: () => _openSub(context, 'icloud'),
               ),
             ],
-            const _GroupTitle(text: '数据管理'),
+            if (group.title == '转录与清洗') ...<Widget>[
+              const _RowDivider(),
+              _transcribeCycleRow(context),
+              const _RowDivider(),
+              _showTrivialClustersRow(context),
+            ],
+          ],
+        ),
+      ],
+      const _GroupTitle(text: '数据管理'),
+      _GroupCard(
+        children: <Widget>[
+          _navRow(
+            context,
+            keyName: 'set-data-management',
+            label: '数据管理',
+            value: '清空本机数据',
+            valueKey: const Key('sv-data-management'),
+            onTap: () => _openSub(context, 'data'),
+          ),
+        ],
+      ),
+      _AboutSection(
+        version: _version,
+        developerMode: _agent.developerMode,
+        onVersionTap: _handleVersionTap,
+        lastCrash: _lastCrash,
+        onClearCrash: _clearCrashRecord,
+      ),
+      if (_agent.developerMode)
+        Column(
+          key: _developerSectionKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            const _GroupTitle(text: '开发者'),
             _GroupCard(
               children: <Widget>[
                 _navRow(
                   context,
-                  keyName: 'set-data-management',
-                  label: '数据管理',
-                  value: '清空本机数据',
-                  valueKey: const Key('sv-data-management'),
-                  onTap: () => _openSub(context, 'data'),
+                  keyName: 'set-developer',
+                  label: '开发者设置',
+                  value: _agent.developerCleanSummary,
+                  valueKey: const Key('sv-developer'),
+                  onTap: () => _openSub(context, 'dev'),
                 ),
               ],
             ),
-            _AboutSection(
-              version: _version,
-              developerMode: _agent.developerMode,
-              onVersionTap: _handleVersionTap,
-              lastCrash: _lastCrash,
-              onClearCrash: _clearCrashRecord,
+          ],
+        ),
+    ];
+  }
+
+  Widget _mode(BuildContext context, bool demand, bool locked) {
+    final c = context.rc;
+    final selected = _store.onDemand == demand;
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected
+              ? Color.alphaBlend(c.label.withValues(alpha: .04), c.card)
+              : c.card,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(17),
+            side: BorderSide(
+              color: selected ? c.label : c.sep,
+              width: selected ? 1.6 : 1,
             ),
-            if (_agent.developerMode)
-              Column(
-                key: _developerSectionKey,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  const _GroupTitle(text: '开发者'),
-                  _GroupCard(
-                    children: <Widget>[
-                      _navRow(
-                        context,
-                        keyName: 'set-developer',
-                        label: '开发者设置',
-                        value: _agent.developerCleanSummary,
-                        valueKey: const Key('sv-developer'),
-                        onTap: () => _openSub(context, 'dev'),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            key: Key(demand ? 'mode-demand' : 'mode-timeline'),
+            onTap: locked || selected
+                ? null
+                : () {
+                    final appStore = StoreScope.maybeOf(context);
+                    if (appStore?.filter == FeedFilter.summary) {
+                      appStore?.setFilter(FeedFilter.all);
+                    }
+                    unawaited(_store.setValue(SettingsStore.demandKey, demand));
+                  },
+            child: Padding(
+              padding: const EdgeInsets.all(13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Icon(
+                        demand
+                            ? Icons.graphic_eq_rounded
+                            : Icons.format_list_bulleted_rounded,
+                        size: 30,
+                        color: c.label,
+                      ),
+                      Icon(
+                        selected ? Icons.check_circle : Icons.circle_outlined,
+                        size: 20,
+                        color: selected ? c.label : c.ax,
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  Text(
+                    demand ? '按需录音' : '时间线',
+                    style: TextStyle(
+                      color: c.label,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    demand ? '一次录音，一条记录' : '按时间和话题整理',
+                    style: TextStyle(color: c.sec, fontSize: 12),
+                  ),
                 ],
               ),
-          ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _output(
+    BuildContext context,
+    String key,
+    String label,
+    bool on,
+    VoidCallback toggle, {
+    String? hint,
+  }) {
+    final c = context.rc;
+    return Semantics(
+      toggled: on,
+      button: true,
+      label: label,
+      onTap: toggle,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          key: Key(key),
+          behavior: HitTestBehavior.opaque,
+          onTap: toggle,
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: hint == null ? 11 : 15),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: hint == null ? 15 : 16,
+                          fontWeight: hint == null
+                              ? FontWeight.normal
+                              : FontWeight.w600,
+                          color: c.label,
+                        ),
+                      ),
+                      if (hint != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          hint,
+                          style: TextStyle(fontSize: 12, color: c.sec),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                RCSwitch(on: on),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -946,7 +1213,7 @@ class _SettingPageState extends State<SettingPage> {
                     ),
                   ),
                   const SizedBox(width: 10),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       value,
                       key: valueKey,
@@ -1477,7 +1744,12 @@ class _SettingPageState extends State<SettingPage> {
                   // 保持与旧实现一致的「keyed 祖先 + AnimatedContainer 后代」结构
                   KeyedSubtree(
                     key: Key('sw-$index'),
-                    child: RCSwitch(on: on),
+                    child: RCSwitch(
+                      key: index == 0
+                          ? const Key('set-auto-transcription')
+                          : null,
+                      on: on,
+                    ),
                   ),
                 ],
               ),

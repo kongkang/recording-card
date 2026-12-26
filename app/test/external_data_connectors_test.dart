@@ -1168,14 +1168,19 @@ void main() {
 
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('set-ext-api')),
         220,
-        scrollable: find.descendant(
-          of: find.byKey(const Key('setting-list')),
-          matching: find.byType(Scrollable),
-        ).first,
+        scrollable: find
+            .descendant(
+              of: find.byKey(const Key('advanced-settings')),
+              matching: find.byType(Scrollable),
+            )
+            .first,
       );
       expect(find.byKey(const Key('set-ext-notes')), findsNothing);
       expect(find.byKey(const Key('set-ext-recorders')), findsNothing);
@@ -1280,6 +1285,8 @@ void main() {
       );
 
       // 3) 时间轴与详情验证
+      await tester.tap(find.byKey(const Key('crumb-back')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-timeline')));
       await tester.pumpAndSettle();
       expect(find.text('Notion 设计评审笔记'), findsOneWidget);
