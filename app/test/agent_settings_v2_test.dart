@@ -132,6 +132,9 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('sv-cloud')), findsOneWidget);
     await tester.tap(find.byKey(const Key('set-cloud-model')));

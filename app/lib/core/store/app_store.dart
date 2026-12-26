@@ -30,6 +30,7 @@ import '../../services/photos/photo_library_service.dart';
 import '../../services/recordings/multi_track_reconciler.dart';
 import '../../services/recordings/recording_pipeline.dart';
 import '../../services/recordings/recording_store.dart';
+import '../../services/recordings/recording_take.dart';
 import '../../services/recordings/recordings_manifest.dart';
 import '../../services/recordings/recording_sync_service.dart';
 import '../../services/recordings/segment_projection.dart';
@@ -263,9 +264,17 @@ class AppStore extends ChangeNotifier {
   JsonStore? _json;
   SummaryCheckpointStore? _summaryCheckpoints;
   final bool _loadPersisted;
+  // 设备重连、模型就绪和鉴权回调都可能早于 init 完成。
+  bool _historyLoaded = false;
+  static const _invalidHistoryKey = 'route_unreadable';
 
   /// 本地录音文件（含未完成/失败的，供空态与处理状态使用）。
   List<RecordingFile> recordingFiles = const [];
+
+  List<RecordingTake> get recordingTakes => RecordingTake.group(
+    recordingFiles,
+    excluded: {..._deletedEventIds, ..._reconciliation.hiddenSegmentIds},
+  );
 
   /// 滚动语义清洗是否正在手动全量重洗。
   bool isRecleaning = false;
@@ -485,17 +494,21 @@ class AppStore extends ChangeNotifier {
 
   void setShowTrivialClusters(bool value) {
     if (_showTrivialClusters == value) return;
+    // 这个偏好由 AgentConfigStore 持久化。冷启动时它比历史先加载，
+    // 此时写 route 会用空快照覆盖总结、照片、声纹与删除标记。
     _showTrivialClusters = value;
     _invalidateFeedCache();
-    _persist();
     notifyListeners();
   }
 
   /// 当前被识别为「无意义碎碎念」且未被删除的片段数量。
-  int get hiddenTrivialCount {
+  int get hiddenTrivialCount => trivialCountForDay();
+
+  int trivialCountForDay({int? dayOffset}) {
     var count = 0;
     for (final e in _events) {
       if (_deletedEventIds.contains(e.id)) continue;
+      if (dayOffset != null && e.dayOffset != dayOffset) continue;
       if (RecordValueClassifier.isLowValueForTimeline(
         e,
         hasActivePhotos: activePhotosForEvent(e).isNotEmpty,
@@ -564,11 +577,13 @@ class AppStore extends ChangeNotifier {
   static const pageLabels = {
     'sum': '总结',
     'detail': '记录',
+    'take': '录音',
     'unc': '未归类图片',
     'setsub': 'Setting',
   };
 
   static String settingSubBackLabel(String subId) => switch (subId) {
+    'advanced' => '高级设置',
     'membership' => '会员与订阅',
     'proapps' => '专业应用管理',
     'extapi' || 'extnotes' || 'extrecorders' => '第三方 API 接入',
@@ -624,6 +639,13 @@ class AppStore extends ChangeNotifier {
 
   int _liveSlicesInFlight = 0;
   int _liveSlicesSavedThisRun = 0;
+  String? _lastLiveFile;
+  // 只有尾片入库成功后才展示“已保存”，首片写完时录音可能仍在继续。
+  String? _lastCompletedFile;
+  String? get lastCompletedFile => _lastCompletedFile;
+  String? liveSaveError;
+  int _liveRun = 0;
+  ({bool polish, bool summary})? _liveOutput;
   Future<void> _liveIngestTail = Future<void>.value();
   ({String? sessionId, RecordingSourceLane? lane})? _pendingExplicitSessionStop;
 
@@ -658,6 +680,11 @@ class AppStore extends ChangeNotifier {
 
   /// 新一轮实时录音开始时重置本轮切片计数。
   void onLiveRecordingStarted() {
+    _liveRun++;
+    _lastLiveFile = null;
+    _lastCompletedFile = null;
+    liveSaveError = null;
+    _liveOutput = _pipeline?.outputPreferences;
     _liveSlicesSavedThisRun = 0;
     _pendingExplicitSessionStop = null;
   }
@@ -690,6 +717,14 @@ class AppStore extends ChangeNotifier {
     final pipeline = _pipeline;
     if (pipeline == null) return Future<RecordingFile?>.value(null);
 
+    final atStart = _liveOutput;
+    final run = _liveRun;
+    void savedFile(RecordingFile file) {
+      if (run != _liveRun) return;
+      _lastLiveFile = file.deviceName;
+      _liveSlicesSavedThisRun++;
+    }
+
     final deferNow =
         _isAppBackgrounded ||
         (pauseTranscriptionWhileRecording &&
@@ -709,11 +744,14 @@ class AppStore extends ChangeNotifier {
     _liveIngestTail = _liveIngestTail.then((_) async {
       try {
         if (deferNow) {
-          final saved = await pipeline.storeLiveSlicePending(slice);
+          final saved = await pipeline.storeLiveSlicePending(
+            slice,
+            atStart: atStart,
+          );
           if (_recordingStore != null) {
             recordingFiles = await _recordingStore!.loadAll(refresh: true);
           }
-          _liveSlicesSavedThisRun++;
+          savedFile(saved);
           notifyListeners();
           final cachedMins = math.max(
             1,
@@ -732,15 +770,20 @@ class AppStore extends ChangeNotifier {
           }
           completer.complete(saved);
         } else {
-          final saved = await pipeline.ingestLiveSlice(slice);
+          final saved = await pipeline.ingestLiveSlice(slice, atStart: atStart);
           await pipeline.reconcileMultiTrack();
           await refreshFromStore();
           await syncPhotosAutomatically(recentOnly: true, targetFile: saved);
-          _liveSlicesSavedThisRun++;
+          savedFile(saved);
+          notifyListeners();
           unawaited(_maybeTriggerScheduledRollingClean());
           completer.complete(saved);
         }
       } on Object catch (e, st) {
+        if (run == _liveRun) {
+          liveSaveError = '本次录音未能完整处理，请检查手机剩余空间后重试。';
+          if (!_disposed) notifyListeners();
+        }
         debugPrint('[store] 实时切片处理失败：$e');
         if (!completer.isCompleted) completer.completeError(e, st);
       } finally {
@@ -878,9 +921,16 @@ class AppStore extends ChangeNotifier {
 
   /// 停止录音后等待本轮尾部实时切片落库，并立即批量转写与归拢整理。
   Future<int> finishLiveRecording() async {
+    final run = _liveRun;
     await Future<void>.value();
     await Future<void>.value();
     await _liveIngestTail;
+    if (_disposed || run != _liveRun) return 0;
+    if (!_isActivelyRecording) _liveOutput = null;
+    if (_lastLiveFile != null && liveSaveError == null) {
+      _lastCompletedFile = _lastLiveFile;
+      notifyListeners();
+    }
     final pendingStop = _pendingExplicitSessionStop;
     _pendingExplicitSessionStop = null;
     if (pendingStop != null && _pipeline != null && !_disposed) {
@@ -939,10 +989,10 @@ class AppStore extends ChangeNotifier {
     const idle = (batches: 0, runs: 0, error: null, changed: false);
     if (_disposed || _rollingCleanInFlight) return idle;
     final p = _pipeline;
-    if (p == null) return idle;
+    if (p == null || !p.autoSummary) return idle;
     _rollingCleanInFlight = true;
     try {
-      if (p.rollingCleaner != null) {
+      if (p.combinedCleaning && p.rollingCleaner != null) {
         final rolling = await p.runRollingClean(
           sessionJustEnded: sessionJustEnded,
           wallClockNowMs: wallClockNowMs,
@@ -1187,8 +1237,30 @@ class AppStore extends ChangeNotifier {
   Future<void> init() async {
     if (_loadPersisted) {
       final store = await _jsonStore();
-      final data = await store.read('route');
-      restoreState(data);
+      final data = await store.read('route', invalidBackup: _invalidHistoryKey);
+      String? supportPath;
+      final photos = data?['photos'];
+      if (photos is Map &&
+          photos.values
+              .whereType<List>()
+              .expand((rows) => rows)
+              .any(
+                (photo) =>
+                    photo is Map &&
+                    photo['p'] is String &&
+                    (photo['p'] as String).contains(
+                      '/Library/Application Support/',
+                    ),
+              )) {
+        try {
+          supportPath = (await photoLibrary.photosDirectory()).parent.path;
+        } on Object {
+          // 照片目录暂不可用时仍需恢复其它历史，保留旧路径以便下次重试。
+          debugPrint('[store] 暂无法定位本地照片目录');
+        }
+      }
+      restoreState(data, appSupportPath: supportPath);
+      _historyLoaded = true;
     }
     if (_pipeline != null) {
       try {
@@ -1593,12 +1665,9 @@ class AppStore extends ChangeNotifier {
   Future<void> refreshSummariesOnly() async {
     if (_loadPersisted) {
       final store = await _jsonStore();
-      final data = await store.read('route');
+      final data = await store.read('route', invalidBackup: _invalidHistoryKey);
       if (data != null && data['sums'] is List) {
-        final persisted = [
-          for (final j in (data['sums'] as List))
-            if (j is Map<String, dynamic>) SummaryCard.fromJson(j),
-        ];
+        final persisted = _decodeSummaries(data['sums']);
         final activeIds = summaries
             .where((s) => s.state != SummaryState.done)
             .map((s) => s.id)
@@ -1931,22 +2000,9 @@ class AppStore extends ChangeNotifier {
           await refreshFromStore();
           unawaited(syncPhotosAutomatically(recentOnly: false));
         }
-        // 若存在早期 v1 碎片清洗结果且云端就绪，自动执行一次 v2 沉浸式活动归拢升级
-        final topicState = await _topicStoreFor()?.load();
-        final hasSpeech = recordingFiles.any(
-          (f) =>
-              f.stage == RecordingStage.ready &&
-              (f.utterances.isNotEmpty || f.turns.isNotEmpty),
-        );
-        if (hasSpeech &&
-            (topicState?.organizerVersion ?? 1) < 2 &&
-            pipeline.rollingCleaner?.isReady == true &&
-            !_rollingCleanInFlight &&
-            !isReplaying) {
-          unawaited(recleanAllRecordings());
-        } else {
-          unawaited(evaluateTopicSegmentationAndRefresh());
-        }
+        // 覆盖升级时只补齐尚未整理的原文。全量重洗会先清空历史话题，
+        // 云端中断时历史结果将无法恢复，因此只由用户在高级设置手动触发。
+        unawaited(evaluateTopicSegmentationAndRefresh());
       } on Object catch (e) {
         debugPrint('[store] 本地实时切片重检失败：$e');
       }
@@ -2106,6 +2162,7 @@ class AppStore extends ChangeNotifier {
       return pageLabels[stackPrev!.type] ?? 'Timeline';
     }
     if (stackTop?.type == 'setsub') return 'Setting';
+    if (stackTop?.type == 'take') return '录音';
     return 'Timeline';
   }
 
@@ -5420,6 +5477,10 @@ class AppStore extends ChangeNotifier {
     _observedChannelKeys.clear();
     _autoEnrolledSessionSlots.clear();
     _deletedEventIds.clear();
+    _unreadableSummaries.clear();
+    _lastLiveFile = null;
+    _lastCompletedFile = null;
+    liveSaveError = null;
     _showTrivialClusters = false;
     syncError = null;
     loadError = null;
@@ -5440,6 +5501,7 @@ class AppStore extends ChangeNotifier {
       try {
         final js = await _jsonStore();
         await js.remove('route');
+        await js.remove(_invalidHistoryKey);
         await _checkpointStoreFor()?.clearAll();
         if (_recordingStore == null) {
           await js.remove('recordings');
@@ -5589,6 +5651,8 @@ class AppStore extends ChangeNotifier {
     events = remainingEvents;
     _persist();
     notifyListeners();
+    // 共享录音仍保留原文件，须等删除标记写回后再向调用方报告完成。
+    await pendingPersist;
     return removedCount;
   }
 
@@ -5600,10 +5664,9 @@ class AppStore extends ChangeNotifier {
     'sums': [
       for (final s in summaries.where((s) => s.state == SummaryState.done))
         s.toJson(),
+      ..._unreadableSummaries,
     ],
-    if (_deletedEventIds.isNotEmpty)
-      'deletedEvIds': _deletedEventIds.toList(),
-    if (_showTrivialClusters) 'showTrivial': true,
+    if (_deletedEventIds.isNotEmpty) 'deletedEvIds': _deletedEventIds.toList(),
     if (eventPhotos.isNotEmpty)
       'photos': {
         for (final entry in eventPhotos.entries)
@@ -5617,14 +5680,32 @@ class AppStore extends ChangeNotifier {
     'voiceprints': voiceprintStore.exportJson(),
   };
 
-  void restoreState(Map<String, dynamic>? data) {
+  // 保留本版本无法解析的条目，避免一次导航把它们从磁盘永久移除。
+  final List<Object?> _unreadableSummaries = [];
+
+  List<SummaryCard> _decodeSummaries(Object? raw) {
+    _unreadableSummaries.clear();
+    final result = <SummaryCard>[];
+    if (raw is! List) return result;
+    for (final item in raw) {
+      if (item is Map<String, dynamic>) {
+        try {
+          result.add(SummaryCard.fromJson(item));
+          continue;
+        } on Object {
+          debugPrint('[store] 跳过一条无法读取的历史总结，保留原始数据');
+        }
+      }
+      _unreadableSummaries.add(item);
+    }
+    return result;
+  }
+
+  void restoreState(Map<String, dynamic>? data, {String? appSupportPath}) {
     if (data == null) return;
     _restoringState = true;
     try {
-      summaries = [
-        for (final j in (data['sums'] as List? ?? []))
-          if (j is Map<String, dynamic>) SummaryCard.fromJson(j),
-      ];
+      summaries = _decodeSummaries(data['sums']);
       final rawPhotos = data['photos'];
       if (rawPhotos is Map) {
         final restored = <String, List<EventPhoto>>{};
@@ -5634,7 +5715,15 @@ class AppStore extends ChangeNotifier {
           if (val is List) {
             restored[key] = [
               for (final item in val)
-                if (item is Map<String, dynamic>) EventPhoto.fromJson(item),
+                if (item is Map<String, dynamic>)
+                  EventPhoto.fromJson({
+                    ...item,
+                    if (item['p'] is String)
+                      'p': RecordingStore.rebaseAppSupportPath(
+                        item['p'] as String,
+                        appSupportPath: appSupportPath,
+                      ),
+                  }),
             ];
           }
         }
@@ -5666,7 +5755,6 @@ class AppStore extends ChangeNotifier {
       } else {
         voiceprintStore.restoreJson(null);
       }
-      _showTrivialClusters = data['showTrivial'] == true;
       _deletedEventIds.clear();
       final rawDeletedIds = data['deletedEvIds'];
       if (rawDeletedIds is List) {
@@ -5682,10 +5770,13 @@ class AppStore extends ChangeNotifier {
         ];
         _eventByIdCache = null;
       }
+      final stack = data['stack'];
       subStack = [
-        for (final e in (data['stack'] as List? ?? []))
+        for (final e in (stack is List ? stack : const []))
           if (e is Map<String, dynamic> &&
+              e['id'] is String &&
               ((e['t'] == 'detail') ||
+                  (e['t'] == 'take') ||
                   (e['t'] == 'unc') ||
                   (e['t'] == 'setsub') ||
                   (e['t'] == 'sum' && summaries.any((s) => s.id == e['id']))))
@@ -5701,7 +5792,7 @@ class AppStore extends ChangeNotifier {
 
   /// 落盘：导航栈 + 已完成的总结卡。串行队列保证快速连续修改绝不乱序覆盖，写失败不影响交互。
   void _persist() {
-    if (!_loadPersisted) return;
+    if (!_loadPersisted || !_historyLoaded) return;
     final snapshot = exportState();
     _persistChain = _persistChain.then((_) async {
       try {

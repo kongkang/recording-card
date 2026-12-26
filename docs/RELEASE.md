@@ -112,6 +112,7 @@ bundletool dump manifest --bundle build/app/outputs/bundle/release/app-release.a
 
 #### Android 官网分发记录
 
+- **[1.0.8 (2026122601)](https://ai-card.app.reai.com/downloads/recording-card-2026122601.apk)**（2026-12-26）修复启动时可能覆盖历史记录的问题，保留仅有段落正文的旧录音。新增按需录音和「只要原文」，更多选项移入高级设置。签名与 1.0.7 一致。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.8-2026122601)一致，大小 165,057,390 字节，SHA-256 为 `e463900b5c4d1958d35b705ce432e9f3fe7b3787e0c66def9c7cff144ac078fb`。
 - **[1.0.7 (2026122201)](https://ai-card.app.reai.com/downloads/recording-card-2026122201.apk)**（2026-12-22）温和提示替换设备配网与升级页红色报错（明确提示仅支持 2.4GHz Wi-Fi 及暂不升级时设备无故障）、修复 AP 未就绪与旧固件错误码 1 导致的扫描/升级不顺畅并补齐本地凭据回落、时间轴默认隐藏「无意义碎碎念」（设置可开启）并支持单条/全部删除。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.7-2026122201)一致，大小 164,631,202 字节，SHA-256 为 `9a0dff910d2b722f23940c33f3893e9fe4bab501929be3a054cb3358e985cbc4`。
 
 - **[1.0.6 (2026122001)](https://ai-card.app.reai.com/downloads/recording-card-2026122001.apk)**（2026-12-20）新增首页固件修复提醒、升级前只读备份（SHA-256 校验不删原件）、用户可选充电自动升级（默认关，≥50% 电量防峰值掉电保护）及脱敏自动诊断上报。官网安装包与[正式发布附件](https://github.com/kongkang/recording-card/releases/tag/v1.0.6-2026122001)一致，大小 164,516,458 字节，SHA-256 为 `5f3eed20198bb95a9b385b25ff66941ef21c581fd1c6f25b18c47d328067edee`。

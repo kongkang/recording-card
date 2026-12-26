@@ -585,7 +585,11 @@ void main() {
       MaterialApp(
         theme: buildRCTheme(),
         home: Scaffold(
-          body: SettingPage(agentConfig: agentCfg, settings: settings),
+          body: SettingPage(
+            advanced: true,
+            agentConfig: agentCfg,
+            settings: settings,
+          ),
         ),
       ),
     );

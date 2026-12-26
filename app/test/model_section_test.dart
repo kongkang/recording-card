@@ -36,7 +36,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: testTheme(),
-        home: SettingPage(settings: settings, modelManager: controller),
+        home: SettingPage(advanced: true, settings: settings, modelManager: controller),
       ),
     );
     await tester.pump();

@@ -183,13 +183,18 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-ext-hw')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     expect(find.byKey(const Key('sv-exthw')), findsOneWidget);
     expect(tester.widget<Text>(find.byKey(const Key('sv-exthw'))).data, '未开启');
@@ -408,13 +413,18 @@ void main() {
     // 进入 Setting → 第三方硬件联动，开启讯飞智能录音笔 A1
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-ext-hw')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.tap(find.byKey(const Key('set-ext-hw')));
     await tester.pumpAndSettle();
@@ -545,13 +555,18 @@ void main() {
     // 进入 Setting → 第三方硬件联动，依次开启 3 款新硬件
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-ext-hw')),
       220,
-      scrollable: find.descendant(
-        of: find.byKey(const Key('setting-list')),
-        matching: find.byType(Scrollable),
-      ).first,
+      scrollable: find
+          .descendant(
+            of: find.byKey(const Key('advanced-settings')),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.tap(find.byKey(const Key('set-ext-hw')));
     await tester.pumpAndSettle();

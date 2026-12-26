@@ -236,7 +236,10 @@ class RecordingPipeline {
         final badLong =
             !isMeaningfulSpeechText(seg.longText) ||
             legacyTitlePattern.hasMatch(seg.longText.trim());
-        final shouldSilent = !hasSpeech && seg.status != SegmentStatus.live;
+        final shouldSilent =
+            !hasSpeech &&
+            seg.status != SegmentStatus.live &&
+            !SectionCopy.hasStoredText(seg);
 
         if (shouldSilent &&
             (seg.title.trim() != '未识别到语音' ||
@@ -309,6 +312,7 @@ class RecordingPipeline {
               sliceIds: seg.sliceIds,
               turnIds: [for (final t in cleanTurns) t.id],
               mark: seg.mark,
+              legacy: seg.legacy,
               polishStale: seg.polishStale,
               fallback: seg.fallback,
               summary: consistent.summary,
@@ -337,12 +341,13 @@ class RecordingPipeline {
 
   /// 检查当前是否存在到达清洗周期或静音停顿门槛的未清洗语料。
   Future<bool> hasReadyRollingCleanTrigger({int? wallClockNowMs}) async {
+    if (!combinedCleaning) return false;
     final cleaner = rollingCleaner;
     if (cleaner == null || !cleaner.isReady) return false;
     final files = await store.loadAll(refresh: false);
     final state = await topicStore.load();
     return cleaner.hasReadyTrigger(
-      files,
+      files.where(_canCombine).toList(),
       state,
       wallClockNowMs: wallClockNowMs,
     );
@@ -356,12 +361,15 @@ class RecordingPipeline {
     int? wallClockNowMs,
     void Function(String status)? onProgress,
   }) async {
+    if (!combinedCleaning) return null;
     await sanitizeLegacyDirtyRecordings();
     final cleaner = rollingCleaner;
     if (cleaner == null) return null;
     final all = await store.loadAll(refresh: true);
+    final eligible = all.where(_canCombine).toList();
+    if (eligible.isEmpty || !combinedCleaning) return null;
     return cleaner.run(
-      all,
+      eligible,
       topicStore: topicStore,
       forceRecleanAll: forceRecleanAll,
       targetDay: targetDay,
@@ -377,10 +385,12 @@ class RecordingPipeline {
     int? wallClockNowMs,
   }) async {
     final agent = topicAgent;
-    if (agent == null) return null;
+    if (agent == null || !autoSummary) return null;
     final all = await store.loadAll(refresh: true);
+    final eligible = all.where((f) => f.allowSummary).toList();
+    if (eligible.isEmpty || !autoSummary) return null;
     return agent.evaluateRuns(
-      all,
+      eligible,
       store: topicStore,
       sessionJustEnded: sessionJustEnded,
       wallClockNowMs: wallClockNowMs,
@@ -406,7 +416,27 @@ class RecordingPipeline {
   static const speakerLabelKey = 'rc.set.trans.speaker';
 
   bool get _autoTranscribe => settings?.value(autoTranscribeKey) ?? true;
-  bool get _cleanSpeech => settings?.value(cleanSpeechKey) ?? true;
+  bool get autoPolish => settings?.autoPolish ?? true;
+  bool get autoSummary => settings?.autoSummary ?? true;
+  bool get combinedCleaning => autoPolish && autoSummary;
+
+  // 录音开始时截取偏好。排队、转写或重试时只允许进一步收紧权限。
+  ({bool polish, bool summary}) get outputPreferences => (
+    polish: !_autoTranscribe || autoPolish,
+    summary: !_autoTranscribe || autoSummary,
+  );
+
+  void _applyOutputPreferences(
+    RecordingFile file, {
+    ({bool polish, bool summary})? atStart,
+  }) {
+    final now = outputPreferences;
+    file.allowPolish &= now.polish && (atStart?.polish ?? true);
+    file.allowSummary &= now.summary && (atStart?.summary ?? true);
+  }
+
+  bool _canCombine(RecordingFile file) => file.allowPolish && file.allowSummary;
+
   bool get _speakerLabel => settings?.value(speakerLabelKey) ?? true;
 
   final String language;
@@ -580,7 +610,10 @@ class RecordingPipeline {
 
   /// 录音开启期间静默落盘：仅把刚封口的 WAV 切片登记进本地存储等待批量/按需转写，
   /// 不立即触发 VAD / ASR / 声纹与时间轴碎片生成。
-  Future<RecordingFile> storeLiveSlicePending(LiveAudioSlice slice) {
+  Future<RecordingFile> storeLiveSlicePending(
+    LiveAudioSlice slice, {
+    ({bool polish, bool summary})? atStart,
+  }) {
     final completer = Completer<RecordingFile>();
     _liveSerial = _liveSerial.then((_) async {
       await _waitUntilIdle();
@@ -610,6 +643,7 @@ class RecordingPipeline {
         final file = existing ??
             RecordingFile(
               deviceName: slice.sliceKey,
+              captureId: slice.sessionId,
               session: sessionKey,
               seq: slice.sliceIndex + 1,
               startAtMs: slice.startAtMs,
@@ -623,6 +657,7 @@ class RecordingPipeline {
               sourceDeviceLabel: resolvedLabel,
             );
         if (file.stage != RecordingStage.ready) {
+          _applyOutputPreferences(file, atStart: atStart);
           file
             ..apmPath = slice.wavPath
             ..wavPath = slice.wavPath
@@ -650,7 +685,9 @@ class RecordingPipeline {
   }) async {
     final loadedFiles = files ?? await store.loadAll(refresh: true);
     final prev = await reconciliationStore.load();
-    final reconciler = multiTrackReconciler ?? MultiTrackReconciler();
+    final reconciler = combinedCleaning
+        ? multiTrackReconciler ?? MultiTrackReconciler()
+        : MultiTrackReconciler();
     final next = await reconciler.reconcile(
       loadedFiles,
       previous: prev.needsReconcile ? null : prev,
@@ -668,12 +705,18 @@ class RecordingPipeline {
     final files = await store.loadAll(refresh: true);
     if (files.isEmpty) return false;
     final cleanSes = sessionId?.trim() ?? '';
+    bool sameSession(String value, RecordingSourceLane source) =>
+        source == RecordingSourceLane.ble
+        ? CardFile.sessionKey(value) == CardFile.sessionKey(cleanSes)
+        : value.trim() == cleanSes;
     final candidates = [
       for (final f in files)
         if (!f.isExternalImported &&
             (cleanSes.isEmpty ||
-                f.session.trim() == cleanSes ||
-                f.segments.any((s) => s.sessionId.trim() == cleanSes)) &&
+                sameSession(f.session, f.resolvedSourceLane) ||
+                f.segments.any(
+                  (s) => sameSession(s.sessionId, f.resolvedSourceLane),
+                )) &&
             (lane == null || f.resolvedSourceLane == lane))
           f,
     ];
@@ -711,9 +754,10 @@ class RecordingPipeline {
   /// 关键特性：
   /// - 不访问蓝牙文件接口（不打断正在进行的 `realtime.open` 音频推流）；
   /// - 内部按 FIFO 排队串行推理，多片到达或刚巧遇到前序任务收尾时等待执行，绝不丢片；
-  /// - 本阶段只做本地转写与本地声纹推测并保存原始信息，**不调用云端文本润色与云端分段总结**。
+  /// - 默认由后续滚动整理统一处理。仅开启润色时，直接润色本次本地转写。
   Future<RecordingFile> ingestLiveSlice(
     LiveAudioSlice slice, {
+    ({bool polish, bool summary})? atStart,
     void Function(PipelineProgress progress)? onProgress,
   }) {
     final completer = Completer<RecordingFile>();
@@ -723,6 +767,7 @@ class RecordingPipeline {
       try {
         final result = await _ingestLiveSliceUnlocked(
           slice,
+          atStart: atStart,
           onProgress: onProgress,
         );
         completer.complete(result);
@@ -737,6 +782,7 @@ class RecordingPipeline {
 
   Future<RecordingFile> _ingestLiveSliceUnlocked(
     LiveAudioSlice slice, {
+    ({bool polish, bool summary})? atStart,
     void Function(PipelineProgress progress)? onProgress,
   }) async {
     final existing = await store.load(slice.sliceKey);
@@ -762,6 +808,7 @@ class RecordingPipeline {
     final file = existing ??
         RecordingFile(
           deviceName: slice.sliceKey,
+          captureId: slice.sessionId,
           session: sessionKey,
           seq: slice.sliceIndex + 1,
           startAtMs: slice.startAtMs,
@@ -774,6 +821,7 @@ class RecordingPipeline {
           sourceLane: resolvedLane,
           sourceDeviceLabel: resolvedLabel,
         );
+    _applyOutputPreferences(file, atStart: atStart);
     file
       ..apmPath = slice.wavPath
       ..wavPath = slice.wavPath
@@ -903,9 +951,8 @@ class RecordingPipeline {
 
       if (!_autoTranscribe) {
         file
-          ..segments = [_buildLocalSliceSegment(file, slice)]
-          ..stage = RecordingStage.ready
-          ..error = null;
+          ..stage = RecordingStage.transcribing
+          ..error = '自动转录已关闭，未执行本地转写';
         await store.save(file);
         return file;
       }
@@ -1022,7 +1069,10 @@ class RecordingPipeline {
         await store.save(file);
       }
 
-      // 本阶段不做云端文本润色：直接用本地原始转写构建切片记录进入 Timeline
+      _applyOutputPreferences(file);
+      if (file.allowPolish && !file.allowSummary) {
+        await _polishFile(file);
+      }
       file
         ..segments = [_buildLocalSliceSegment(file, slice)]
         ..stage = RecordingStage.ready
@@ -1208,6 +1258,12 @@ class RecordingPipeline {
     void Function(PipelineProgress progress)? onProgress,
   }) async {
     var recovered = 0;
+    bool needsRecheck(RecordingFile file) =>
+        file.deviceName.startsWith('LIVE_') &&
+        file.utterances.isEmpty &&
+        file.turns.isEmpty &&
+        !file.segments.any(SectionCopy.hasStoredText);
+
     final initial = await store.loadAll(refresh: true);
     // 先清理同 wavPath 下已被完整转写兄弟条目替代的残留半成品副本
     final readyWavs = <String>{
@@ -1220,8 +1276,7 @@ class RecordingPipeline {
           f.wavPath!,
     };
     for (final f in initial) {
-      if (f.deviceName.startsWith('LIVE_') &&
-          f.utterances.isEmpty &&
+      if (needsRecheck(f) &&
           f.wavPath != null &&
           readyWavs.contains(f.wavPath)) {
         await store.remove(f.deviceName);
@@ -1231,8 +1286,7 @@ class RecordingPipeline {
 
     final all = await store.loadAll(refresh: true);
     final candidates = all.where((f) {
-      if (!f.deviceName.startsWith('LIVE_')) return false;
-      if (f.utterances.isNotEmpty) return false;
+      if (!needsRecheck(f)) return false;
       final wp = f.wavPath;
       return wp != null && wp.isNotEmpty && File(wp).existsSync();
     }).toList()
@@ -1367,6 +1421,17 @@ class RecordingPipeline {
         baseDir: liveAudioBaseDir,
       );
       final localFiles = await store.loadAll(refresh: true);
+      final noPolish = <String>{};
+      final noSummary = <String>{};
+      for (final f in localFiles) {
+        if (f.resolvedSourceLane != RecordingSourceLane.ble ||
+            f.captureId == null || !CardFile.isHexSession(f.session)) {
+          continue;
+        }
+        final key = CardFile.sessionKey(f.session);
+        if (!f.allowPolish) noPolish.add(key);
+        if (!f.allowSummary) noSummary.add(key);
+      }
 
       var downloaded = 0;
       var ready = 0;
@@ -1394,6 +1459,10 @@ class RecordingPipeline {
           continue;
         }
         final file = existing ?? _newFile(source);
+        // 断档后补传的同一录音仍受当初选择的“只要原文”等限制。
+        final session = CardFile.sessionKey(file.session);
+        if (noPolish.contains(session)) file.allowPolish = false;
+        if (noSummary.contains(session)) file.allowSummary = false;
         await _reconcileStoredSessionForFile(file);
         try {
           final didDownload = await _processFile(
@@ -1762,8 +1831,10 @@ class RecordingPipeline {
       );
     }
 
+    _applyOutputPreferences(file);
     var didDownload = false;
-    var hasAuthoritativeStartAt = (source?.startAtSec != null) || file.timeSynced;
+    var hasAuthoritativeStartAt =
+        (source?.startAtSec != null) || file.timeSynced;
     final extraChildFiles = <RecordingFile>[];
     final dir = await store.dirFor(file.deviceName);
     if (!await dir.exists()) await dir.create(recursive: true);
@@ -1843,6 +1914,8 @@ class RecordingPipeline {
               existingChild ??
               RecordingFile(
                 deviceName: partName,
+                allowPolish: file.allowPolish,
+                allowSummary: file.allowSummary,
                 session: file.session,
                 seq: file.seq + k,
                 startAtMs: part.startAtSec != null
@@ -2230,7 +2303,11 @@ class RecordingPipeline {
     // 直接落地干净的本地确定性分段，消除同一段录音被云端大模型重复处理 3 次！
     final deferCloudToRolling =
         skipLegacyCloudPolishWhenRollingActive && rollingCleaner != null;
-    if (deferCloudToRolling) {
+    _applyOutputPreferences(file);
+    if (deferCloudToRolling || !file.allowSummary) {
+      if (file.allowPolish && !file.allowSummary) {
+        await _polishFile(file);
+      }
       if (file.segments.isEmpty) {
         file.segments = _buildDeterministicFileSegments(file);
       }
@@ -2244,7 +2321,8 @@ class RecordingPipeline {
 
     // 7) 云端窗口润色：失败不推翻本地数据，只标 stale 供界面提示
     final polisher = polish;
-    if (_cleanSpeech &&
+    if (autoPolish &&
+        file.allowPolish &&
         polisher != null &&
         polisher.configured &&
         file.utterances.isNotEmpty) {
@@ -2253,24 +2331,16 @@ class RecordingPipeline {
         ..stage = RecordingStage.polishing
         ..error = null;
       await store.save(file);
-      try {
-        final result = await polisher.polish(
-          file,
-          save: () => store.save(file),
-        );
-        file
-          ..polishStale = result.stale
-          ..polishedThroughSlice = result.polishedThroughSlice;
-      } on Object {
-        // 本地原文已经完整：润色失败只影响"清洗版"，下次可重试
-        file.polishStale = true;
-      }
+      await _polishFile(file);
       await store.save(file);
     }
 
     // 8) 阶段总结/话题分段：云端失败时由协调器用原文兜底，不丢段
     final segmenter = segments;
-    if (segmenter != null && file.segments.isEmpty) {
+    if (autoSummary &&
+        file.allowSummary &&
+        segmenter != null &&
+        file.segments.isEmpty) {
       report(PipelineStage.summarizing, text: '正在整理话题分段');
       file
         ..stage = RecordingStage.summarizing
@@ -2294,6 +2364,26 @@ class RecordingPipeline {
       ..error = null;
     await store.save(file);
     report(PipelineStage.done, text: '处理完成（${fileIndex + 1}/$fileTotal）');
+  }
+
+  Future<void> _polishFile(RecordingFile file) async {
+    final polisher = polish;
+    if (!autoPolish ||
+        !file.allowPolish ||
+        polisher == null ||
+        !polisher.configured ||
+        file.utterances.isEmpty) {
+      return;
+    }
+    try {
+      final result = await polisher.polish(file, save: () => store.save(file));
+      file
+        ..polishStale = result.stale
+        ..polishedThroughSlice = result.polishedThroughSlice;
+    } on Object {
+      // 本地原文已经完整：润色失败只影响"清洗版"，下次可重试
+      file.polishStale = true;
+    }
   }
 
   List<SegmentRecord> _buildDeterministicFileSegments(RecordingFile file) {
@@ -2662,10 +2752,7 @@ class RecordingPipeline {
   static int _startSecond(CardFile file) =>
       file.startAtSec ?? file.createdAtSec ?? 0;
 
-  static final RegExp _validHexSessionRe = RegExp(r'^[0-9A-Fa-f]{8}$');
-
-  static bool isValidHexSession(String? session) =>
-      session != null && _validHexSessionRe.hasMatch(session.trim());
+  static bool isValidHexSession(String? session) => CardFile.isHexSession(session);
 
   /// 排序待同步设备文件：
   /// - Omi Ring Buffer 保持 FIFO 起始偏移升序；
@@ -2680,7 +2767,7 @@ class RecordingPipeline {
       if (_omiRingStartSeq(f) != null) {
         ringFiles.add(f);
       } else if (isValidHexSession(f.session) && f.seq != null) {
-        final key = f.session!.trim().toUpperCase();
+        final key = CardFile.sessionKey(f.session);
         sessionBuckets.putIfAbsent(key, () => []).add(f);
       } else {
         looseFiles.add(f);
@@ -2724,7 +2811,7 @@ class RecordingPipeline {
     final bySession = <String, List<RecordingFile>>{};
     for (final f in files) {
       if (!isValidHexSession(f.session) || f.seq <= 0) continue;
-      final key = f.session.trim().toUpperCase();
+      final key = CardFile.sessionKey(f.session);
       bySession.putIfAbsent(key, () => []).add(f);
     }
 
@@ -2804,13 +2891,13 @@ class RecordingPipeline {
 
   Future<void> _reconcileStoredSessionForFile(RecordingFile file) async {
     if (!isValidHexSession(file.session)) return;
-    final key = file.session.trim().toUpperCase();
+    final key = CardFile.sessionKey(file.session);
     final all = await store.loadAll(refresh: true);
     final cohort = [
       for (final f in all)
         if (f.deviceName == file.deviceName)
           file
-        else if (f.session.trim().toUpperCase() == key)
+        else if (CardFile.sessionKey(f.session) == key)
           f,
     ];
     if (cohort.length < 2) return;

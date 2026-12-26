@@ -102,6 +102,9 @@ void main() {
       greaterThanOrEqualTo(RCDims.pageBottomPad),
     );
 
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('set-prompts')));
     await tester.pump();
     final setSubList = tester.widget<ListView>(

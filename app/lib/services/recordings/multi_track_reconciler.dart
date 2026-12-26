@@ -649,6 +649,13 @@ class MultiTrackReconciler {
     _SegmentCandidate a,
     _SegmentCandidate b,
   ) async {
+    // 不把仅需原文或仅开一项处理的录音送去云端做额外比对。
+    if (!a.file.allowPolish ||
+        !a.file.allowSummary ||
+        !b.file.allowPolish ||
+        !b.file.allowSummary) {
+      return null;
+    }
     final completion = chat;
     final isReady = ready?.call() ?? false;
     final model = modelResolver?.call().trim() ?? '';

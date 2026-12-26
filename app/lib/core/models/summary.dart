@@ -386,7 +386,7 @@ class SummaryCard {
 
   static SummaryCard fromJson(Map<String, dynamic> j) {
     final c = SummaryCard(id: j['id'] as String, time: j['time'] as String)
-      ..srcIds = (j['srcIds'] as List).cast<String>()
+      ..srcIds = List<String>.from(j['srcIds'] as List)
       ..endAtMs = (j['endAtMs'] as num?)?.toInt()
       ..rangeLabel = j['rangeLabel'] as String?
       ..state = SummaryState.done;
@@ -395,20 +395,16 @@ class SummaryCard {
     c.overview = j['overview'] as String?;
     c.structure = [
       for (final b in (j['structure'] as List? ?? []))
-        MapBranch(b['name'] as String, (b['leaves'] as List).cast<String>())
+        MapBranch(b['name'] as String, List<String>.from(b['leaves'] as List)),
     ];
     c.points = [
       for (final p in (j['points'] as List? ?? []))
-        InfoPoint(
-          p['t'] as String,
-          p['d'] as String,
-          [
-            for (final s in (p['src'] as List))
-              SourceRef(s[0] as String, s[1] as String, s[2] as String)
-          ],
-        )
+        InfoPoint(p['t'] as String, p['d'] as String, [
+          for (final s in (p['src'] as List))
+            SourceRef(s[0] as String, s[1] as String, s[2] as String),
+        ]),
     ];
-    c.todos = (j['todos'] as List? ?? []).cast<String>();
+    c.todos = List<String>.from(j['todos'] as List? ?? []);
     c.checkedTodos = {
       for (final idx in (j['doneTodos'] as List? ?? const []))
         if (idx is num) idx.toInt(),

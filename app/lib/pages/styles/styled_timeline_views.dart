@@ -21,6 +21,7 @@ import '../../widgets/firmware_update_banner.dart';
 import '../../widgets/photo_thumbnail.dart';
 import '../../widgets/quota_soft_banner.dart';
 import '../../widgets/recording_status_block.dart';
+import '../timeline_empty.dart';
 import 'styled_chrome.dart';
 
 /// Deterministic acoustic energy bar heights (`0.22..1.0`) derived from event data.
@@ -820,8 +821,11 @@ class _BraunFieldHome extends StatelessWidget {
                 child: Text(
                   store.filter == FeedFilter.summary
                       ? '暂无总结，点击「多选总结」生成'
-                      : '还没有录音记录',
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF5C5B53)),
+                      : hiddenRecordingHint(store) ?? '还没有录音记录',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF5C5B53),
+                  ),
                 ),
               ),
             )
@@ -1517,12 +1521,18 @@ class _ChronosHome extends StatelessWidget {
                     radius: 12,
                   ),
                 if (widgets.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 48),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 48),
                     child: Center(
                       child: Text(
-                        '该时段暂无录音记录',
-                        style: TextStyle(
+                        hiddenRecordingHint(
+                              store,
+                              dayOffset: dayFilter == 'all'
+                                  ? null
+                                  : (dayFilter == 'today' ? 0 : 1),
+                            ) ??
+                            '该时段暂无录音记录',
+                        style: const TextStyle(
                           fontSize: 14,
                           color: Color(0xFF525968),
                         ),
@@ -1932,8 +1942,11 @@ class _FolioHome extends StatelessWidget {
                 child: Text(
                   store.filter == FeedFilter.summary
                       ? '暂无总结，点击「编纂总结」生成'
-                      : '还没有录音记录',
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF57534E)),
+                      : hiddenRecordingHint(store) ?? '还没有录音记录',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF57534E),
+                  ),
                 ),
               ),
             )
@@ -2342,8 +2355,11 @@ class _NocturneHome extends StatelessWidget {
                 child: Text(
                   store.filter == FeedFilter.summary
                       ? '暂无总结，点击「多选」生成'
-                      : '还没有录音记录',
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF8B92A1)),
+                      : hiddenRecordingHint(store) ?? '还没有录音记录',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF8B92A1),
+                  ),
                 ),
               ),
             )
@@ -2760,8 +2776,11 @@ class _AirHome extends StatelessWidget {
                 child: Text(
                   store.filter == FeedFilter.summary
                       ? '暂无总结，点击右上角「多选总结」生成'
-                      : '还没有录音记录',
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF475569)),
+                      : hiddenRecordingHint(store) ?? '还没有录音记录',
+                  style: const TextStyle(
+                    fontSize: 14,
+                    color: Color(0xFF475569),
+                  ),
                 ),
               ),
             )

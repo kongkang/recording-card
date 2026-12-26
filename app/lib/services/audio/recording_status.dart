@@ -5,11 +5,59 @@
 /// 无变化时静默，便于 UI 与测试按次数断言。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 enum RecordingPhase { idle, recording, syncing, transcribing, error }
 
+/// 本机和实时蓝牙共用 16 kHz 单声道输入。只保留最近的音量，不保留音频。
+/// 独立通知波形，避免每一帧触发列表和设置页重建。
+class RecordingLevels extends ChangeNotifier {
+  static const _samplesPerBar = 1280; // 80 ms
+  final _levels = List<double>.filled(56, 0);
+  int _count = 0;
+  double _energy = 0;
+  int _cursor = 0;
+
+  int get length => _levels.length;
+  double operator [](int i) => _levels[(_cursor + i) % length];
+
+  void addPcm(Uint8List pcm) {
+    if (!hasListeners) return;
+    final bytes = ByteData.sublistView(pcm);
+    var changed = false;
+    for (var i = 0; i + 1 < pcm.length; i += 2) {
+      final sample = bytes.getInt16(i, Endian.little);
+      _energy += sample * sample;
+      if (++_count < _samplesPerBar) continue;
+      final rms = math.sqrt(_energy / _count);
+      _levels[_cursor] = math.sqrt(rms / 12000).clamp(0.0, 1.0);
+      _cursor = (_cursor + 1) % length;
+      _count = 0;
+      _energy = 0;
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
+  void reset() {
+    _levels.fillRange(0, length, 0);
+    _count = _cursor = 0;
+    _energy = 0;
+    notifyListeners();
+  }
+}
+
 class RecordingStatusController extends ChangeNotifier {
+  final levels = RecordingLevels();
+
+  @override
+  void dispose() {
+    levels.dispose();
+    super.dispose();
+  }
+
   RecordingPhase _phase = RecordingPhase.idle;
   String? _lastError;
   String? _detail;
@@ -65,6 +113,7 @@ class RecordingStatusController extends ChangeNotifier {
 
   /// 开始（或重启）一次录音会话，清空上一轮错误与待处理计数。
   void startRecording() {
+    levels.reset();
     _sessionActive = true;
     _elapsedSeconds = 0;
     _commit(
@@ -134,7 +183,8 @@ class RecordingStatusController extends ChangeNotifier {
   }) {
     if (_sessionActive) {
       _commit(
-        phase: (_phase == RecordingPhase.recording ||
+        phase:
+            (_phase == RecordingPhase.recording ||
                 _phase == RecordingPhase.transcribing)
             ? null
             : RecordingPhase.recording,
@@ -158,10 +208,7 @@ class RecordingStatusController extends ChangeNotifier {
   /// 录音中更新切片进度副标题（如「第 1 片本地转写中…」「已存 1 片」），不改变 recording 相位。
   void setRecordingDetail(String? detail) {
     if (!_sessionActive || _phase != RecordingPhase.recording) return;
-    _commit(
-      detail: detail,
-      clearDetail: detail == null || detail.isEmpty,
-    );
+    _commit(detail: detail, clearDetail: detail == null || detail.isEmpty);
   }
 
   /// 设备计时同步：Timeline 顶部状态块据此显示「已录 h:mm:ss」。
@@ -213,7 +260,8 @@ class RecordingStatusController extends ChangeNotifier {
     if (active) {
       if (_sessionActive) {
         _commit(
-          phase: (_phase == RecordingPhase.recording ||
+          phase:
+              (_phase == RecordingPhase.recording ||
                   _phase == RecordingPhase.transcribing)
               ? null
               : RecordingPhase.recording,
@@ -289,7 +337,8 @@ class RecordingStatusController extends ChangeNotifier {
       _progress = progress.clamp(0.0, 1.0).toDouble();
     }
 
-    final changed = _phase != phaseBefore ||
+    final changed =
+        _phase != phaseBefore ||
         _pendingSlices != pendingBefore ||
         _syncDone != syncDoneBefore ||
         _syncTotal != syncTotalBefore ||

@@ -416,6 +416,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('set-developer')), findsNothing);
     expect(find.byKey(const Key('set-data-management')), findsOneWidget);
@@ -492,6 +495,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('set-data-management')),

@@ -267,6 +267,9 @@ void main() {
     // 1) Setting → 预设风格与提示词：保存 OS1 对话助手提示词
     await tester.tap(find.byKey(const Key('nav-setting')));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('set-prompts')));
     await tester.pumpAndSettle();
     final promptsScroll = find
@@ -329,6 +332,8 @@ void main() {
     // 2) 未传 gateway / cloudEnabled=false 时如实报错，不编造回复；打开并发送后可清空会话
     await tester.tap(find.byKey(const Key('crumb-back')));
     await tester.pump();
+    await tester.tap(find.byKey(const Key('crumb-back')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('nav-ai-sunrise')));
     await tester.pump();
     await tester.tap(find.byKey(const Key('ai-mode-chat')));

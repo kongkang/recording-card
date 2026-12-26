@@ -238,6 +238,9 @@ void main() {
       // 1) 进入 Setting -> 点击「界面风格」
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
       await scrollAndTap(find.byKey(const Key('set-ui-style')));
 
       // 验证二级子页底部留白 >= RCDims.pageBottomPad (48px)

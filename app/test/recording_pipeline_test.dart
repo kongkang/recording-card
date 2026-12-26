@@ -11,6 +11,9 @@ import 'package:recording_card/core/store/settings_store.dart';
 import 'package:recording_card/services/analysis/chat_completion.dart';
 import 'package:recording_card/services/audio/live_audio_recorder.dart';
 import 'package:recording_card/services/audio/recording_status.dart';
+import 'package:recording_card/services/audio/phone_mic_service.dart';
+import 'package:recording_card/services/segment/fast_topic_segment_agent.dart';
+import 'package:recording_card/services/segment/rolling_clean_segment_service.dart';
 import 'package:recording_card/services/polish/slice_polish_service.dart';
 import 'package:recording_card/services/recordings/recording_pipeline.dart';
 import 'package:recording_card/services/recordings/recording_store.dart';
@@ -111,6 +114,8 @@ class _FakeModels implements SpeechModelProvider {
 
 class _FakeChat implements ChatCompletion {
   bool fail = false;
+  int polishCalls = 0;
+  int summaryCalls = 0;
 
   @override
   Future<String> complete(
@@ -122,8 +127,10 @@ class _FakeChat implements ChatCompletion {
     if (fail) throw Exception('注入润色失败');
     final content = messages.last.content.trim();
     if (!content.startsWith('[')) {
+      summaryCalls++;
       return jsonEncode({'title': '事件', 'overview': '事件概述'});
     }
+    polishCalls++;
     final payload = jsonDecode(content) as List;
     return jsonEncode([
       for (final s in payload)
@@ -185,6 +192,54 @@ void main() {
 
   tearDown(() async {
     if (await root.exists()) await root.delete(recursive: true);
+  });
+
+  test('覆盖更新时保留只有段落正文的旧录音，不改写成静音', () async {
+    const start = 1730000000000;
+    const body = '周四交接时先核对库存，第二天再把明细发给同事。';
+    final wav = File('${root.path}/old.wav');
+    await wav.writeAsBytes(encodeWav(Float32List(16000)));
+    final file = RecordingFile(
+      deviceName: 'LIVE_old.WAV',
+      wavPath: wav.path,
+      session: 'old',
+      seq: 1,
+      startAtMs: start,
+      durationMs: 50000,
+      apmPath: '',
+      stage: RecordingStage.ready,
+      createdAtMs: start,
+      segments: [
+        SegmentRecord(
+          id: 'old-1',
+          sessionId: 'old',
+          index: 0,
+          startAtMs: start,
+          endAtMs: start + 50000,
+          title: '交接安排',
+          brief: '周四交接先核对库存',
+          longText: body,
+          status: SegmentStatus.closed,
+          legacy: true,
+        ),
+      ],
+    );
+    await store.save(file);
+    for (var boot = 0; boot < 2; boot++) {
+      store.clearMemoryCache();
+      await pipeline.sanitizeLegacyDirtyRecordings();
+      expect(await pipeline.reprocessSilentLiveSlices(), 0);
+      final loaded = (await store.loadAll(refresh: true)).single;
+      expect(loaded.segments.single.longText, body);
+      expect(loaded.segments.single.legacy, isTrue);
+      final app = AppStore(loadPersistedState: false)
+        ..bindRecordingStoreForTest(store);
+      addTearDown(app.dispose);
+      await app.refreshFromStore();
+      expect(app.events.single.longText, body);
+      expect(app.events.single.speakers, isNot('无语音'));
+      expect(app.feedEntries, isNotEmpty);
+    }
   });
 
   CardFile apm({
@@ -455,6 +510,181 @@ void main() {
     polish: SlicePolishService(chat: chat, model: 'test-model'),
     segments: SegmentBuildService(chat: chat, model: 'test-model'),
   );
+
+  for (final polish in [false, true]) {
+    for (final summary in [false, true]) {
+      test('本地原文始终保留，自动润色=$polish，自动总结=$summary', () async {
+        final settings = SettingsStore(store: InMemoryStore());
+        addTearDown(settings.dispose);
+        if (!polish && !summary) {
+          await settings.setOriginalOnly(true);
+        } else {
+          await settings.setValue(SettingsStore.polishKey, polish);
+          await settings.setValue(SettingsStore.summaryKey, summary);
+        }
+        final p = withSettings(settings);
+        gateway.deviceFiles = [apm()];
+        final report = await p.sync();
+        expect(report.ready, 1);
+        final f = (await store.loadAll(refresh: true)).single;
+        expect(f.utterances.first.text, '第一句话');
+        expect(f.segments, isNotEmpty);
+        expect(f.allowPolish, polish);
+        expect(f.allowSummary, summary);
+        expect(chat.polishCalls > 0, polish);
+        expect(chat.summaryCalls > 0, summary);
+      });
+    }
+  }
+
+  test('原文录音断线后补传卡端文件，仍跳过自动润色与总结', () async {
+    final settings = SettingsStore(store: InMemoryStore());
+    addTearDown(settings.dispose);
+    final p = withSettings(settings);
+    const start = 1730000000000;
+    await store.save(RecordingFile(
+      deviceName:'LIVE_A.WAV',session:'abc12345',seq:1,startAtMs:start,
+      createdAtMs:start,durationMs:2000,apmPath:'',sourceLane:'ble',
+      captureId:'stream',stage:RecordingStage.ready,allowPolish:false,allowSummary:false,
+    ));
+    gateway.deviceFiles = const [
+      CardFile(name:'A.APM',size:1000,session:'ABC12345',seq:1,startAtSec:1730000000,synced:true),
+    ];
+    final report = await p.sync();
+    expect(report.ready,1);
+    final card=(await store.load('A.APM'))!;
+    expect(card.utterances,isNotEmpty);
+    expect(card.allowSummary||card.allowPolish,isFalse);
+    expect(chat.polishCalls+chat.summaryCalls,0);
+  });
+
+  test('录音开始选择原文，尾片和重启后补转都不能自动润色或总结', () async {
+    final settings = SettingsStore(store: InMemoryStore());
+    addTearDown(settings.dispose);
+    await settings.setOriginalOnly(true);
+    final p = withSettings(settings);
+    final atStart = p.outputPreferences;
+    await settings.setOriginalOnly(false);
+    final path = '${root.path}/source.wav';
+    final pcm = Float32List.fromList([
+      for (var i = 0; i < 32000; i++) (i % 100 - 50) * 0.005,
+    ]);
+    await File(path).writeAsBytes(encodeWav(pcm));
+    final slice = LiveAudioSlice(
+      sessionId: 'phone-1',
+      sliceIndex: 0,
+      startAtMs: 1730000000000,
+      durationMs: 2000,
+      wavPath: path,
+    );
+    await p.storeLiveSlicePending(slice, atStart: atStart);
+    final restarted = withSettings(settings);
+    await restarted.processPending();
+    final f = (await store.loadAll(refresh: true)).single;
+    expect(f.stage, RecordingStage.ready);
+    expect(f.utterances, isNotEmpty);
+    expect(f.allowPolish || f.allowSummary, isFalse);
+    expect(chat.polishCalls + chat.summaryCalls, 0);
+  });
+
+  test('仅原文的录音永不进入滚动清洗和话题请求，重开开关不追溯', () async {
+    final settings = SettingsStore(store: InMemoryStore());
+    addTearDown(settings.dispose);
+    var rollingCalls = 0;
+    var topicCalls = 0;
+    final p = RecordingPipeline(
+      gateway: gateway,
+      store: store,
+      engine: engine,
+      models: models,
+      settings: settings,
+      polish: SlicePolishService(chat: chat, model: 'polish'),
+      segments: SegmentBuildService(chat: chat, model: 'segment'),
+      rollingCleaner: RollingCleanSegmentService(
+        chat: _CountingChat(() => rollingCalls++),
+        model: 'rolling',
+        resolveRoot: store.root,
+      ),
+      topicAgent: FastTopicSegmentAgent(
+        chat: _CountingChat(() => topicCalls++),
+        model: 'topic',
+      ),
+    );
+    engine.text = '本周四交接时先核对库存，明天把清单发给同事。';
+    await settings.setOriginalOnly(true);
+    gateway.deviceFiles = [apm()];
+    await p.sync();
+    expect(await p.hasReadyRollingCleanTrigger(), isFalse);
+    expect(await p.runRollingClean(sessionJustEnded: true), isNull);
+    expect(await p.evaluateTopicSegmentation(sessionJustEnded: true), isNull);
+    await settings.setOriginalOnly(false);
+    expect(await p.runRollingClean(sessionJustEnded: true), isNull);
+    expect(await p.evaluateTopicSegmentation(sessionJustEnded: true), isNull);
+    expect(rollingCalls + topicCalls + chat.polishCalls + chat.summaryCalls, 0);
+    // 正对照：只开总结时，新录音走话题模型，不能经过联合润色。
+    await settings.setValue(SettingsStore.polishKey, false);
+    gateway.deviceFiles = [apm(name: 'new.APM', startAtSec: 1730000600)];
+    await p.sync();
+    await p.runRollingClean(sessionJustEnded: true);
+    await p.evaluateTopicSegmentation(sessionJustEnded: true);
+    expect(topicCalls, greaterThan(0));
+    expect(chat.polishCalls + rollingCalls, 0);
+    expect((await store.load('new.APM'))!.turns, isEmpty);
+  });
+
+  test('两次本机启停分别写入两个 WAV，落盘重开仍按两次录音显示', () async {
+    final settings = SettingsStore(store: InMemoryStore());
+    addTearDown(settings.dispose);
+    await settings.setOriginalOnly(true);
+    final p = withSettings(settings);
+    final recorder = PhoneMicRecorder(
+      sliceRootDir: () async => Directory('${root.path}/pcm'),
+    );
+    addTearDown(recorder.dispose);
+    final slices = <LiveAudioSlice>[];
+    final sub = recorder.slices.listen(slices.add);
+    addTearDown(sub.cancel);
+    for (final n in [1, 2]) {
+      await recorder.start(startedAt: DateTime(2026, 12, 20, 10, n));
+      final pcm = Uint8List(32000);
+      final bytes = ByteData.sublistView(pcm);
+      for (var i = 0; i < 16000; i++) {
+        bytes.setInt16(i * 2, (i % 100 - 50) * 100, Endian.little);
+      }
+      recorder.ingestPcm(pcm);
+      await recorder.flushActiveSlice();
+      recorder.ingestPcm(pcm);
+      await recorder.stop();
+      await recorder.pendingSliceWrites;
+    }
+    expect(slices, hasLength(4));
+    for (final s in slices) {
+      await p.storeLiveSlicePending(s);
+    }
+    await settings.setOriginalOnly(false);
+    await p.processPending();
+    final app = AppStore(loadPersistedState: false)
+      ..bindRecordingStoreForTest(
+        RecordingStore(
+          root: root,
+          jsonStore: JsonStore(store: InMemoryStore()),
+        ),
+      );
+    addTearDown(app.dispose);
+    await app.refreshFromStore();
+    expect(app.recordingFiles, hasLength(4));
+    expect(app.recordingTakes, hasLength(2));
+    for (final t in app.recordingTakes) {
+      expect(t.parts, hasLength(2));
+      expect(t.durationMs, 2000);
+      for (final part in t.parts) {
+        expect(part.file.utterances, isNotEmpty);
+        expect(await File(part.file.wavPath!).length(), 32044);
+        expect(part.file.allowSummary || part.file.allowPolish, isFalse);
+      }
+    }
+    expect(chat.polishCalls + chat.summaryCalls, 0);
+  });
 
   test('自动转录关闭：不跑 ASR，切片保留；开关恢复后 processPending 续跑', () async {
     final settings = SettingsStore(store: InMemoryStore());

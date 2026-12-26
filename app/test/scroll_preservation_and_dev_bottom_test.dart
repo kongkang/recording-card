@@ -52,6 +52,9 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
         find.byKey(const Key('setting-version')),
@@ -88,10 +91,13 @@ void main() {
       await pumpShell(tester, size: const Size(390, 844));
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
 
       final scrollableFinder = find
           .descendant(
-            of: find.byKey(const Key('setting-list')),
+            of: find.byKey(const Key('advanced-settings')),
             matching: find.byType(Scrollable),
           )
           .first;
@@ -236,11 +242,14 @@ void main() {
       await pumpShell(tester, size: const Size(1024, 768));
       await tester.tap(find.byKey(const Key('nav-setting')));
       await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+      await tester.tap(find.byKey(const Key('set-advanced')));
+      await tester.pumpAndSettle();
 
       final settingScroll = tester.state<ScrollableState>(
         find
             .descendant(
-              of: find.byKey(const Key('setting-list')),
+              of: find.byKey(const Key('advanced-settings')),
               matching: find.byType(Scrollable),
             )
             .first,
@@ -256,7 +265,7 @@ void main() {
         find.byKey(const Key('set-data-management')),
         200,
         scrollable: find.descendant(
-          of: find.byKey(const Key('setting-list')),
+          of: find.byKey(const Key('advanced-settings')),
           matching: find.byType(Scrollable),
         ),
       );
@@ -267,10 +276,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('setsub-scroll-data')), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('pb-setsub')));
+      await tester.pumpAndSettle();
       final leftAfterOpen = tester.state<ScrollableState>(
         find
             .descendant(
-              of: find.byKey(const Key('setting-list')),
+              of: find.byKey(const Key('advanced-settings')),
               matching: find.byType(Scrollable),
             )
             .first,

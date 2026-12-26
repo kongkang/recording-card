@@ -188,6 +188,36 @@ RecordEvent _makeEvent({
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('只剩隐藏录音时显示数量和找回入口，不误报没有录音', (tester) async {
+    final store = AppStore(
+      events: [
+        _makeEvent(
+          id: 'short',
+          dayOffset: 0,
+          time: '10:00',
+          dur: '2秒',
+          title: '试麦',
+          brief: '喂喂',
+        ),
+      ],
+      loadPersistedState: false,
+    );
+    await pumpShell(tester, store: store);
+    expect(find.textContaining('已隐藏 1 段录音'), findsOneWidget);
+    expect(find.textContaining('没有识别到语音'), findsNothing);
+    store.setShowTrivialClusters(true);
+    await tester.pump();
+    expect(find.textContaining('已隐藏 1 段录音'), findsNothing);
+    expect(
+      find.byKey(
+        Key(
+          'trivial-cluster-${(store.feedGroups.single.items.single as TrivialClusterCard).id}',
+        ),
+      ),
+      findsOneWidget,
+    );
+  });
+
   test('1. 总结卡按覆盖区间结尾时间点插入对应位置，且支持 JSON 持久化还原', () async {
     final model = SummaryModel();
     final events = [
@@ -696,6 +726,9 @@ void main() {
     await tester.pump();
 
     await tester.tap(find.byKey(const Key('nav-setting')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('set-advanced')));
+    await tester.tap(find.byKey(const Key('set-advanced')));
     await tester.pumpAndSettle();
     final cycleRow = find.byKey(const Key('set-transcribe-cycle'));
     await tester.ensureVisible(cycleRow);

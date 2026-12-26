@@ -288,7 +288,11 @@ void main() {
         MaterialApp(
           theme: testTheme(),
           home: Scaffold(
-            body: SettingPage(settings: settings, agentConfig: cfg),
+            body: SettingPage(
+              advanced: true,
+              settings: settings,
+              agentConfig: cfg,
+            ),
           ),
         ),
       );

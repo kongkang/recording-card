@@ -139,6 +139,7 @@ void main() {
     addTearDown(appStore.dispose);
 
     // 1) 开始录音，录满 2 分钟切片（已超过 1 分钟周期）
+    appStore.onLiveRecordingStarted();
     status.startRecording();
     final wav1 = await _writeDummyWav(root, 's1.wav', 60 * 1000);
     final wav2 = await _writeDummyWav(root, 's2.wav', 60 * 1000);
@@ -166,10 +167,18 @@ void main() {
     await appStore.transcribeAndOrganizePending(reason: 'view-resume');
     expect(engine.transcribeCalls, 0);
     expect(appStore.pendingLocalAudioCount, 2);
+    expect(appStore.lastCompletedFile, isNull);
 
     // 2) 停录后调用 finishLiveRecording，立刻触发待转写队列完成转写
     status.stopRecording();
-    await appStore.finishLiveRecording();
+    expect(await appStore.finishLiveRecording(), 2);
+    expect(appStore.recordingTakes, hasLength(1));
+    expect(
+      appStore.lastCompletedFile,
+      appStore.recordingTakes.single.parts.last.file.deviceName,
+    );
+    appStore.onLiveRecordingStarted();
+    expect(appStore.lastCompletedFile, isNull);
 
     expect(engine.transcribeCalls, greaterThanOrEqualTo(2));
     expect(appStore.pendingLocalAudioCount, 0);

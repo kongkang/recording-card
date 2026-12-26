@@ -34,6 +34,11 @@ class RawAudioPlayer extends StatefulWidget {
     this.padding = const EdgeInsets.only(bottom: 18),
     this.onFilePositionChanged,
     this.onAudioDeleted,
+    this.onCompleted,
+    this.directOnly = false,
+    this.timelineDurationMs,
+    this.timelineOffsetMs = 0,
+    this.onTimelineSeek,
   });
 
   /// 记录对应的设备文件名（绑定表的主键）。
@@ -56,6 +61,14 @@ class RawAudioPlayer extends StatefulWidget {
 
   final Directory? baseDir;
   final bool allowDelete;
+  final VoidCallback? onCompleted;
+  // 按需录音只允许播放当前文件，不能在缺失时回退到其它会话。
+  final bool directOnly;
+
+  /// 串联多个音频区间时，拖动进度条使用整次录音的时间。
+  final int? timelineDurationMs;
+  final int timelineOffsetMs;
+  final void Function(int elapsedMs, bool playing)? onTimelineSeek;
   final EdgeInsetsGeometry padding;
 
   /// 播放位置变化回调（相对 WAV 文件起点的毫秒数；停止归零时传 null）。
@@ -127,7 +140,10 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
       if (!mounted) return;
       final ms = p.inMilliseconds;
       final end = _clipEnd;
-      if (_playing && end > _clipStart && ms >= end) {
+      if ((widget.clipEndMs != null || widget.onCompleted == null) &&
+          _playing &&
+          end > _clipStart &&
+          ms >= end) {
         unawaited(_stopAtClipEnd());
         return;
       }
@@ -141,15 +157,18 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
       }
     });
     _completeSub = created.onPlayerComplete.listen((_) {
-      if (mounted) {
-        setState(() {
-          _playing = false;
-          _filePositionMs = _clipStart;
-          _dragRelMs = null;
-        });
-      }
+      if (!mounted || _loading) return;
+      setState(() {
+        _playing = false;
+        _filePositionMs = _clipStart;
+        _dragRelMs = null;
+      });
       widget.onFilePositionChanged?.call(null);
-      unawaited(created.seek(Duration(milliseconds: _clipStart)));
+      if (widget.onCompleted == null) {
+        unawaited(created.seek(Duration(milliseconds: _clipStart)));
+      } else {
+        widget.onCompleted!();
+      }
     });
     return created;
   }
@@ -208,18 +227,21 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
   }
 
   Future<void> _stopAtClipEnd() async {
+    final gen = _loadGen;
+    _playing = false;
     final player = _player;
     if (player != null) {
       await player.pause();
       await player.seek(Duration(milliseconds: _clipStart));
     }
-    if (!mounted) return;
+    if (!mounted || gen != _loadGen) return;
     setState(() {
       _playing = false;
       _filePositionMs = _clipStart;
       _dragRelMs = null;
     });
     widget.onFilePositionChanged?.call(null);
+    widget.onCompleted?.call();
   }
 
   Future<void> _load(int gen) async {
@@ -251,10 +273,12 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
     LiveSession? session;
     String? fallbackSessionPath;
     try {
-      session = await LiveAudioRecorder.sessionForFile(
-        widget.fileKey,
-        baseDir: widget.baseDir,
-      );
+      session = widget.directOnly
+          ? null
+          : await LiveAudioRecorder.sessionForFile(
+              widget.fileKey,
+              baseDir: widget.baseDir,
+            );
       if (session != null) {
         fallbackSessionPath = await LiveAudioRecorder.audioPathOf(
           session.id,
@@ -341,6 +365,15 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
     } catch (e) {
       if (mounted) setState(() => _error = '播放失败：$e');
     }
+  }
+
+  /// 进入其他可播放的详情页时暂停当前录音，防止两个原音同时播放。
+  Future<void> pausePlayback() async {
+    _pendingAutoPlay = false;
+    if (!_playing) return;
+    final gen = _loadGen;
+    await _player?.pause();
+    if (mounted && gen == _loadGen) setState(() => _playing = false);
   }
 
   Future<void> _toggle() async {
@@ -460,7 +493,11 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
       return const SizedBox(height: 44);
     }
     // 本地音频不存在（从未收到 / 已被清理）：如实说明，不假装能播
-    if (_audioPath == null) {
+    final missing = _audioPath == null;
+    final canSeekOtherParts =
+        widget.onTimelineSeek != null &&
+        (widget.timelineDurationMs ?? 0) > _clipDurationMs;
+    if (missing && !canSeekOtherParts) {
       return Padding(
         key: const Key('raw-audio-cleared'),
         padding: widget.padding,
@@ -469,7 +506,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
             Icon(Icons.mic_off_outlined, size: 16, color: c.ax),
             const SizedBox(width: 8),
             Text(
-              '原始录音已清理',
+              widget.directOnly ? '本机暂无这段音频' : '原始录音已清理',
               style: TextStyle(fontSize: 12.5, color: c.sec),
             ),
           ],
@@ -477,12 +514,16 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
       );
     }
 
-    final gaps = widget.gapCountOverride ??
+    final gaps =
+        widget.gapCountOverride ??
         (_usingDirectFile ? 0 : (_session?.gapCount ?? 0));
-    final totalMs = _clipDurationMs;
+    final totalMs = widget.timelineDurationMs ?? _clipDurationMs;
     final sliderMax = totalMs > 0 ? totalMs.toDouble() : 1.0;
-    final currentRelMs = (_dragRelMs ?? (_filePositionMs - _clipStart).toDouble())
-        .clamp(0.0, sliderMax);
+    final currentRelMs =
+        (_dragRelMs ??
+                (widget.timelineOffsetMs + _filePositionMs - _clipStart)
+                    .toDouble())
+            .clamp(0.0, sliderMax);
     final posDuration = Duration(milliseconds: currentRelMs.round());
     final totalDuration = Duration(milliseconds: totalMs);
 
@@ -506,17 +547,26 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
               children: [
                 Semantics(
                   button: true,
-                  label: _playing ? '暂停原始录音' : '播放原始录音',
+                  enabled: !missing,
+                  label: missing
+                      ? '这段音频不可用'
+                      : _playing
+                      ? '暂停原始录音'
+                      : '播放原始录音',
                   child: InkWell(
                     key: const Key('raw-audio-toggle'),
-                    onTap: _toggle,
+                    onTap: missing ? null : _toggle,
                     borderRadius: BorderRadius.circular(20),
                     child: Container(
                       width: 44,
                       height: 44,
                       alignment: Alignment.center,
                       child: Icon(
-                        _playing ? Icons.pause : Icons.play_arrow,
+                        missing
+                            ? Icons.mic_off_outlined
+                            : _playing
+                            ? Icons.pause
+                            : Icons.play_arrow,
                         size: 24,
                         color: c.label,
                       ),
@@ -538,13 +588,17 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        gaps > 0
+                        missing
+                            ? '此处缺少音频，可拖动到其他位置'
+                            : widget.directOnly
+                            ? '原始录音'
+                            : gaps > 0
                             ? '本机原始录音 · 中间有 $gaps 处中断'
                             : '本机原始录音 · 完整',
                         key: const Key('raw-audio-state'),
                         style: TextStyle(
                           fontSize: 11.5,
-                          color: gaps > 0 ? c.warn : c.sec,
+                          color: missing || gaps > 0 ? c.warn : c.sec,
                         ),
                       ),
                     ],
@@ -558,10 +612,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
                       foregroundColor: c.sec,
                       minimumSize: const Size(44, 44),
                     ),
-                    child: const Text(
-                      '清理',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                    child: const Text('清理', style: TextStyle(fontSize: 12)),
                   ),
                 if (widget.allowDelete && _confirmingDelete) ...[
                   TextButton(
@@ -572,10 +623,7 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
                       minimumSize: const Size(44, 44),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                     ),
-                    child: const Text(
-                      '取消',
-                      style: TextStyle(fontSize: 12),
-                    ),
+                    child: const Text('取消', style: TextStyle(fontSize: 12)),
                   ),
                   TextButton(
                     key: const Key('raw-audio-delete-confirm'),
@@ -587,7 +635,10 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
                     ),
                     child: const Text(
                       '确认清理',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -615,6 +666,12 @@ class RawAudioPlayerState extends State<RawAudioPlayer> {
                       : null,
                   onChangeEnd: totalMs > 0
                       ? (v) {
+                          final onSeek = widget.onTimelineSeek;
+                          if (onSeek != null) {
+                            setState(() => _dragRelMs = null);
+                            onSeek(v.round(), _playing);
+                            return;
+                          }
                           unawaited(
                             seekToFileMs(
                               _clipStart + v.round(),

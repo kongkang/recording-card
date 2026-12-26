@@ -23,12 +23,10 @@ snap = snap
   .replace(/<title>.*?<\/title>/, `<title>快照 ${ver} (${date}) · 录音卡</title>`)
   .replace('href="index.html"', 'href="../index.html"')
   .replace(/>当前版<\/button>/, `>快照 ${ver}</button><a class="ver-opt" href="../current.html" title="返回最新当前版">最新当前版</a>`)
-  .replaceAll('"rc-route-cur-v1"', `"rc-route-snap-${slug}"`)
-  .replaceAll('"rc-wifi-cur-v1"', `"rc-wifi-snap-${slug}"`)
-  .replaceAll('"rc-vp-cur-v1"', `"rc-vp-snap-${slug}"`)
+  .replace(/\b(rc-[a-zA-Z0-9-]+)-cur-v1\b/g, `$1-snap-${slug}`)
   .replaceAll('href="releases/', 'href="');
 
-fs.writeFileSync(snapPath, snap, 'utf8');
+fs.writeFileSync(snapPath, snap, { encoding: 'utf8', flag: 'wx' });
 
 function updateSnapRegistry(filePath, prefix) {
   let html = fs.readFileSync(filePath, 'utf8');

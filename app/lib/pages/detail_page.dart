@@ -33,11 +33,13 @@ class DetailPage extends StatefulWidget {
   const DetailPage({
     super.key,
     required this.eventId,
+    this.initialRaw = false,
     this.showPaneBack = false,
     this.backLabel,
   });
 
   final String eventId;
+  final bool initialRaw;
 
   /// 宽屏双栏：面板内返回按钮（窄屏走顶栏面包屑）
   final bool showPaneBack;
@@ -189,7 +191,7 @@ class _DetailEntriesMemo {
 }
 
 class _DetailPageState extends State<DetailPage> {
-  String _tab = 'dlg'; // dlg | raw | refs
+  late String _tab = widget.initialRaw ? 'raw' : 'dlg'; // dlg | raw | refs
   final GlobalKey<RawAudioPlayerState> _playerKey =
       GlobalKey<RawAudioPlayerState>();
   final ValueNotifier<int?> _activeFilePosMs = ValueNotifier<int?>(null);
@@ -210,6 +212,7 @@ class _DetailPageState extends State<DetailPage> {
   void didUpdateWidget(covariant DetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.eventId != widget.eventId) {
+      _tab = widget.initialRaw ? 'raw' : 'dlg';
       _activeFilePosMs.value = null;
       _selectedMergedSliceIdx = 0;
       _nocturneScrubIdx = 4;

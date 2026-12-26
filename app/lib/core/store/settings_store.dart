@@ -1,4 +1,4 @@
-/// 设置页开关状态 —— 6 个开关的分组定义 + 本地持久化。
+/// 设置页开关状态 —— 常用设置和高级设置共享同一组本地偏好。
 ///
 /// 为什么单独成 store：开关状态原来写死在页面 State 里，切 Tab 重建就复位。
 /// 这里把「开关清单（顺序/文案）」「当前值」「落盘」集中到一处：
@@ -53,8 +53,50 @@ class SettingsStore extends ChangeNotifier {
   final KeyValueStore _store;
   final Map<String, bool> _values = <String, bool>{};
   final Set<String> _touched = <String>{};
+  final Set<String> _unsaved = {};
+  bool get hasUnsavedChanges => _unsaved.isNotEmpty;
+
+  Future<void> retrySaving() async {
+    for (final key in _unsaved.toList()) {
+      await _save(key, value(key));
+    }
+  }
+
   bool _loaded = false;
   bool _disposed = false;
+
+  static const demandKey = 'rc.set.record.demand';
+  static const originalKey = 'rc.set.trans.original';
+  static const summaryKey = 'rc.set.trans.summary';
+  static const polishKey = 'rc.set.trans.clean';
+  static const transcribeKey = 'rc.set.trans.auto';
+  static const _defaults = {
+    demandKey: false,
+    originalKey: false,
+    summaryKey: true,
+  };
+
+  bool get onDemand => value(demandKey);
+  bool get transcribe => value(transcribeKey);
+  bool get originalOnly =>
+      transcribe &&
+      (value(originalKey) || (!value(polishKey) && !value(summaryKey)));
+  bool get autoPolish => transcribe && !originalOnly && value(polishKey);
+  bool get autoSummary => transcribe && !originalOnly && value(summaryKey);
+
+  // 只要原文是总开关。保留之前的单项选择，关闭总开关后恢复。
+  Future<void> setOriginalOnly(bool on) async {
+    if (on) {
+      await setValue(originalKey, true);
+      await setValue(transcribeKey, true);
+    } else {
+      if (!value(polishKey) && !value(summaryKey)) {
+        await setValue(polishKey, true);
+        await setValue(summaryKey, true);
+      }
+      await setValue(originalKey, false);
+    }
+  }
 
   /// 分组与顺序（UI 渲染、测试锚点 `sw-<索引>` 都以它为准）。
   ///
@@ -64,13 +106,13 @@ class SettingsStore extends ChangeNotifier {
       title: '转录与清洗',
       items: <SettingsSwitchItem>[
         SettingsSwitchItem(
-          key: 'rc.set.trans.auto',
+          key: transcribeKey,
           label: '自动转录',
           defaultValue: true,
           semanticLabel: '自动转录开关',
         ),
         SettingsSwitchItem(
-          key: 'rc.set.trans.clean',
+          key: polishKey,
           label: '自动清洗口语',
           defaultValue: true,
           semanticLabel: '自动清洗口语开关',
@@ -113,14 +155,14 @@ class SettingsStore extends ChangeNotifier {
   /// 不抛异常——设置页不该因为存储不可用而白屏。
   Future<void> load() async {
     final next = <String, bool>{};
-    for (final item in items) {
+    for (final key in [...items.map((i) => i.key), ..._defaults.keys]) {
       bool? stored;
       try {
-        stored = await _store.getBool(item.key);
+        stored = await _store.getBool(key);
       } catch (e) {
-        debugPrint('[settings] 读取 ${item.key} 失败，用默认值: $e');
+        debugPrint('[settings] 读取 $key 失败，用默认值: $e');
       }
-      next[item.key] = stored ?? item.defaultValue;
+      next[key] = stored ?? defaultValueOf(key);
     }
     // 本次运行内用户已改过的键不让盘里的旧值覆盖（避免异步 load 回来时
     // 把用户刚点的开关弹回去）
@@ -141,6 +183,7 @@ class SettingsStore extends ChangeNotifier {
 
   /// 定义里的默认值；未知键返回 false 并打日志（调用方写错 key 时可查）。
   static bool defaultValueOf(String key) {
+    if (_defaults.containsKey(key)) return _defaults[key]!;
     for (final item in items) {
       if (item.key == key) return item.defaultValue;
     }
@@ -148,16 +191,26 @@ class SettingsStore extends ChangeNotifier {
     return false;
   }
 
-  /// 写入并持久化（先更新内存 + 通知 UI，再落盘；落盘失败只记日志）。
+  /// 先更新界面，保存失败时保留本次选择并允许重试。
   Future<void> setValue(String key, bool v) async {
     if (value(key) == v) return;
     _values[key] = v;
     _touched.add(key);
     if (!_disposed) notifyListeners();
+    await _save(key, v);
+  }
+
+  Future<void> _save(String key, bool v) async {
     try {
       await _store.setBool(key, v);
+      if (value(key) == v && _unsaved.remove(key) && !_disposed) {
+        notifyListeners();
+      }
     } catch (e) {
       debugPrint('[settings] 保存 $key 失败: $e');
+      if (value(key) == v && _unsaved.add(key) && !_disposed) {
+        notifyListeners();
+      }
     }
   }
 
@@ -168,9 +221,10 @@ class SettingsStore extends ChangeNotifier {
   Future<void> resetAll() async {
     _values.clear();
     _touched.clear();
-    for (final item in items) {
+    _unsaved.clear();
+    for (final key in [...items.map((i) => i.key), ..._defaults.keys]) {
       try {
-        await _store.remove(item.key);
+        await _store.remove(key);
       } catch (_) {
         // 忽略重置单个键异常
       }
