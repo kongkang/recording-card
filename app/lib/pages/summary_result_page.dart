@@ -7,16 +7,21 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/models/day_organization.dart';
 import '../core/models/record.dart';
 import '../core/models/summary.dart';
 import '../core/store/app_store.dart';
 import '../core/theme/tokens.dart';
+import '../services/ai/gemini_day_organizer.dart';
 import '../services/export/export.dart';
+import '../widgets/day_organization_sheet.dart';
 import '../widgets/photo_preview_sheet.dart';
 import '../widgets/photo_thumbnail.dart';
 import '../widgets/quick_speaker_sheet.dart';
 import '../widgets/speaker_suggestion_banner.dart';
 import '../widgets/store_scope.dart';
+
+part 'day_result_sections.dart';
 
 /// 吸顶 Tab 栏高度（原型 .stabs 行高 46）。
 const double _kTabsH = 46;
@@ -107,6 +112,7 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
   double _titleH = 76;
 
   String _tab = 'all'; // all | ov | map | pt | todo | ft | src
+  String? _restoredDayId;
   final Map<int, bool> _ptOpen = {};
   final Set<int> _todosDone = {};
   String? _hydratedSummaryId;
@@ -147,6 +153,20 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
     final cached = _memo;
     if (cached != null && cached.key == key) return cached;
 
+    if (card.day != null) {
+      return _memo = _SummaryMemo(
+        key: key,
+        allPhotos: const [],
+        leafMatches: const {},
+        pointPhotos: const [],
+        sourceEvents: const [],
+        sourcePhotoCounts: const {},
+        orderedSourceEvents: const [],
+        mergedFullTextSections: const [],
+        fullText: '',
+        subDescText: card.subDesc ?? '',
+      );
+    }
     final allPhotos = _ResultView._allActivePhotos(store, card);
     final leafMatches = _ResultView._leafPhotoMatches(card, allPhotos);
     final pointPhotos = [
@@ -266,6 +286,12 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
   }
 
   void _setTab(String k) {
+    final store = StoreScope.of(context);
+    if (store.summaryById(widget.summaryId)?.day != null) {
+      store.rememberDayTab(widget.summaryId, k);
+      final ctrl = PrimaryScrollController.maybeOf(context) ?? _fallbackScroll;
+      if (ctrl.positions.length == 1) ctrl.jumpTo(0);
+    }
     final pointCount =
         StoreScope.of(context).summaryById(widget.summaryId)?.points.length ?? 0;
     setState(() {
@@ -293,6 +319,7 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
       final snapshot = Set<int>.from(_todosDone);
       card.checkedTodos = snapshot;
       _memoryCheckedTodos[card.id] = snapshot;
+      if (card.day != null) StoreScope.of(context).saveDayChecks(card);
       unawaited(_persistTodosToPrefs(card.id, snapshot));
     });
   }
@@ -346,6 +373,10 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
       builder: (context, _) {
         final card = store.summaryById(widget.summaryId);
         if (card == null) return const SizedBox.shrink();
+        if (card.day != null && _restoredDayId != card.id) {
+          _restoredDayId = card.id;
+          _tab = store.dayResultTab(card.id);
+        }
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -370,7 +401,11 @@ class _SummaryResultPageState extends State<SummaryResultPage> {
                   ),
                 ),
               ),
-            if (card.state == SummaryState.generating)
+            if (card.day != null && card.state != SummaryState.done)
+              Expanded(
+                child: _DayProgress(store: store, card: card),
+              )
+            else if (card.state == SummaryState.generating)
               Expanded(
                 child: _GenView(
                   store: store,
@@ -894,6 +929,7 @@ class _ResultView extends StatelessWidget {
     _SummaryMemo memo,
   ) {
     final rc = context.rc;
+    if (card.day != null) return _daySections(context, store, card.day!);
     bool show(String k) => page._tab == 'all' || page._tab == k;
     final allPhotos = memo.allPhotos;
     final leafMatches = memo.leafMatches;
@@ -1563,7 +1599,10 @@ class _ExportButtonState extends State<_ExportButton> {
                 height: 14,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : const Text('导出'),
+            : const Text(
+                '导出',
+                style: TextStyle(fontFamilyFallback: rcFontFallback),
+              ),
       ),
     );
   }
@@ -1572,7 +1611,10 @@ class _ExportButtonState extends State<_ExportButton> {
     final store = StoreScope.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final initialAnchorRect = _computeShareOrigin();
-    var mode = TranscriptExportMode.aiOptimized;
+    final isDay = widget.card.day != null;
+    var mode = isDay
+        ? TranscriptExportMode.rawOriginal
+        : TranscriptExportMode.aiOptimized;
 
     final picked = await showModalBottomSheet<_ExportPick>(
       context: context,
@@ -1636,77 +1678,82 @@ class _ExportButtonState extends State<_ExportButton> {
                           ],
                         ),
                         Text(
-                          '均含第一部分「图文纪要」与第二部分「文字记录」',
+                          isDay
+                              ? '包含全天整理和本次对应的转写，不含图片。'
+                              : '均含第一部分「图文纪要」与第二部分「文字记录」',
                           style: TextStyle(fontSize: 12, color: sheetRc.sec),
                         ),
                         const SizedBox(height: 12),
-                        Text(
-                          '文字记录版本',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: sheetRc.sec,
+                        if (!isDay) ...[
+                          Text(
+                            '文字记录版本',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: sheetRc.sec,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            for (final entry in const [
-                              (
-                                mode: TranscriptExportMode.aiOptimized,
-                                key: Key('export-mode-ai'),
-                                label: 'AI 智能优化版',
-                              ),
-                              (
-                                mode: TranscriptExportMode.rawOriginal,
-                                key: Key('export-mode-raw'),
-                                label: '原文',
-                              ),
-                            ]) ...[
-                              Expanded(
-                                child: InkWell(
-                                  key: entry.key,
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () =>
-                                      setSheetState(() => mode = entry.mode),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: mode == entry.mode
-                                          ? sheetRc.ok.withValues(alpha: 0.14)
-                                          : sheetRc.bg,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: mode == entry.mode
-                                            ? sheetRc.ok
-                                            : sheetRc.sep,
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              for (final entry in const [
+                                (
+                                  mode: TranscriptExportMode.aiOptimized,
+                                  key: Key('export-mode-ai'),
+                                  label: 'AI 智能优化版',
+                                ),
+                                (
+                                  mode: TranscriptExportMode.rawOriginal,
+                                  key: Key('export-mode-raw'),
+                                  label: '原文',
+                                ),
+                              ]) ...[
+                                Expanded(
+                                  child: InkWell(
+                                    key: entry.key,
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: () =>
+                                        setSheetState(() => mode = entry.mode),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 8,
                                       ),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Text(
-                                      entry.label,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: mode == entry.mode
-                                            ? FontWeight.w700
-                                            : FontWeight.w500,
+                                      decoration: BoxDecoration(
                                         color: mode == entry.mode
-                                            ? sheetRc.okInk
-                                            : sheetRc.ink,
+                                            ? sheetRc.ok.withValues(alpha: 0.14)
+                                            : sheetRc.bg,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: mode == entry.mode
+                                              ? sheetRc.ok
+                                              : sheetRc.sep,
+                                        ),
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Text(
+                                        entry.label,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: mode == entry.mode
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: mode == entry.mode
+                                              ? sheetRc.okInk
+                                              : sheetRc.ink,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              if (entry.mode == TranscriptExportMode.aiOptimized)
-                                const SizedBox(width: 8),
+                                if (entry.mode ==
+                                    TranscriptExportMode.aiOptimized)
+                                  const SizedBox(width: 8),
+                              ],
                             ],
-                          ],
-                        ),
-                        const SizedBox(height: 12),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
                         Text(
                           '选择导出格式',
                           style: TextStyle(
@@ -1760,7 +1807,17 @@ class _ExportButtonState extends State<_ExportButton> {
                                               ),
                                             ),
                                             Text(
-                                              f.desc,
+                                              isDay
+                                                  ? switch (f.format) {
+                                                      ExportFormat.pdf =>
+                                                        'A4 排版',
+                                                      ExportFormat.markdown =>
+                                                        '纯文本标记',
+                                                      ExportFormat.image =>
+                                                        '完整长图 PNG',
+                                                      _ => f.desc,
+                                                    }
+                                                  : f.desc,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
@@ -2404,7 +2461,10 @@ class _TocButton extends StatelessWidget {
         minimumSize: Size.zero,
         textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
       ),
-      child: const Text('目录'),
+      child: const Text(
+        '目录',
+        style: TextStyle(fontFamilyFallback: rcFontFallback),
+      ),
     );
   }
 

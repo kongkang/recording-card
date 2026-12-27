@@ -23,6 +23,7 @@ import '../../core/store/agent_config_store.dart';
 import '../net/model_gateway.dart';
 import '../net/model_provider_store.dart';
 import '../voiceprint/joint_speaker_resolver.dart';
+import 'gemini_day_organizer.dart';
 import 'local_llm_models.dart';
 import 'local_llm_service.dart';
 import 'summary_checkpoint_store.dart';
@@ -81,6 +82,7 @@ class SummaryGenerator {
        _mapBatchTargetChars = math.max(1500, mapBatchTargetChars);
 
   final ModelGateway _gateway;
+  late final dayOrganizer = GeminiDayOrganizer(_gateway);
   final AgentConfigStore? _agentConfig;
   final LocalLlmService? _localLlm;
   final SummaryCheckpointStore? _checkpointStore;

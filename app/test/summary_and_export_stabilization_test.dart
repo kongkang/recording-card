@@ -763,6 +763,11 @@ void main() {
       await tester.pump();
       await tester.tap(find.byKey(const Key('chip-today')));
       await tester.pump();
+      // 今日默认先核对全天范围，改为手选后仍走原有的图文总结。
+      await tester.tap(find.byKey(const Key('generate-summary')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('day-manual')));
+      await tester.pumpAndSettle();
       await tapGenerate(tester);
       await finishGeneration(tester, model);
 

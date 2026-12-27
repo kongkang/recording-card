@@ -34,6 +34,7 @@ ExportDocument exportDocumentFromSummary(
           : '说话人 ${rawSpk.trim()}（推测）');
 
   List<ExportImageItem> photosForEvent(RecordEvent event) {
+    if (card.day != null) return const [];
     if (photosResolver != null) return photosResolver(event);
     return [
       for (final p in event.photos)
@@ -50,7 +51,10 @@ ExportDocument exportDocumentFromSummary(
   ];
 
   final sections = <ExportSection>[
-    const ExportSection(heading: '第一部分：图文纪要', isPartHeader: true),
+    ExportSection(
+      heading: card.day == null ? '第一部分：图文纪要' : '第一部分：全天整理',
+      isPartHeader: true,
+    ),
   ];
 
   final overviewText = transformText((card.overview ?? '').trim());
@@ -67,7 +71,7 @@ ExportDocument exportDocumentFromSummary(
   if (card.structure.isNotEmpty) {
     sections.add(
       ExportSection(
-        heading: '逻辑结构',
+        heading: card.day == null ? '逻辑结构' : '按话题整理',
         bullets: [
           for (final branch in card.structure)
             transformText(
@@ -113,8 +117,23 @@ ExportDocument exportDocumentFromSummary(
     sections.add(
       ExportSection(
         heading: '行动项',
-        bullets: [for (final t in card.todos) transformText(t)],
+        bullets: [
+          for (final (i, t) in card.todos.indexed)
+            if (card.day != null && card.checkedTodos.contains(i))
+              '已完成 · ${transformText(t)}'
+            else
+              transformText(t),
+        ],
         ordered: true,
+      ),
+    );
+  }
+
+  if (card.day case final day? when day.waiting.isNotEmpty) {
+    sections.add(
+      ExportSection(
+        heading: '等待中',
+        bullets: [for (final item in day.waiting) item.text],
       ),
     );
   }
@@ -131,12 +150,31 @@ ExportDocument exportDocumentFromSummary(
 
   sections.add(
     ExportSection(
-      heading: '第二部分：文字记录（${transcriptMode.label}）',
+      heading: card.day == null
+          ? '第二部分：文字记录（${transcriptMode.label}）'
+          : '第二部分：本次转写',
       isPartHeader: true,
     ),
   );
 
-  if (transcriptMode == TranscriptExportMode.aiOptimized) {
+  if (card.day case final day?) {
+    // 只导出经确认的逐句来源。不能从更新后的事件拼入未选中的转写、跨日内容或图片。
+    final lines = <String, List<String>>{};
+    for (final line in day.evidence) {
+      final text = line.resolve(eventsById[line.eventId]);
+      (lines[line.eventId] ??= []).add(
+        '${line.time} · ${text ?? '来源已变化，无法定位原话'}',
+      );
+    }
+    for (final id in card.srcIds) {
+      sections.add(
+        ExportSection(
+          heading: eventsById[id]?.title ?? '来源不可用',
+          body: lines[id]?.join('\n'),
+        ),
+      );
+    }
+  } else if (transcriptMode == TranscriptExportMode.aiOptimized) {
     var addedAnyEventTranscript = false;
     for (final e in orderedEvents) {
       final eventImages = photosForEvent(e);
@@ -174,10 +212,7 @@ ExportDocument exportDocumentFromSummary(
       );
       if (resolvedFull.isNotEmpty) {
         sections.add(
-          ExportSection(
-            heading: '全文（AI 智能优化版）',
-            body: resolvedFull,
-          ),
+          ExportSection(heading: '全文（AI 智能优化版）', body: resolvedFull),
         );
       }
     }
@@ -234,7 +269,9 @@ ExportDocument exportDocumentFromSummary(
     overview: overviewText,
     sections: sections,
     markdown: card.markdown ?? '',
-    transcriptMode: transcriptMode,
+    transcriptMode: card.day == null
+        ? transcriptMode
+        : TranscriptExportMode.rawOriginal,
     overviewImages: allScenePhotos.take(4).toList(growable: false),
   );
 }

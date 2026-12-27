@@ -18,6 +18,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../data/seed.dart';
+import '../../services/ai/day_input.dart';
+import '../../services/ai/gemini_day_organizer.dart';
 import '../../services/ai/local_llm_models.dart';
 import '../../services/ai/summary_checkpoint_store.dart';
 import '../../services/ai/summary_generator.dart';
@@ -42,12 +44,15 @@ import '../../services/segment/fast_topic_segment_agent.dart';
 import '../../services/segment/record_value_classifier.dart';
 import '../../services/voiceprint/joint_speaker_resolver.dart';
 import '../device/card_gateway.dart';
+import '../models/day_organization.dart';
 import '../models/record.dart';
 import '../models/recording.dart';
 import '../models/segment_view.dart';
 import '../models/summary.dart';
 import '../storage/storage.dart';
 import 'voiceprint_library_store.dart';
+
+part 'day_organization_store.dart';
 
 enum RootTab { timeline, setting }
 
@@ -541,6 +546,13 @@ class AppStore extends ChangeNotifier {
 
   List<RouteEntry> subStack = []; // 路由栈：总结↔记录互跳统一历史栈
   String? activeAgentAppId; // 时间轴顶部独立挂载的 Agent-App Tab ID
+  bool _manualDaySelection = false;
+  ({String id, String tab})? _dayTab;
+  DayEvidence? _pendingEvidence;
+  DayInput? _activeDayInput;
+  _DayPreview? _dayPreview;
+  ({String digest, String? error})? _dayAttempt;
+  void _notifyDayChanged() => notifyListeners();
   String? _pendingDetailSeekEventId;
   int? _pendingDetailSeekSec;
 
@@ -2087,7 +2099,13 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void openDetail(String id, {bool fresh = false, int? initialSeekSec}) {
+  void openDetail(
+    String id, {
+    bool fresh = false,
+    int? initialSeekSec,
+    DayEvidence? evidence,
+  }) {
+    _pendingEvidence = evidence;
     if (initialSeekSec != null && initialSeekSec > 0) {
       _pendingDetailSeekEventId = id;
       _pendingDetailSeekSec = initialSeekSec;
@@ -2108,6 +2126,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void openSum(String id, {bool fresh = false}) {
+    if (fresh) _dayTab = null;
     final s = summaryById(id);
     if (s == null || s.state != SummaryState.done) return;
     navSub(RouteEntry('sum', id), fresh: fresh);
@@ -2261,6 +2280,7 @@ class AppStore extends ChangeNotifier {
 
   /// 总结卡来源记录中未排除的图片总数（右侧箭头下展示「含 X 张图片」）。
   int activePhotoCountForSummary(SummaryCard s) {
+    if (s.day != null) return 0;
     final key = '${s.id}:${s.srcIds.length}';
     final cached = _summaryPhotoCountCache[key];
     if (cached != null) return cached;
@@ -3279,6 +3299,7 @@ class AppStore extends ChangeNotifier {
       );
 
   void startSummary() {
+    _manualDaySelection = false;
     selMode = true;
     selIds.clear();
     selAnchorId = null;
@@ -3325,6 +3346,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void selRange(String r) {
+    _manualDaySelection = false;
     selAnchorId = null;
     _selAnchorHistory.clear();
     activeQuickRange = r;
@@ -3336,6 +3358,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void selNone() {
+    _manualDaySelection = false;
     activeQuickRange = null;
     selIds.clear();
     selAnchorId = null;
@@ -3345,6 +3368,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void toggleSel(String id) {
+    _manualDaySelection = false;
     final event = eventByIdOrNull(id);
     if (event == null || !_canSelectForSummary(event)) return;
     activeQuickRange = null;
@@ -3645,7 +3669,9 @@ class AppStore extends ChangeNotifier {
   Future<void> pauseGeneratingSummaryForBackground() async {
     SummaryCard? target;
     for (final s in summaries) {
-      if (s.state == SummaryState.generating && !s.pausedForBackground) {
+      if (s.day == null &&
+          s.state == SummaryState.generating &&
+          !s.pausedForBackground) {
         target = s;
         break;
       }
@@ -3694,7 +3720,9 @@ class AppStore extends ChangeNotifier {
         }
       }
     }
-    if (target == null || target.state != SummaryState.generating) {
+    if (target == null ||
+        target.day != null ||
+        target.state != SummaryState.generating) {
       return false;
     }
     final cp = await _checkpointStoreFor()?.load(target.id);
@@ -3718,7 +3746,7 @@ class AppStore extends ChangeNotifier {
         (pend?.state == SummaryState.generating ? pend?.id : stackTop?.id);
     if (targetId == null || targetId.isEmpty) return;
     final card = summaryById(targetId);
-    if (card != null && card.state == SummaryState.done) return;
+    if (card?.day != null || card?.state == SummaryState.done) return;
     _cancelledSummaryIds.add(targetId);
     _pausedSummaryIds.remove(targetId);
     unawaited(_checkpointStoreFor()?.remove(targetId));
@@ -3744,7 +3772,9 @@ class AppStore extends ChangeNotifier {
   /// 失败后重试：复用同一张卡。
   void retryGeneration(String summaryId) {
     final card = summaryById(summaryId);
-    if (card == null || card.state != SummaryState.failed) return;
+    if (card == null || card.day != null || card.state != SummaryState.failed) {
+      return;
+    }
     final sources = <RecordEvent>[];
     for (final id in card.srcIds) {
       final e = eventByIdOrNull(id);
@@ -3764,6 +3794,8 @@ class AppStore extends ChangeNotifier {
 
   /// 放弃失败或已取消的总结卡（同步停止在途生成状态与计时器）。
   void dismissFailed(String summaryId) {
+    final target = summaryById(summaryId);
+    if (target?.day != null && target?.state == SummaryState.generating) return;
     _cancelledSummaryIds.add(summaryId);
     summaries = [
       for (final s in summaries)
@@ -5429,6 +5461,12 @@ class AppStore extends ChangeNotifier {
   ///
   /// 刻意**保留**已下载的离线语音与声纹模型（`models/`），避免用户再次初始化时重复下载 260MB+ 文件。
   Future<void> wipeAllLocalData() async {
+    _activeDayInput = null;
+    _dayAttempt = null;
+    _dayPreview = null;
+    _dayTab = null;
+    _manualDaySelection = false;
+    _pendingEvidence = null;
     _genEpoch++;
     _genTicker?.cancel();
     _genTicker = null;
@@ -5661,6 +5699,8 @@ class AppStore extends ChangeNotifier {
     'stack': [
       for (final e in subStack) {'t': e.type, 'id': e.id},
     ],
+    if (_dayAttempt case final attempt?)
+      'dayAttempt': {'digest': attempt.digest, 'error': attempt.error},
     'sums': [
       for (final s in summaries.where((s) => s.state == SummaryState.done))
         s.toJson(),
@@ -5706,6 +5746,15 @@ class AppStore extends ChangeNotifier {
     _restoringState = true;
     try {
       summaries = _decodeSummaries(data['sums']);
+      final attempt = data['dayAttempt'];
+      _dayAttempt = attempt is Map && attempt['digest'] is String
+          ? (
+              digest: attempt['digest'] as String,
+              error: attempt['error'] is String
+                  ? attempt['error'] as String
+                  : '应用已中断，未收到完整结果，无法确认是否已计费。',
+            )
+          : null;
       final rawPhotos = data['photos'];
       if (rawPhotos is Map) {
         final restored = <String, List<EventPhoto>>{};

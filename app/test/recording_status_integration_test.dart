@@ -9,6 +9,7 @@ import 'package:recording_card/core/store/device_store.dart';
 import 'package:recording_card/pages/app_shell.dart';
 import 'package:recording_card/services/audio/recording_status.dart';
 import 'support/fake_gateway.dart';
+import 'support/legacy_timeline.dart';
 import 'support/test_transitions.dart';
 
 class _RecordingDevice extends DeviceStore {
@@ -37,6 +38,7 @@ void main() {
       theme: testTheme(),
       home: AppShell(
         store: store,
+        settings: await legacyTimelineSettings(),
         device: device,
         recordingStatus: controller,
       ),
@@ -63,6 +65,7 @@ void main() {
       theme: testTheme(),
       home: AppShell(
         store: store,
+        settings: await legacyTimelineSettings(),
         device: device,
         recordingStatus: controller,
       ),

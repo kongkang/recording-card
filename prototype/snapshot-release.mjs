@@ -32,7 +32,10 @@ function updateSnapRegistry(filePath, prefix) {
   let html = fs.readFileSync(filePath, 'utf8');
   const m = html.match(/var RELEASE_SNAPSHOTS=(\[.*?\]);/);
   if (!m) throw new Error(`未在 ${path.basename(filePath)} 中找到 RELEASE_SNAPSHOTS`);
-  const list = JSON.parse(m[1]).filter(x => x.v !== ver);
+  // 注册表在首页和快照里相对目录不同，原有版本也要按当前文件位置生成链接。
+  const list = JSON.parse(m[1])
+    .filter(x => x.v !== ver)
+    .map(x => ({ ...x, href: `${prefix}${path.basename(x.href)}` }));
   list.unshift({ v: ver, date, href: `${prefix}${ver}.html` });
   html = html.replace(/var RELEASE_SNAPSHOTS=\[.*?\];/, `var RELEASE_SNAPSHOTS=${JSON.stringify(list)};`);
   fs.writeFileSync(filePath, html, 'utf8');

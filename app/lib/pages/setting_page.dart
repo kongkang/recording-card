@@ -43,6 +43,7 @@ import '../services/transcribe/asr_models.dart';
 import '../services/transcribe/model_manager_controller.dart';
 import '../widgets/rc_switch.dart';
 import '../widgets/store_scope.dart';
+import '../widgets/timeline_lesson.dart';
 import 'feedback_sheet.dart';
 import 'privacy_page.dart';
 import 'settings/setting_sub_page.dart';
@@ -142,6 +143,7 @@ class _SettingPageState extends State<SettingPage> {
       Platform.environment.containsKey('FLUTTER_TEST');
 
   late SettingsStore _store;
+  String? _modeError;
   late AgentConfigStore _agent;
   late final GetNoteSyncStore _getNoteStore =
       widget.getNoteStore ??
@@ -631,12 +633,8 @@ class _SettingPageState extends State<SettingPage> {
 
   List<Widget> _basicSettings(BuildContext context) {
     final c = context.rc;
-    final locked =
-        (widget.device?.hasActiveRecording ?? false) ||
-        (widget.device?.recordingBusy ?? false) ||
-        (widget.device?.phoneRecordingBusy ?? false) ||
-        (widget.device?.watchFailoverBusy ?? false) ||
-        (StoreScope.maybeOf(context)?.selMode ?? false);
+    final lock = recordingModeLock(widget.device, StoreScope.maybeOf(context));
+    final locked = lock != null || _store.changingMode;
     final auth = widget.authService;
     final authVal = auth == null
         ? '未登录'
@@ -651,19 +649,30 @@ class _SettingPageState extends State<SettingPage> {
       Row(
         key: const Key('simple-settings'),
         children: [
-          _mode(context, false, locked),
-          const SizedBox(width: 10),
           _mode(context, true, locked),
+          const SizedBox(width: 10),
+          _mode(context, false, locked),
         ],
       ),
-      if (locked)
+      if (_store.classicTimeline && !locked)
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            key: const Key('try-focus'),
+            onPressed: () => _chooseMode(false, tryFocus: true),
+            child: const Text('体验简洁时间线 ›'),
+          ),
+        ),
+      if (lock != null || _modeError != null)
         Padding(
           padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            StoreScope.maybeOf(context)?.selMode == true
-                ? '请先结束当前选择，再切换模式。'
-                : '请先结束本次录音，再切换模式。',
-            style: TextStyle(fontSize: 12, color: c.sec),
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              lock ?? _modeError!,
+              key: const Key('mode-locked'),
+              style: TextStyle(fontSize: 12, color: c.sec),
+            ),
           ),
         ),
       const _GroupTitle(text: '转写与整理'),
@@ -1045,6 +1054,39 @@ class _SettingPageState extends State<SettingPage> {
     ];
   }
 
+  Future<void> _chooseMode(bool demand, {bool tryFocus = false}) async {
+    final store = StoreScope.maybeOf(context);
+    bool locked() =>
+        !mounted || recordingModeLock(widget.device, store) != null;
+    if (locked() || _store.changingMode) return;
+    if (_modeError != null) setState(() => _modeError = null);
+    final lesson = tryFocus || (!demand && _store.needsTimelineLesson);
+    if (lesson) {
+      final enabled = await showTimelineLesson(
+        context,
+        settings: _store,
+        device: widget.device,
+        store: store,
+      );
+      if (!enabled || !mounted) return;
+    } else {
+      final result = await _store.changeRecordingMode(
+        demand: demand,
+        locked: locked,
+      );
+      if (!mounted) return;
+      if (result == ModeChange.failed) {
+        setState(() => _modeError = modeSaveError);
+        return;
+      }
+      if (result != ModeChange.saved) return;
+    }
+    if (store != null && !store.selMode) {
+      store.setFilter(FeedFilter.all);
+      if (lesson) store.go(RootTab.timeline);
+    }
+  }
+
   Widget _mode(BuildContext context, bool demand, bool locked) {
     final c = context.rc;
     final selected = _store.onDemand == demand;
@@ -1066,15 +1108,7 @@ class _SettingPageState extends State<SettingPage> {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             key: Key(demand ? 'mode-demand' : 'mode-timeline'),
-            onTap: locked || selected
-                ? null
-                : () {
-                    final appStore = StoreScope.maybeOf(context);
-                    if (appStore?.filter == FeedFilter.summary) {
-                      appStore?.setFilter(FeedFilter.all);
-                    }
-                    unawaited(_store.setValue(SettingsStore.demandKey, demand));
-                  },
+            onTap: locked || selected ? null : () => _chooseMode(demand),
             child: Padding(
               padding: const EdgeInsets.all(13),
               child: Column(
@@ -1108,7 +1142,12 @@ class _SettingPageState extends State<SettingPage> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    demand ? '一次录音，一条记录' : '按时间和话题整理',
+                    demand
+                        ? '一次录音，一条记录'
+                        : _store.needsTimelineLesson
+                        ? '先体验，再启用'
+                        : '按时间和话题整理',
+                    key: demand ? null : const Key('learn-hint'),
                     style: TextStyle(color: c.sec, fontSize: 12),
                   ),
                 ],
