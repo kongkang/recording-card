@@ -19,6 +19,7 @@ import 'package:recording_card/services/recordings/recording_sync_service.dart';
 
 import 'support/fake_gateway.dart';
 import 'support/harness.dart';
+import 'support/legacy_timeline.dart';
 
 CardSnapshot _connected({bool recording = false}) => CardSnapshot(
   batteryLevel: 82,
@@ -166,6 +167,7 @@ void main() {
     await pumpShell(
       tester,
       store: store,
+      settings: await legacyTimelineSettings(),
       device: device,
       recordingStatus: controller,
     );

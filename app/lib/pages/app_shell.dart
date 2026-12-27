@@ -56,6 +56,7 @@ import 'detail_page.dart';
 import 'feedback_sheet.dart';
 import 'setting_page.dart';
 import 'demand_page.dart';
+import 'focused_timeline_page.dart';
 import 'settings/setting_sub_page.dart';
 import 'status_sheet.dart';
 import 'styles/styled_chrome.dart';
@@ -258,6 +259,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.recordingStatus ?? RecordingStatusController();
   late final SettingsStore _fallbackSettings = SettingsStore(
     store: InMemoryStore(),
+    hasExistingHistory:
+        widget.store.events.isNotEmpty ||
+        widget.store.recordingFiles.isNotEmpty ||
+        widget.store.summaries.isNotEmpty,
   );
   SettingsStore get _settings => widget.settings ?? _fallbackSettings;
 
@@ -2039,6 +2044,61 @@ Widget _wideSubPage(
   );
 }
 
+/// 窄屏首页和宽屏左栏共用相同的录音方式与切换规则。
+Widget _recordingHome({
+  required AppStore store,
+  required SettingsStore settings,
+  required DeviceStore device,
+  required AgentConfigStore agentConfig,
+  required RecordingStatusController recordingStatus,
+  required ModelGateway? modelGateway,
+  required bool wide,
+}) {
+  if (settings.onDemand) {
+    return DemandPage(
+      device: device,
+      settings: settings,
+      agentConfig: agentConfig,
+      levels: recordingStatus.levels,
+    );
+  }
+  final focus = settings.focusedTimeline && !store.selMode;
+  // 部分界面风格的底栏有独立「总结」入口，继续使用原来的归档和筛选页。
+  if (focus &&
+      !settings.timelineExpanded &&
+      store.filter != FeedFilter.summary) {
+    return FocusedTimelinePage(
+      recordingStatus: recordingStatus,
+      onExpand: () => settings.expandTimeline(true),
+    );
+  }
+  final timeline = TimelinePage(
+    asLeftPane: wide,
+    recordingStatus: recordingStatus,
+    device: device,
+    modelGateway: modelGateway,
+  );
+  if (!focus || !settings.timelineExpanded) return timeline;
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(left: 12),
+        child: TextButton.icon(
+          key: const Key('focus-return'),
+          onPressed: () {
+            store.setFilter(FeedFilter.all);
+            settings.expandTimeline(false);
+          },
+          icon: const Icon(Icons.chevron_left_rounded, size: 18),
+          label: const Text('回到今天'),
+        ),
+      ),
+      Expanded(child: timeline),
+    ],
+  );
+}
+
 class _NarrowLayout extends StatelessWidget {
   const _NarrowLayout({
     required this.device,
@@ -2046,7 +2106,7 @@ class _NarrowLayout extends StatelessWidget {
     required this.agentConfig,
     this.modelManager,
     this.modelGateway,
-    this.settings,
+    required this.settings,
     this.authService,
     this.photoLibrary,
     this.mediaBackup,
@@ -2066,7 +2126,7 @@ class _NarrowLayout extends StatelessWidget {
   final RecordingStatusController recordingStatus;
   final ModelManagerController? modelManager;
   final ModelGateway? modelGateway;
-  final SettingsStore? settings;
+  final SettingsStore settings;
   final AgentConfigStore agentConfig;
   final AuthService? authService;
   final PhotoLibraryService? photoLibrary;
@@ -2123,19 +2183,15 @@ class _NarrowLayout extends StatelessWidget {
             child: Offstage(
               offstage: store.subStack.isNotEmpty,
               child: switch (store.rootTab) {
-                RootTab.timeline =>
-                  settings?.onDemand == true
-                      ? DemandPage(
-                          device: device,
-                          settings: settings!,
-                          agentConfig: agentConfig,
-                          levels: recordingStatus.levels,
-                        )
-                      : TimelinePage(
-                          recordingStatus: recordingStatus,
-                          device: device,
-                          modelGateway: modelGateway,
-                        ),
+                RootTab.timeline => _recordingHome(
+                  store: store,
+                  settings: settings,
+                  device: device,
+                  agentConfig: agentConfig,
+                  recordingStatus: recordingStatus,
+                  modelGateway: modelGateway,
+                  wide: false,
+                ),
                 RootTab.setting => settingsPage(false),
               },
             ),
@@ -2218,7 +2274,7 @@ class _NarrowLayout extends StatelessWidget {
         // 子页隐藏底栏，经顶栏面包屑或边缘滑动返回；内容底部让出 home indicator
         if (!floatingDock && !sub)
           _BottomNav(
-            demand: settings?.onDemand ?? false,
+            demand: settings.onDemand,
             height: 56 + insets.bottom,
             bottomInset: insets.bottom,
             onOpenOs1: onOpenOs1,
@@ -2293,7 +2349,7 @@ class _WideLayout extends StatelessWidget {
     required this.agentConfig,
     this.modelManager,
     this.modelGateway,
-    this.settings,
+    required this.settings,
     this.authService,
     this.photoLibrary,
     this.mediaBackup,
@@ -2313,7 +2369,7 @@ class _WideLayout extends StatelessWidget {
   final RecordingStatusController recordingStatus;
   final ModelManagerController? modelManager;
   final ModelGateway? modelGateway;
-  final SettingsStore? settings;
+  final SettingsStore settings;
   final AgentConfigStore agentConfig;
   final AuthService? authService;
   final PhotoLibraryService? photoLibrary;
@@ -2375,20 +2431,15 @@ class _WideLayout extends StatelessWidget {
                   proxy: primaryScrollProxy,
                   active: !sub,
                   child: switch (store.rootTab) {
-                    RootTab.timeline =>
-                      settings?.onDemand == true
-                          ? DemandPage(
-                              device: device,
-                              settings: settings!,
-                              agentConfig: agentConfig,
-                              levels: recordingStatus.levels,
-                            )
-                          : TimelinePage(
-                              asLeftPane: true,
-                              recordingStatus: recordingStatus,
-                              device: device,
-                              modelGateway: modelGateway,
-                            ),
+                    RootTab.timeline => _recordingHome(
+                      store: store,
+                      settings: settings,
+                      device: device,
+                      agentConfig: agentConfig,
+                      recordingStatus: recordingStatus,
+                      modelGateway: modelGateway,
+                      wide: true,
+                    ),
                     RootTab.setting => settingsPage(false),
                   },
                 ),
@@ -2449,7 +2500,7 @@ class _WideLayout extends StatelessWidget {
           ),
         ),
         _BottomNav(
-          demand: settings?.onDemand ?? false,
+          demand: settings.onDemand,
           height: RCDims.wideChrome + insets.bottom,
           bottomInset: insets.bottom,
           onOpenOs1: onOpenOs1,

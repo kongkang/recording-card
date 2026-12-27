@@ -5,6 +5,253 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const assert = require('node:assert/strict');
 
+
+// 在两个版本的独立全新存储运行。通过与用户相同的入口进入时间线，不写入录音或调用模型。
+async function verifyTimelineLessonInPage(isCurrent = false) {
+  const otherKey = isCurrent ? 'rc-recorder-v1' : 'rc-recorder-cur-v1';
+  const otherBefore = localStorage.getItem(otherKey);
+  const el = id => document.querySelector('[data-testid="' + id + '"]');
+  const tap = id => el(id).click();
+  const visible = id => el(id).getBoundingClientRect().width > 0;
+  const lesson = el('learn-timeline');
+  let checks = 0;
+  function check(ok, title) {
+    if (!ok) throw new Error('首次体验 · ' + title);
+    checks++;
+  }
+  const ids = () => EVENTS.map(e => e.id).sort().join('|');
+  const sums = () => summaries.filter(s => s.state === 'done').map(s => s.id).sort().join('|');
+  const before = [ids(), sums(), JSON.stringify(takeOutput())];
+  check(recorderPrefs.mode === 'demand' && !recorderPrefs.learned, '新用户默认按需录音');
+  check(visible('take-toggle') && visible('take-list') && !visible('summary-start'), '首页可录音和查历史，不露出时间线控件');
+  check(!lesson.open && !el('day-review').open, '不弹教学或付费操作');
+  const ownBefore = localStorage.getItem(recorderPrefsKey);
+  const takesBefore = sessionStorage.getItem(takeHistoryKey);
+  try {
+    localStorage.removeItem(recorderPrefsKey);
+    sessionStorage.setItem(takeHistoryKey, '[]');
+    check(loadRecorderPrefs().mode === 'timeline', '只有历史录音时沿用旧首页');
+    localStorage.setItem(recorderPrefsKey, JSON.stringify({mode:'timeline', original:true, summary:false}));
+    const old = loadRecorderPrefs();
+    check(old.mode === 'timeline' && old.learned && !old.focus && old.original && !old.summary, '旧版时间线与转写偏好保留');
+    localStorage.setItem(recorderPrefsKey, JSON.stringify({mode:'demand'}));
+    check(loadRecorderPrefs().mode === 'demand' && !loadRecorderPrefs().learned, '老用户已选择按需录音');
+  } finally {
+    if (takesBefore === null) sessionStorage.removeItem(takeHistoryKey);
+    else sessionStorage.setItem(takeHistoryKey, takesBefore);
+    localStorage.setItem(recorderPrefsKey, ownBefore);
+  }
+  tap('demand-settings');
+  check(el('nt-learn') && el('nt-item-timeline') && !visible('try-focus'), '首次体验进度与入口');
+  check(el('mode-demand').getAttribute('aria-pressed') === 'true', '设置选中按需录音');
+  tap('mode-timeline');
+  check(lesson.open && el('learn-enable').disabled && el('learn-trace').hidden, '先体验，不能跳过核对');
+  tap('learn-enable');
+  check(recorderPrefs.mode === 'demand', '未学习不切换');
+  tap('learn-stay');
+  check(!lesson.open && recorderPrefs.mode === 'demand', '退出不改变选择');
+  tap('mode-timeline');
+  tap('learn-source');
+  check(visible('learn-trace') && el('learn-trace').textContent.includes('周五') && !el('learn-enable').disabled, '核对两句原话');
+  tap('learn-close');
+  tap('mode-timeline');
+  check(el('learn-enable').disabled, '关闭示例没有偷偷升级');
+  tap('learn-source');
+  const wasRecording = phoneRec.on;
+  phoneRec.on = true;
+  tap('learn-enable');
+  check(lesson.open && recorderPrefs.mode === 'demand' && !document.getElementById('learn-error').hidden, '体验中开始录音仍锁定');
+  phoneRec.on = wasRecording;
+  const write = Storage.prototype.setItem;
+  try {
+    Storage.prototype.setItem = function(key, value) {
+      if (key === recorderPrefsKey) throw new Error('测试存储不可用');
+      return write.call(this, key, value);
+    };
+    tap('learn-enable');
+    check(lesson.open && recorderPrefs.mode === 'demand' && document.getElementById('learn-error').textContent.includes('无法保存'), '保存失败仍可原地重试');
+  } finally {
+    Storage.prototype.setItem = write;
+  }
+  tap('learn-enable');
+  check(!lesson.open && recorderPrefs.mode === 'timeline' && recorderPrefs.learned, '本人确认后才启用');
+  check(visible('focus-home') && visible('focus-row-0') && !visible('summary-start'), '简洁首页默认收起复杂操作');
+  check(!el('day-review').open && !summaries.some(s=>s.geminiDay), '升级不触发整理');
+  check(loadRecorderPrefs().mode === 'timeline' && loadRecorderPrefs().learned, '学习与选择持久化');
+  tap('focus-row-0');
+  check(subStack.at(-1).t === 'detail', '录音可直接找回');
+  goBack();
+  tap('focus-lead');
+  check(el('day-review').open && !summaries.some(s=>s.geminiDay), '首次整理仍要确认发送范围');
+  tap('day-close');
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  check(visible('focus-home') && !selMode, '取消后直接回到简洁首页');
+  tap('focus-expand');
+  check(visible('summary-start') && visible('focus-return'), '一键展开完整时间线');
+  tap('focus-return');
+  check(visible('focus-home'), '可回简洁首页');
+  tap('nav-setting');
+  tap('mode-demand');
+  check(recorderPrefs.mode === 'demand' && recorderPrefs.learned, '可随时切回按需录音');
+  tap('mode-timeline');
+  check(!lesson.open && recorderPrefs.mode === 'timeline', '已学过不重复打扰');
+  tap('nav-timeline');
+  tap('focus-expand');
+  check(ids() === before[0] && sums() === before[1] && JSON.stringify(takeOutput()) === before[2], '原录音、总结和整理偏好均保留');
+  check(localStorage.getItem(otherKey) === otherBefore, '不改动另一版本的录音模式');
+  return checks;
+}
+
+// 仅依赖页面 DOM 的双版本验收，也可在隔离预览页中直接执行。
+async function verifyGeminiDayInPage(isCurrent) {
+  const q = selector => document.querySelector(selector);
+  const test = name => q('[data-testid="' + name + '"]');
+  const click = name => test(name).click();
+  const chip = name => q('#rangebar [data-r="' + name + '"]').click();
+  const dayCards = () => summaries.filter(s => s.geminiDay);
+  const done = () => dayCards().filter(s => s.state === 'done');
+  const frame = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const waitResult = async () => {
+    const stop = Date.now() + 5500;
+    while (Date.now() < stop && !test('day-overview')) await new Promise(resolve => setTimeout(resolve, 100));
+    check(test('day-overview') && curSum.state === 'done', '完整结果在同页展示');
+  };
+  let checks = 0;
+  function check(value, message) {
+    if (!value) throw new Error('全天整理 · ' + message);
+    checks++;
+  }
+  function fits(el) {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.left >= -1 && r.right <= innerWidth + 1;
+  }
+
+  check(test('nc-btn').textContent.trim() === 'NC·1' && test('nt-btn').textContent.trim() === 'NT·7', '顶栏项目数');
+  check(!!q('.tbc-badge') !== isCurrent, '目标版保留独有标记');
+  check(!dayCards().length && !test('day-review').open, '打开时间线不会触发整理');
+  click('summary-start');
+  check(fits(test('day-entry')) && test('day-entry').querySelector('.nt-badge'), '选择页入口与 NT 徽标');
+  chip('today');
+  const count = selIds.size;
+  check(count >= 3 && !selIds.has('e_triv2') && !dayCards().length, '今日先选择可见记录，不直接执行');
+  check(fits(test('card-e1').querySelector('.pc')), '选择后记录正文不溢出');
+  click('card-e1');
+  click('card-e1');
+  check(selIds.size === count && test('day-entry').hidden && !GeminiDay.selected, '手选凑齐相同数量仍为普通总结');
+  for (const range of ['week','month']) {
+    chip(range);
+    check(!GeminiDay.selected && test('generate-summary').textContent === '生成总结', range + ' 维持原路径');
+  }
+  chip('today');
+  click('generate-summary');
+  const review = test('day-review');
+  check(review.open && fits(review) && fits(test('day-confirm')), '确认范围，无横向截断');
+  check(review.textContent.includes('Gemini 3.8 Flash') && review.textContent.includes('录音、图片和声纹留在本机'), '说明模型与上传边界');
+  q('.gd-scope summary').click();
+  check(review.querySelectorAll('li').length === count + 2 && review.querySelectorAll('li em').length === 2, '仅额外纳入两段折叠短句');
+  check(review.textContent.includes('10:38') && !review.textContent.includes('与运维确认发布窗口'), '无跨日记录');
+  click('day-manual');
+  check(!review.open && selIds.size === count && !GeminiDay.selected && !dayCards().length, '改手选不发起请求，不改变勾选');
+  chip('none');
+  check(!test('day-entry').hidden && q('#gen-btn2').disabled, '清除后可以重新选择');
+  click('day-entry');
+  click('day-close');
+  check(!review.open && !dayCards().length, '关闭不执行');
+  agCfg.localOnlyLock = true;
+  click('generate-summary');
+  check(test('day-notice').textContent.includes('仅本机') && !test('day-scope'), '仅本机锁禁止云整理');
+  click('day-close');
+  agCfg.localOnlyLock = false;
+  agCfg.auth = false;
+  click('generate-summary');
+  check(test('day-confirm').textContent === '去登录' && !dayCards().length, '未登录不提交');
+  click('day-close');
+  agCfg.auth = true;
+  cloudService = 'custom';
+  click('generate-summary');
+  check(test('day-notice').textContent.includes('未选择外脑') && cloudService === 'custom', '不覆盖用户的模型服务');
+  click('day-close');
+  cloudService = 'wainao';
+  const originalEvents = EVENTS;
+  EVENTS = [{id:'empty',kind:'event',time:'11:00',off:0,dlg:[],raw:[]}];
+  click('generate-summary');
+  check(test('day-notice').textContent.includes('暂无可整理') && !dayCards().length, '无转写时明确拦截');
+  click('day-close');
+  EVENTS = originalEvents;
+  click('nt-btn');
+  click('nt-item-day');
+  check(review.open && !dayCards().length, 'NT 可直达确认页');
+  const originalText = EVENTS.find(e => e.id === 'e_triv2').raw[0][1];
+  EVENTS.find(e => e.id === 'e_triv2').raw[0][1] += '。';
+  click('day-confirm');
+  check(review.open && test('day-notice').textContent.includes('范围已变化') && !dayCards().length, '确认前文本变更必须再次确认');
+  EVENTS.find(e => e.id === 'e_triv2').raw[0][1] = originalText;
+  click('day-close');
+  click('generate-summary');
+  click('day-confirm');
+  check(test('day-processing') && q('#sum-gen').hidden && q('#export-btn').hidden && !test('day-overview'), '整包响应前无流式正文或导出');
+  click('day-later');
+  check(dayCards().length === 1 && test('card-' + dayCards()[0].id).getAttribute('aria-disabled') === 'true', '离开时保留一张生成卡');
+  click('nt-btn');
+  click('nt-item-day');
+  check(test('day-confirm').textContent === '查看进度', '重复点击回到同一任务');
+  click('day-confirm');
+  await waitResult();
+  const first = curSum;
+  check(first.geminiDay && first.srcIds.length === count + 2 && first.srcIds.includes('e_triv2') && first.srcIds.includes('e_triv1'), '按完整来源保留折叠转写');
+  check(!first.srcIds.includes('e4') && !q('#sum-render img'), '无跨日或图片内容');
+  check(first.topics.some(t => t.refs.some(r=>r[0]==='e3') && t.refs.some(r=>r[0]==='e1')), '同一话题跨时段归并');
+  check(test('day-changes').textContent.includes('已取消') && !test('day-todos').textContent.includes('明早'), '已取消的计划不进入待办');
+  check(!test('day-waiting').querySelector('input') && test('day-waiting').textContent.includes('等运维'), '等待与待办分开');
+  check(!test('day-todos').textContent.includes('筛选') && !test('day-todos').textContent.includes('我正在说话'), '建议和无关口头语不变成待办');
+  check(test('day-overview').querySelectorAll('.gd-counts button').length === 3, '概览可直达话题和行动项');
+  check(!q('#export-btn').hidden && fits(test('day-topics')) && fits(q('#sum-title')), '结果可查看和导出');
+  q('#stabs [data-st=todo]').click();
+  q('#sec-todo input').click();
+  check(q('#ix-done').textContent === '1', '待办可勾选');
+  q('#sec-todo .gd-wait button').click();
+  check(currentEventId === 'e_triv2' && test('rawline-e_triv2-0').classList.contains('gd-focus') && q('#dt-raw').innerText.includes('00:45'), '精确跳到 45 秒折叠记录原话');
+  check(q('#dt-raw').innerText.includes('等运维通知'), '原话可核对');
+  if (innerWidth >= 720) q('#pb-detail').click(); else click('crumb-back');
+  await frame();
+  check(sresCur === 'todo' && q('#sec-todo input').checked && curSum === first, '返回保留当前页签和勾选');
+  for (const key of ['all','ov','map','pt','todo','ft','src']) {
+    q('#stabs [data-st=' + key + ']').click();
+    check(q('#sum-render .ssec.on') && q('#sum-render .ssec.on').innerText.length > 0, key + ' 页签有内容');
+  }
+  check(q('#sec-src [data-testid="src-e_triv2"]') && !q('#sec-src [data-testid="src-e4"]'), '来源清单边界');
+  goBack();
+  check(test('trivial-cluster-0') && !test('card-e_triv2') && !!test('card-' + first.id), '不拆开时间线折叠组');
+  click('card-' + first.id);
+  check(curSum === first && sresCur === 'all', '总结卡直接进入整理结果');
+  goBack();
+  agCfg.localOnlyLock = true;
+  click('nt-btn'); click('nt-item-day');
+  check(test('day-confirm').textContent === '查看已有整理', '已有结果本地复用');
+  click('day-confirm');
+  check(dayCards().length === 1 && curSum === first && !test('day-processing'), '内容未变不重复生成');
+  agCfg.localOnlyLock = false;
+  click('nt-btn'); click('nt-item-day-update');
+  check(test('day-confirm').textContent === '更新整理' && done()[0] === first, '新增转写后先提示更新');
+  click('day-close');
+  click('nt-btn'); click('nt-item-day-retry');
+  check(test('day-notice').textContent.includes('未完成') && test('day-previous') && dayCards().length === 1, '失败保留旧结果，不自动重试');
+  click('day-previous');
+  check(curSum === first && !first.srcIds.includes('e7'), '失败后旧结果仍可读');
+  click('nt-btn'); click('nt-item-day');
+  check(test('day-confirm').textContent === '重新整理', '退出后仍提示上次失败');
+  click('day-confirm');
+  check(done()[0] === first && dayCards().length === 2, '重试完成前保留旧结果');
+  await waitResult();
+  check(dayCards().length === 1 && curSum !== first && curSum.srcIds.includes('e7'), '完整新结果替换旧卡片');
+  check(test('day-todos').textContent.includes('登录和支付'), '新转写反映在更新结果中');
+  check(q('#sec-todo input').checked && q('#ix-done').textContent === '1', '补录后保留已完成的待办');
+  const store = JSON.parse(sessionStorage.getItem(isCurrent ? 'rc-route-cur-v1' : 'rc-route-v1'));
+  check(store.sums.filter(s=>s.geminiDay).length===1 && store.stack.at(-1).id === curSum.id, '复用该版本自己的结果与路由');
+  check(store.sums.find(s=>s.geminiDay).todos[0].checked, '刷新后可恢复待办状态');
+  check(!sessionStorage.getItem(isCurrent ? 'rc-route-v1' : 'rc-route-cur-v1'), '两版存储互不覆盖');
+  return {checks, id:curSum.id};
+}
 let pp;
 try { pp = require('puppeteer-core'); }
 catch { pp = require('/tmp/node_modules/puppeteer-core'); }
@@ -34,8 +281,9 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
       await tap('nt-item-' + item);
       assert(await modePage.$eval('[data-testid="simple-settings"]', x => x.offsetWidth > 0));
     }
-    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 3);
-    assert(await modePage.$eval('[data-testid="mode-timeline"]', x => x.getAttribute('aria-pressed') === 'true'));
+    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 4);
+    const initial = 'mode-demand';
+    assert(await modePage.$eval('[data-testid="' + initial + '"]', x => x.getAttribute('aria-pressed') === 'true'));
     assert(await modePage.$eval('#advanced-settings', x => x.hidden));
     await tap('mode-demand');
     await tap('set-auto-polish');
@@ -61,7 +309,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
       await tap('nt-item-' + item);
       assert(await modePage.$eval('[data-testid="simple-settings"]', x => x.offsetWidth > 0));
     }
-    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 3);
+    assert.equal(await modePage.$$eval('.simple-settings .nt-badge', x => x.length), 4);
     assert(await modePage.$eval('[data-testid="mode-timeline"]', x => x.disabled));
     await tap('set-original-only');
     await tap('nav-timeline');
@@ -72,7 +320,9 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
     assert.equal(await count(), before + 1);
     await tap('nav-setting');
     await tap('mode-timeline');
-    await tap('nav-timeline');
+    await tap('learn-source');
+    await tap('learn-enable');
+    await tap('focus-expand');
     assert(await modePage.$('[data-testid^="card-take-"]'));
     assert(await modePage.$('[data-testid="card-e1"]'));
   }
@@ -83,6 +333,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   p.on('pageerror', e => errors.push(e.message));
   p.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()) });
   await p.goto(pathToFileURL(path.join(__dirname, 'index.html')).href);
+  const lessonChecks = await p.evaluate(verifyTimelineLessonInPage);
+  console.log('首次时间线体验通过 ' + lessonChecks + ' 项检查');
   const shot = async n => p.screenshot({ path: path.join(__dirname, 'screenshots', `${n}.png`) });
   const navVisible = () => p.$eval('nav.bottom', x => getComputedStyle(x).display !== 'none');
   const secVis = id => p.$eval('#' + id, x => getComputedStyle(x).display !== 'none');
@@ -616,8 +868,8 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
     }
   });
   await p.click('[data-testid="crumb-back"]');
-  // 本地语音引擎与多设备兜底：NT·5 入口
-  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·5');
+  // 本地语音引擎与多设备兜底：NT·7 入口
+  assert.equal(await p.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·7');
   assert.equal(await p.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await p.click('[data-testid="nt-btn"]');
   assert(await p.$eval('#nt-pop', x => !x.hidden && x.innerText.includes('Android 多品牌端侧 ASR') && x.innerText.includes('多设备断连兜底')));
@@ -1054,6 +1306,10 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await p.setViewport({ width: 900, height: 1100, deviceScaleFactor: 2 });
   await p.reload({ waitUntil: 'domcontentloaded' });
   await new Promise(r => setTimeout(r, 300));
+  // 新用户刷新后回简洁首页，旧版完整时间线的验收从展开入口继续。
+  if (await p.$eval('[data-testid="focus-expand"]', el => el.offsetWidth > 0)) {
+    await p.click('[data-testid="focus-expand"]');
+  }
   assert.equal(await p.evaluate(() => getComputedStyle(document.body).display), 'grid');
   assert(await p.$eval('#empty-pane', x => getComputedStyle(x).display === 'flex'));
   assert(await navVisible());
@@ -1127,6 +1383,10 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   // 会话存储：刷新后右栏页面与总结卡保留
   await p.reload({ waitUntil: 'domcontentloaded' });
   await new Promise(r => setTimeout(r, 300));
+  // 新用户刷新后回简洁首页，旧版完整时间线的验收从展开入口继续。
+  if (await p.$eval('[data-testid="focus-expand"]', el => el.offsetWidth > 0)) {
+    await p.click('[data-testid="focus-expand"]');
+  }
   assert(await p.$eval('#p-detail', x => x.classList.contains('show')));
   assert(await p.$eval('#dt-h3', x => x.innerText.includes('发布窗口')));
   assert(await p.$eval('#pb-detail', x => x.hidden));
@@ -1227,6 +1487,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   pCur.on('pageerror', e => errors.push('current.html: ' + e.message));
   pCur.on('request', r => { if (!r.url().startsWith('file:') && !r.url().startsWith('data:')) net.push(r.url()) });
   await pCur.goto(pathToFileURL(path.join(__dirname, 'current.html')).href);
+  await pCur.evaluate(verifyTimelineLessonInPage, true);
   assert.equal(await pCur.title(), '当前版本 · 录音卡（App 已有功能）');
   assert.equal(await pCur.$eval('[data-testid="parity-btn"]', x => x.innerText.trim()), '当前版');
   assert.equal(await pCur.$eval('[data-testid="ver-switch-target"]', x => x.getAttribute('href')), 'index.html');
@@ -1368,7 +1629,7 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   await pCur.click('[data-testid="sticky-select-bottom"]');
   assert(await pCur.$eval('#sel-count2', x => parseInt(x.innerText.replace(/\D/g, ''), 10) >= 3));
   await pCur.click('#sumbar .btn.ghost');
-  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·5');
+  assert.equal(await pCur.$eval('[data-testid="nt-btn"]', x => x.innerText.trim()), 'NT·7');
   assert.equal(await pCur.$$eval('[data-testid="nt-item-recpoint"]', nodes => nodes.length), 1);
   await pCur.click('[data-testid="nt-btn"]');
   assert(await pCur.$('[data-testid="nt-item-multi-device-failover"]'));
@@ -1967,9 +2228,26 @@ if (!exe) { console.error('未找到 Chrome，可用 CHROME_PATH 指定'); proce
   assert(await pCur.$eval('[data-testid="set-proapp-card-crm_minutes"]', x => x.innerText.includes('渠道运行中') && x.innerText.includes('https://apps.reai.chat')));
   assert(!(await pCur.evaluate(() => document.body.innerText.includes('模拟') || document.body.innerText.includes('演示'))));
   await pCur.close();
+  // 两版原型的全天整理使用新的标签页，避免其他验收步骤的登录、模型及勾选状态干扰。
+  for (const file of ['current.html', 'index.html']) {
+    const dayContext = await b.createBrowserContext();
+    const dayPage = await dayContext.newPage();
+    dayPage.on('pageerror', e => errors.push(file + ': ' + e.message));
+    dayPage.on('request', r => { if (!/^(file|data|about|blob):/.test(r.url())) net.push(r.url()); });
+    await dayPage.setViewport({width:390,height:844,deviceScaleFactor:2});
+    await dayPage.goto(pathToFileURL(path.join(__dirname, file)).href);
+    await dayPage.evaluate(verifyTimelineLessonInPage, file === 'current.html');
+    const day = await dayPage.evaluate(verifyGeminiDayInPage, file === 'current.html');
+    await dayPage.reload();
+    assert.equal(await dayPage.evaluate(() => curSum && curSum.id), day.id, file + ' 刷新后保留全天整理');
+    assert(await dayPage.$('[data-testid="day-overview"]'));
+    await dayContext.close();
+    console.log(file + ' Gemini 全天整理通过 ' + day.checks + ' 项检查，刷新后保留结果');
+  }
+
 
   assert.equal(errors.length, 0, errors.join(','));
   assert.equal(net.length, 0, net.join(','));
-  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['simple-settings', 'original-only', 'demand-recording', 'fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'pro-agent-apps', 'no-overflow'] }, null, 2));
+  console.log(JSON.stringify({ pass: true, viewport: '390x844 @2x + 900x1100', navigation: 2, errors, networkRequests: net, checks: ['first-timeline-lesson', 'gemini-day-both-versions', 'simple-settings', 'original-only', 'demand-recording', 'fixed-chrome', 'crumb-root-hidden', 'feed-time-desc', 'photo-thumbs', 'photo-detail', 'bedtime-diary', 'diary-likes-annotations', 'dream-card', 'dream-sheet', 'dream-comic-skill', 'unc-triage-sheet', 'voiceprint-context-tag', 'voiceprint-merge-detach', 'voiceprint-suggest-confirm-and-detach', 'memory-graph-triad', 'memory-provenance-metabolism', 'hw-button-island-push', 'tbc-markers', 'parity-drawer', 'two-line-card', 'expand-collapse', 'detail-entry', 'subpage-hides-nav', 'detail-tabs-raw', 'raw-audio-player', 'raw-seek', 'select-mode', 'tabs-lock-on-summary', 'action-card', 'range-today', 'range-week', 'range-month', 'tap-toggle', 'sumbar-rows', 'gen-status-view', 'generate-progress', 'sum-tabs', 'default-all-view', 'sum-contextual-photos', 'map-photo-hierarchy', 'todo-progressive-meta', 'point-expand', 'point-trace', 'src-photo-infocards', 'refs-tab', 'detail-backlink', 'history-flatten', 'src-tab-loop', 'export-sheet', 'filter', 'cancel-summary', 'setting-toggle', 'setting-v2-subpages', 'connect-default', 'capsule-nodata', 'scan-dyj-sorted', 'multi-hw-scan', 'rec-default-off', 'rec-switch', 'device-sheet', 'sheet-single-rows', 'battery-capsule', 'battery-row', 'clock-stable', 'row-inline-actions', 'rec-clock-tick', 'rel-sync', 'wifi-count', 'no-sim-labels', 'sync-now', 'sync-cooldown', 'live-card', 'auto-sync', 'live-hide-summary', 'dfu-rec-guard', 'two-stage-fw', 'fw-lock', 'wifi-setup', 'toc-float', 'tabs-sticky', 'pt-default-open', 'wide-two-pane', 'wide-list-stays', 'wide-crumb-off', 'pane-back', 'wide-flatten', 'fresh-from-list', 'session-restore', 'apple-watch-hardware-link', 'ble-scan-expiry', 'territory-checkin-map', 'sleep-hr-hrv-emotion', 'sunrise-ai-her-chat', 'membership-paywall', 'pro-agent-apps', 'no-overflow'] }, null, 2));
   await b.close();
 })().catch(e => { console.error(e); process.exit(1) });

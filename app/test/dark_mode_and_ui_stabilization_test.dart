@@ -1057,6 +1057,11 @@ void main() {
       tester.view.physicalSize = const Size(390, 844);
       await tester.pump();
 
+      // 今日默认先核对全天范围，改为手选后仍走原有的图文总结。
+      await tester.tap(find.byKey(const Key('generate-summary')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('day-manual')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('generate-summary')));
       await tester.pump();
       await tester.pump(const Duration(seconds: 9));

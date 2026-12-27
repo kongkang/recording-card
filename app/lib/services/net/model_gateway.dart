@@ -149,6 +149,9 @@ class ModelGateway {
   /// 当前是否已有云端登录凭据。
   bool get hasSession => _client.hasSession;
 
+  /// 登录或登出时改变，正常刷新凭据不变。
+  int get sessionEpoch => _client.tokenStore.identityEpoch;
+
   /// 当前选中的模型服务是否已具备网关/API 地址配置。
   bool get endpointConfigured => usesExternalProvider
       ? (_providers
@@ -749,6 +752,58 @@ class ModelGateway {
     return false;
   }
 
+  /// 仅供显式选择外脑的单次结构化请求。固定模型，不探测、不切换服务、不自动重发。
+  Future<String> chatWainaoStructured({
+    required String model,
+    required List<ChatMessage> messages,
+    required Map<String, Object> responseFormat,
+    required int maxTokens,
+    Duration timeout = const Duration(minutes: 3),
+    bool Function()? isCurrent,
+  }) async {
+    final epoch = sessionEpoch;
+    final url = _config.chatCompletionsUrl;
+    void checkSession() {
+      if (!hasSession || sessionEpoch != epoch) {
+        throw const ApiUnauthorizedException();
+      }
+    }
+
+    void checkPermission() {
+      checkSession();
+      if (!isCloudEnabled || usesExternalProvider || url == null) {
+        throw const ApiNotConfiguredException('外脑服务当前不可用，请检查云端和模型服务设置。');
+      }
+      if (isCurrent?.call() == false) {
+        throw const ApiNotConfiguredException('整理范围已变化，请重新确认。');
+      }
+    }
+
+    // 冷启动时可能尚未恢复钥匙串，不能把默认值当成用户选择了外脑。
+    try {
+      await _providers?.load();
+    } on Object {
+      throw const ApiNotConfiguredException('无法读取模型服务设置，请检查后再试。');
+    }
+    checkPermission();
+    final result = await _sendChatAttempt(
+      url: url,
+      route: null,
+      model: model,
+      scene: ModelScene.summary,
+      messages: messages,
+      temperature: 0.2,
+      maxTokens: maxTokens,
+      timeout: timeout,
+      responseFormat: responseFormat,
+      beforeSend: checkPermission,
+      actionLabel: '全天整理',
+      emptyContentError: '没有收到完整的整理结果',
+    );
+    checkSession();
+    return result;
+  }
+
   Future<String> _sendChatAttempt({
     required String? url,
     required ModelProviderRoute? route,
@@ -760,6 +815,8 @@ class ModelGateway {
     required Duration timeout,
     required String actionLabel,
     required String emptyContentError,
+    Map<String, Object>? responseFormat,
+    void Function()? beforeSend,
   }) async {
     final officialOpenAi =
         route?.provider == ModelProvider.openai &&
@@ -785,6 +842,7 @@ class ModelGateway {
       final payload = {
         'model': model,
         'stream': false,
+        'response_format': ?responseFormat,
         if (deepSeekDisableThinking || disableWainaoThinking)
           'thinking': {'type': 'disabled'},
         if (!officialOpenAi || !reasoningModel) 'temperature': temperature,
@@ -795,7 +853,13 @@ class ModelGateway {
         'messages': [for (final message in messages) message.toJson()],
       };
       final response = route == null
-          ? await _client.postJson(url!, payload, timeout: timeout)
+          ? await _client.postJson(
+              url!,
+              payload,
+              timeout: timeout,
+              retryAfterUnauthorized: responseFormat == null,
+              beforeSend: beforeSend,
+            )
           : await _postToProvider(route, payload, timeout);
       if (deepSeekDisableThinking &&
           scene == ModelScene.summary &&
@@ -822,6 +886,13 @@ class ModelGateway {
       final first = choices.first;
       final message = first is Map ? first['message'] : null;
       final content = message is Map ? message['content'] : null;
+      // 即使返回了部分可解析的 JSON，也不能把截断、过滤当成完整整理。
+      if (responseFormat != null &&
+          first is Map &&
+          first['finish_reason'] != null &&
+          first['finish_reason'] != 'stop') {
+        throw ApiFormatException(emptyContentError);
+      }
       if (content is String && content.trim().isNotEmpty) {
         return content.trim();
       }
@@ -829,7 +900,8 @@ class ModelGateway {
       final finishReason = first is Map
           ? first['finish_reason']?.toString()
           : null;
-      if (finishReason == 'length' &&
+      if (responseFormat == null &&
+          finishReason == 'length' &&
           attempt == 0 &&
           currentMaxTokens < _kEmptyLengthRetryMaxTokens) {
         currentMaxTokens = _kEmptyLengthRetryMaxTokens;

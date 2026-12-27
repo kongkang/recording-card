@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import '../core/models/day_organization.dart';
 import '../core/models/record.dart';
 import '../core/models/recording.dart';
 import '../core/models/segment_view.dart';
@@ -150,6 +151,7 @@ class _DetailRawBubbleEntry extends _DetailListEntry {
     required this.meta,
     required this.text,
     this.bubbleKey,
+    this.mergedSliceIndex,
     this.staticActive = false,
     this.trackPlaybackPos = false,
     this.startMs = 0,
@@ -160,6 +162,7 @@ class _DetailRawBubbleEntry extends _DetailListEntry {
   final String meta;
   final String text;
   final Key? bubbleKey;
+  final int? mergedSliceIndex;
   final bool staticActive;
   final bool trackPlaybackPos;
   final int startMs;
@@ -201,6 +204,8 @@ class _DetailPageState extends State<DetailPage> {
   bool _takeawaysExpanded = true;
   _DetailHeaderMemo? _headerMemo;
   _DetailEntriesMemo? _entriesMemo;
+  DayEvidence? _dayFocus;
+  final _dayCenter = GlobalKey();
 
   @override
   void dispose() {
@@ -214,6 +219,7 @@ class _DetailPageState extends State<DetailPage> {
     if (oldWidget.eventId != widget.eventId) {
       _tab = widget.initialRaw ? 'raw' : 'dlg';
       _activeFilePosMs.value = null;
+      _dayFocus = null;
       _selectedMergedSliceIdx = 0;
       _nocturneScrubIdx = 4;
       _showForkCompare = false;
@@ -392,7 +398,42 @@ class _DetailPageState extends State<DetailPage> {
     final dialogOrRaw = e.dialog.isNotEmpty ? e.dialog : e.raw;
     final hasAnyTurns = header.hasAnyTurns;
     final hasMarkedSpeaker = header.hasMarkedSpeaker;
+    final evidence = store.consumeDayEvidence(e.id);
+    if (evidence != null && store.canLocateDayEvidence(evidence)) {
+      _dayFocus = evidence;
+      _tab = evidence.raw ? 'raw' : 'dlg';
+      if (view != null && view.isMerged && evidence.utteranceId != null) {
+        // 原句编号只在单个录音文件内唯一，重叠的分片还可能有完全相同的原话。
+        final line = view.utterances[evidence.index];
+        final at = view.file.startAtMs + line.startMs;
+        final childIndex = view.mergedChildren.indexWhere(
+          (child) => child.utterances.any(
+            (u) =>
+                u.id == line.id &&
+                u.sliceId == line.sliceId &&
+                child.file.startAtMs + u.startMs == at &&
+                u.text == line.text,
+          ),
+        );
+        if (childIndex >= 0) _selectedMergedSliceIdx = childIndex;
+      }
+    }
     final entries = _ensureEntries(store, e, refs, view, sibling);
+    final focus = _dayFocus;
+    final focusIndex = focus == null || !store.canLocateDayEvidence(focus)
+        ? -1
+        : entries.indexWhere((entry) {
+            if (entry is _DetailRawBubbleEntry && focus.raw) {
+              return (entry.mergedSliceIndex == null ||
+                      entry.mergedSliceIndex == _selectedMergedSliceIdx) &&
+                  entry.bubbleKey ==
+                      Key('raw-utt-${focus.utteranceId ?? focus.index}') &&
+                  entry.text.trim() == e.raw[focus.index].text.trim();
+            }
+            return !focus.raw &&
+                entry is _DetailDialogueBubbleEntry &&
+                entry.turnIndices.contains(focus.index);
+          });
     final pendingSeekSec = store.consumePendingDetailSeekSec(e.id);
     if (pendingSeekSec != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -749,7 +790,8 @@ class _DetailPageState extends State<DetailPage> {
               decoration: BoxDecoration(
                 border: Border(bottom: BorderSide(color: c.sep)),
               ),
-              child: Row(
+              child: Wrap(
+                spacing: 18,
                 children: [
                   _tabBtn(c, '对话详情', 'dlg'),
                   _tabBtn(c, '原始数据', 'raw'),
@@ -824,21 +866,91 @@ class _DetailPageState extends State<DetailPage> {
                 );
               },
             ),
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(
-                22,
-                14,
-                22,
-                RCDims.pageBottomPad,
+          if (focusIndex >= 0 && focus != null)
+            Expanded(
+              // 用原话作为懒加载列表的零点，长录音无需先布局前面所有句子，也不会触发播放。
+              child: CustomScrollView(
+                key: ValueKey('day-location-${e.id}-${focus.index}'),
+                primary: false,
+                center: _dayCenter,
+                slivers: [
+                  SliverList.builder(
+                    itemCount: focusIndex,
+                    itemBuilder: (context, i) => Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 22),
+                      child: _buildDetailEntry(
+                        context,
+                        c,
+                        store,
+                        e,
+                        entries[focusIndex - i - 1],
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    key: _dayCenter,
+                    padding: const EdgeInsets.fromLTRB(
+                      22,
+                      12,
+                      22,
+                      RCDims.pageBottomPad,
+                    ),
+                    sliver: SliverList.builder(
+                      itemCount: entries.length - focusIndex,
+                      itemBuilder: (context, i) {
+                        final child = _buildDetailEntry(
+                          context,
+                          c,
+                          store,
+                          e,
+                          entries[focusIndex + i],
+                        );
+                        if (i != 0) return child;
+                        return Container(
+                          key: Key('rawline-${e.id}-${focus.index}'),
+                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: c.warn.withValues(alpha: .45),
+                            ),
+                            color: c.warn.withValues(alpha: .09),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '${focus.time} · 整理来源',
+                                key: const Key('day-evidence-focus'),
+                                style: TextStyle(color: c.sec, fontSize: 12),
+                              ),
+                              child,
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ),
-              scrollCacheExtent: const ScrollCacheExtent.pixels(320),
-              addAutomaticKeepAlives: false,
-              itemCount: entries.length,
-              itemBuilder: (context, index) =>
-                  _buildDetailEntry(context, c, store, e, entries[index]),
+            )
+          else
+            Expanded(
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(
+                  22,
+                  14,
+                  22,
+                  RCDims.pageBottomPad,
+                ),
+                scrollCacheExtent: const ScrollCacheExtent.pixels(320),
+                addAutomaticKeepAlives: false,
+                itemCount: entries.length,
+                itemBuilder: (context, index) =>
+                    _buildDetailEntry(context, c, store, e, entries[index]),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -932,23 +1044,20 @@ class _DetailPageState extends State<DetailPage> {
     return '${d.month}月${d.day}日 ${dow[d.weekday - 1]}';
   }
 
-  Widget _tabBtn(RCColorScheme c, String label, String id) => Padding(
-    padding: const EdgeInsets.only(right: 18),
-    child: TextButton(
-      key: Key('det-tab-$id'),
-      onPressed: () => setState(() => _tab = id),
-      style: TextButton.styleFrom(
-        foregroundColor: _tab == id ? c.label : c.sec,
-        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: _tab == id ? FontWeight.w700 : FontWeight.w500,
-        ),
+  Widget _tabBtn(RCColorScheme c, String label, String id) => TextButton(
+    key: Key('det-tab-$id'),
+    onPressed: () => setState(() => _tab = id),
+    style: TextButton.styleFrom(
+      foregroundColor: _tab == id ? c.label : c.sec,
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 10),
+      minimumSize: Size.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    child: Text(
+      label,
+      style: TextStyle(
+        fontSize: 14,
+        fontWeight: _tab == id ? FontWeight.w700 : FontWeight.w500,
       ),
     ),
   );
@@ -1943,6 +2052,7 @@ class _DetailPageState extends State<DetailPage> {
                   '${_hms(child.file.startAtMs + u.startMs)} · ${_emotion(u.emotion)}',
               text: u.text,
               bubbleKey: Key('raw-utt-${u.id}'),
+              mergedSliceIndex: i,
               trackPlaybackPos: active,
               startMs: u.startMs,
               endMs: u.endMs,

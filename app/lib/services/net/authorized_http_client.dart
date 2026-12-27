@@ -97,17 +97,24 @@ class AuthorizedHttpClient {
     String url,
     Object body, {
     Duration? timeout,
+    bool retryAfterUnauthorized = true,
+    void Function()? beforeSend,
   }) {
     final payload = utf8.encode(jsonEncode(body));
     return _authorizedSend(
       timeout: timeout,
-      build: (token) => http.Request('POST', _parseUrl(url))
-        ..headers.addAll({
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'application/json',
-        })
-        ..bodyBytes = payload,
+      retryAfterUnauthorized: retryAfterUnauthorized,
+      build: (token) {
+        // 读取凭据可能等待刷新，发包前再次确认权限仍然有效。
+        beforeSend?.call();
+        return http.Request('POST', _parseUrl(url))
+          ..headers.addAll({
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json; charset=utf-8',
+            'Accept': 'application/json',
+          })
+          ..bodyBytes = payload;
+      },
     );
   }
 
@@ -181,6 +188,7 @@ class AuthorizedHttpClient {
   Future<http.Response> _authorizedSend({
     required http.BaseRequest Function(String token) build,
     Duration? timeout,
+    bool retryAfterUnauthorized = true,
   }) async {
     final firstToken = await _currentAccessToken();
     final capturedEpoch = _tokens.identityEpoch;
@@ -205,6 +213,8 @@ class AuthorizedHttpClient {
       throw const ApiUnauthorizedException();
     }
 
+    // 单次提交的操作即使刷新成功也不自动重发。
+    if (!retryAfterUnauthorized) throw const ApiUnauthorizedException();
     final retried = await _dispatch(build, refreshedToken, timeout);
     if (retried.statusCode == 401) {
       // 只重放一次：还是 401 说明会话确实死了

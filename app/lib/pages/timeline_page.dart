@@ -18,6 +18,7 @@ import '../services/audio/recording_status.dart';
 import '../services/net/model_gateway.dart';
 import '../widgets/agent_apps/agent_app_container.dart';
 import '../widgets/agent_apps/agent_app_store_sheet.dart';
+import '../widgets/day_organization_sheet.dart';
 import '../widgets/firmware_update_banner.dart';
 import '../widgets/photo_thumbnail.dart';
 import '../widgets/quota_soft_banner.dart';
@@ -358,6 +359,11 @@ class _TimelinePageState extends State<TimelinePage> {
           children: [
             _TabsBar(store: store, pkgStore: _pkgStore),
             if (store.selMode) _RangeBar(store: store),
+            if (store.showDayEntry)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: DayEntry(store: store),
+              ),
             Expanded(
               child: Stack(
                 key: _viewportKey,
@@ -698,6 +704,7 @@ class _TabsBar extends StatelessWidget {
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             textStyle: const TextStyle(
+              fontFamilyFallback: rcFontFallback,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -740,7 +747,10 @@ class _TabsBar extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              textStyle: const TextStyle(fontSize: 13),
+              textStyle: const TextStyle(
+                fontSize: 13,
+                fontFamilyFallback: rcFontFallback,
+              ),
             ),
             child: const Text('总结'),
           ),
@@ -772,6 +782,7 @@ class _RangeBar extends StatelessWidget {
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             textStyle: TextStyle(
+              fontFamilyFallback: rcFontFallback,
               fontSize: 13,
               fontWeight: active ? FontWeight.w600 : FontWeight.w500,
             ),
@@ -837,7 +848,9 @@ class _SelBar extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  store.selAnchorId == null
+                  store.daySelected
+                      ? store.daySelectionHint
+                      : store.selAnchorId == null
                       ? '点击标记起点，上下滑动可区间连选'
                       : '已定起点，上下滑动可区间全选',
                   textAlign: TextAlign.right,
@@ -868,7 +881,11 @@ class _SelBar extends StatelessWidget {
               Expanded(
                 child: FilledButton(
                   key: const Key('generate-summary'),
-                  onPressed: store.selCount == 0 ? null : store.genSummary,
+                  onPressed: store.daySelected
+                      ? () => showDayReview(context, store)
+                      : store.selCount == 0
+                      ? null
+                      : store.genSummary,
                   style: FilledButton.styleFrom(
                     backgroundColor: c.label,
                     disabledBackgroundColor: c.ax,
@@ -876,7 +893,7 @@ class _SelBar extends StatelessWidget {
                     shape: const StadiumBorder(),
                     padding: const EdgeInsets.symmetric(vertical: 11),
                   ),
-                  child: const Text('生成总结'),
+                  child: Text(store.daySelected ? '整理今天' : '生成总结'),
                 ),
               ),
             ],
@@ -1546,6 +1563,13 @@ class _SummaryCardView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.rc;
     final s = context.rcStyle;
+    if (card.day != null) {
+      return Padding(
+        key: Key('timeline-item-${card.id}'),
+        padding: const EdgeInsets.only(bottom: 36),
+        child: DayTimelineCard(store: store, card: card),
+      );
+    }
     final locked = card.state != SummaryState.done;
     Widget inner;
     switch (card.state) {

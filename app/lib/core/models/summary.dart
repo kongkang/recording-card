@@ -4,6 +4,7 @@ library;
 import 'dart:math' as math;
 
 import '../../services/transcribe/utterance_builder.dart';
+import 'day_organization.dart';
 import 'record.dart';
 
 enum SummaryState { pending, generating, done, failed }
@@ -295,6 +296,7 @@ class SummaryCard {
   String time; // 发起时刻 h:mm
   double progress = 0; // 0-100
   List<String> srcIds = const [];
+  DayOrganization? day;
 
   /// 覆盖来源记录的最大结束时间戳（Unix ms），用于在 Timeline 插入对应结尾位置。
   int? endAtMs;
@@ -359,6 +361,7 @@ class SummaryCard {
         if (rangeLabel != null && rangeLabel!.isNotEmpty)
           'rangeLabel': rangeLabel,
         if (state == SummaryState.done) ...{
+          if (day != null) 'day': day!.toJson(),
           'title': title,
           'subDesc': subDesc,
           'overview': overview,
@@ -409,6 +412,16 @@ class SummaryCard {
       for (final idx in (j['doneTodos'] as List? ?? const []))
         if (idx is num) idx.toInt(),
     };
+    final day = j['day'];
+    if (day is Map<String, dynamic>) {
+      final metadata = DayOrganization.fromJson(day);
+      if (metadata.topicRefs.length != c.structure.length ||
+          metadata.pointRefs.length != c.points.length ||
+          metadata.todoRefs.length != c.todos.length) {
+        throw const FormatException('整理来源与结果不匹配');
+      }
+      c.day = metadata;
+    }
     c.srcDesc = j['srcDesc'] as String?;
     c.markdown = j['md'] as String?;
     c.fullText = (j['ft'] as String?) ?? '';

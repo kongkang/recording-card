@@ -42,6 +42,7 @@ import 'package:recording_card/services/schedule/task_scheduler.dart';
 import 'package:recording_card/widgets/rc_switch.dart';
 
 import 'support/fake_gateway.dart';
+import 'support/legacy_timeline.dart';
 import 'support/model_stub.dart';
 import 'support/test_transitions.dart';
 
@@ -1157,6 +1158,7 @@ void main() {
           theme: testTheme(),
           home: AppShell(
             store: appStore,
+            settings: await legacyTimelineSettings(),
             device: device,
             agentConfig: agentConfig,
             getNoteStore: getNoteStore,

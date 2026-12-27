@@ -12,11 +12,16 @@ import 'package:recording_card/data/seed.dart';
 
 import 'support/fake_recordings.dart';
 import 'support/harness.dart';
+import 'support/legacy_timeline.dart';
 
 void main() {
   testWidgets('没有录音时是空态（不是预置示例数据），下拉入口常驻', (tester) async {
     final store = AppStore(loadPersistedState: false);
-    await pumpShell(tester, store: store);
+    await pumpShell(
+      tester,
+      store: store,
+      settings: await legacyTimelineSettings(),
+    );
 
     expect(store.events, isEmpty);
     expect(find.byKey(const Key('timeline-empty')), findsOneWidget);
@@ -36,7 +41,7 @@ void main() {
       loadPersistedState: false,
     );
     // 取下录音的前提是设备在场；这条用例验证的是"连上之后"的取回流程
-    await pumpShell(tester, store: store);
+    await pumpShell(tester, store: store, settings: await legacyTimelineSettings());
     store.deviceConnected = () => true;
     expect(find.byKey(const Key('timeline-empty')), findsOneWidget);
 
@@ -100,7 +105,7 @@ void main() {
       loadPersistedState: false,
     );
     // 设备「在场」但设备侧报未连接：这是真实故障路径，要如实呈现
-    await pumpShell(tester, store: store);
+    await pumpShell(tester, store: store, settings: await legacyTimelineSettings());
     store.deviceConnected = () => true;
 
     final error = await store.syncRecordings();

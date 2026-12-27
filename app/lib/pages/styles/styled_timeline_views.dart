@@ -17,6 +17,7 @@ import '../../core/store/app_store.dart';
 import '../../core/store/device_store.dart';
 import '../../core/theme/tokens.dart';
 import '../../services/audio/recording_status.dart';
+import '../../widgets/day_organization_sheet.dart';
 import '../../widgets/firmware_update_banner.dart';
 import '../../widgets/photo_thumbnail.dart';
 import '../../widgets/quota_soft_banner.dart';
@@ -374,6 +375,10 @@ Widget _styledMultiSelectBar(
               ),
           ],
         ),
+        if (store.showDayEntry) ...[
+          const SizedBox(height: 10),
+          DayEntry(store: store),
+        ],
         const SizedBox(height: 10),
         Row(
           children: [
@@ -403,21 +408,25 @@ Widget _styledMultiSelectBar(
             ),
             const SizedBox(width: 6),
             Material(
-              color: store.selCount == 0
+              color: !store.daySelected && store.selCount == 0
                   ? accentBg.withValues(alpha: 0.35)
                   : accentBg,
               borderRadius: BorderRadius.circular(8),
               child: InkWell(
                 key: const Key('generate-summary'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: store.selCount == 0 ? null : store.genSummary,
+                onTap: store.daySelected
+                    ? () => showDayReview(context, store)
+                    : store.selCount == 0
+                    ? null
+                    : store.genSummary,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 12,
                     vertical: 7,
                   ),
                   child: Text(
-                    '生成总结',
+                    store.daySelected ? '整理今天' : '生成总结',
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
@@ -448,6 +457,12 @@ Widget _styledSummaryCardBlock(
   EdgeInsets margin = const EdgeInsets.fromLTRB(16, 0, 16, 12),
   bool serifTitle = false,
 }) {
+  if (card.day != null) {
+    return Padding(
+      padding: margin,
+      child: DayTimelineCard(store: store, card: card),
+    );
+  }
   final locked = store.selMode && card.state != SummaryState.done;
   if (card.state == SummaryState.pending) {
     return Container(

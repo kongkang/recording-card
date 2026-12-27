@@ -163,7 +163,9 @@ void main() {
     expect(restored.autoPolish, isFalse);
     expect(restored.autoSummary, isTrue);
     await restored.resetAll();
-    expect(restored.onDemand || restored.originalOnly, isFalse);
+    expect(restored.onDemand, isTrue);
+    expect(restored.needsTimelineLesson, isTrue);
+    expect(restored.originalOnly, isFalse);
   });
 
   test('一次启停一条，不跨设备、显式停录或缺失会话合并', () {
@@ -299,7 +301,10 @@ void main() {
     expect(find.text('只要原文'), findsOneWidget);
     await _tap(tester, 'demand-settings');
     await _tap(tester, 'mode-timeline');
-    await _tap(tester, 'nav-timeline');
+    await _tap(tester, 'learn-source');
+    await _tap(tester, 'learn-enable');
+    expect(find.byKey(const Key('focus-home')), findsOneWidget);
+    await _tap(tester, 'focus-expand');
     expect(find.byKey(const Key('demand-home')), findsNothing);
     expect(find.byKey(const Key('timeline-refresh')), findsOneWidget);
   });
@@ -396,6 +401,30 @@ void main() {
       tester.widget<Slider>(find.byKey(const Key('raw-audio-slider'))).value,
       1250,
     );
+  });
+
+  testWidgets('learn-enable · 体验途中开始录音时锁定，停录后可继续核对并启用', (tester) async {
+    final settings = SettingsStore(store: InMemoryStore());
+    addTearDown(settings.dispose);
+    await settings.load();
+    final device = DeviceStore(
+      gateway: FakeCardGateway(),
+      phoneMicBackend: _Mic(),
+    );
+    await pumpShell(tester, settings: settings, device: device);
+    await _tap(tester, 'demand-settings');
+    await _tap(tester, 'mode-timeline');
+    await _tap(tester, 'learn-source');
+    expect(await device.startPhoneRecording(islandEnabled: false), isTrue);
+    await tester.pump();
+    expect(disabledOf(tester, const Key('learn-enable')), isTrue);
+    expect(find.byKey(const Key('learn-error')), findsOneWidget);
+    expect(settings.needsTimelineLesson, isTrue);
+    await device.stopPhoneRecording();
+    await tester.pump();
+    expect(disabledOf(tester, const Key('learn-enable')), isFalse);
+    await _tap(tester, 'learn-enable');
+    expect(settings.focusedTimeline, isTrue);
   });
 
   testWidgets('按需录音 · 麦克风权限拒绝时保留原因，录音中锁定模式', (tester) async {
